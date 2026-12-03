@@ -1,6 +1,7 @@
 import React, { useEffect } from 'react';
 import {
   Briefcase,
+  Calendar,
   CheckSquare,
   ChevronLeft,
   ChevronRight,
@@ -12,6 +13,7 @@ import {
   Shield,
   Square,
   Sun,
+  Sunrise,
 } from 'lucide-react';
 import { ROLES } from '../../constants/rbac';
 import { useTimer } from '../../context/TimerContext';
@@ -170,6 +172,26 @@ export function Sidebar({
                 Workspace
               </div>
             )}
+            <SidebarBtn
+              icon={Sunrise}
+              label="Today Home"
+              active={navMode === 'today'}
+              collapsed={collapsed}
+              onClick={() => {
+                setNavMode('today');
+                setMobileOpen(false);
+              }}
+            />
+            <SidebarBtn
+              icon={Calendar}
+              label="Workspace Calendar"
+              active={navMode === 'calendar'}
+              collapsed={collapsed}
+              onClick={() => {
+                setNavMode('calendar');
+                setMobileOpen(false);
+              }}
+            />
             <SidebarBtn
               icon={Briefcase}
               label="Portfolio Dashboard"

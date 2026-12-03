@@ -1,6 +1,6 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { getPermissions, ROLES, SCHEMA_VERSION } from '../constants/rbac';
-import { api, type DemoUserPreview } from '../services/api';
+import { api, syncProjectRevisions, type DemoUserPreview } from '../services/api';
 import type {
   ConfirmDialogState,
   NavMode,
@@ -26,6 +26,8 @@ const EMPTY_WORKSPACE: WorkspaceData = {
 
 const VALID_TABS = new Set<ProjectTabId>([
   'overview',
+  'requirements',
+  'sprints',
   'board',
   'timeline',
   'issues',
@@ -44,6 +46,9 @@ function parseUrlRoute(): {
   taskId?: string | null;
 } {
   const p = window.location.pathname;
+  if (p === '/today') return { navMode: 'today' };
+  if (p === '/portfolio') return { navMode: 'portfolio' };
+  if (p === '/calendar') return { navMode: 'calendar' };
   if (p === '/my-work') return { navMode: 'mywork' };
   if (p === '/team') return { navMode: 'team' };
   const taskMatch = /^\/projects\/([^/]+)\/tasks\/([^/]+)$/.exec(p);
@@ -60,7 +65,7 @@ function parseUrlRoute(): {
       taskId: null,
     };
   }
-  return { navMode: 'portfolio' };
+  return { navMode: 'today' };
 }
 
 interface WorkspaceContextValue {
@@ -82,6 +87,8 @@ interface WorkspaceContextValue {
   setProjectTab: React.Dispatch<React.SetStateAction<ProjectTabId>>;
   activeTaskId: string | null;
   setActiveTaskId: React.Dispatch<React.SetStateAction<string | null>>;
+  focusedEntityId: string | null;
+  setFocusedEntityId: React.Dispatch<React.SetStateAction<string | null>>;
   toasts: ToastItem[];
   addToast: (message: string, type?: ToastItem['type']) => void;
   dismissToast: (id: string) => void;
@@ -96,6 +103,7 @@ interface WorkspaceContextValue {
   logout: () => Promise<void>;
   resetDemoData: () => void;
   openTaskInProject: (projectId: string, taskId: string) => void;
+  navigateToProjectTab: (projectId: string, tab: ProjectTabId, entityId?: string) => void;
 }
 
 const WorkspaceContext = createContext<WorkspaceContextValue | null>(null);
@@ -113,6 +121,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
   const [activeProjectId, setActiveProjectId] = useState<string>(initialRoute.projectId || 'p1');
   const [projectTab, setProjectTab] = useState<ProjectTabId>(initialRoute.projectTab || 'overview');
   const [activeTaskId, setActiveTaskId] = useState<string | null>(initialRoute.taskId ?? null);
+  const [focusedEntityId, setFocusedEntityId] = useState<string | null>(null);
   const [toasts, setToasts] = useState<ToastItem[]>([]);
   const [confirmDialog, setConfirmDialog] = useState<ConfirmDialogState | null>(null);
   const toastTimersRef = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map());
@@ -126,18 +135,15 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
     setToasts((prev) => prev.filter((t) => t.id !== id));
   }, []);
 
-  const addToast = useCallback(
-    (message: string, type: ToastItem['type'] = 'info') => {
-      const id = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
-      setToasts((prev) => [...prev.slice(-4), { id, message, type }]);
-      const timer = setTimeout(() => {
-        toastTimersRef.current.delete(id);
-        setToasts((prev) => prev.filter((t) => t.id !== id));
-      }, 3800);
-      toastTimersRef.current.set(id, timer);
-    },
-    []
-  );
+  const addToast = useCallback((message: string, type: ToastItem['type'] = 'info') => {
+    const id = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+    setToasts((prev) => [...prev.slice(-4), { id, message, type }]);
+    const timer = setTimeout(() => {
+      toastTimersRef.current.delete(id);
+      setToasts((prev) => prev.filter((t) => t.id !== id));
+    }, 4000);
+    toastTimersRef.current.set(id, timer);
+  }, []);
 
   useEffect(() => {
     const timers = toastTimersRef.current;
@@ -148,6 +154,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const applyWorkspace = useCallback((ws: WorkspaceData) => {
+    syncProjectRevisions(ws);
     setData(ws);
     setCurrentUser((prev) => {
       if (!prev) return null;
@@ -160,11 +167,10 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       const ws = await api.getWorkspace();
       applyWorkspace(ws);
     } catch {
-      // Ignore transient refresh errors
+      // Ignore transient refresh failures
     }
   }, [applyWorkspace]);
 
-  // Initial session hydration + auth config fetch
   useEffect(() => {
     let active = true;
     (async () => {
@@ -177,6 +183,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
         }
         if (meRes.status === 'fulfilled') {
           setCurrentUser(meRes.value.user);
+          syncProjectRevisions(meRes.value.workspace);
           setData(meRes.value.workspace);
         }
       } finally {
@@ -188,7 +195,6 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
     };
   }, []);
 
-  // Theme application
   useEffect(() => {
     const root = document.documentElement;
     if (data.theme === 'dark') root.classList.add('dark');
@@ -197,7 +203,6 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
 
   const currentUserId = currentUser?.id ?? null;
 
-  // Real-time WebSocket connection for multi-tab sync & live presence
   useEffect(() => {
     if (!currentUserId) return;
     let closed = false;
@@ -211,17 +216,11 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       ws.onopen = () => setWsConnected(true);
       ws.onclose = () => {
         setWsConnected(false);
-        if (!closed) {
-          retryTimer = setTimeout(connect, 3000);
-        }
+        if (!closed) retryTimer = setTimeout(connect, 3000);
       };
       ws.onmessage = (ev) => {
         try {
-          const msg = JSON.parse(String(ev.data)) as {
-            type?: string;
-            onlineUserIds?: string[];
-            actorId?: string;
-          };
+          const msg = JSON.parse(String(ev.data)) as { type?: string; onlineUserIds?: string[]; actorId?: string };
           if (msg.type === 'presence' && Array.isArray(msg.onlineUserIds)) {
             setData((prev) => ({ ...prev, onlineUserIds: msg.onlineUserIds }));
           } else if (msg.type === 'workspace_updated') {
@@ -233,7 +232,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
             }
           }
         } catch {
-          // Ignore malformed WS payloads
+          // ignore malformed WS frames
         }
       };
     };
@@ -246,13 +245,9 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
     };
   }, [currentUserId, refreshWorkspace]);
 
-  const perms = useMemo(
-    () => getPermissions(currentUser?.role ?? 'viewer'),
-    [currentUser?.role]
-  );
+  const perms = useMemo(() => getPermissions(currentUser?.role ?? 'viewer'), [currentUser?.role]);
 
-  // Derive safe navMode & projectTab synchronously (zero cascading effects, fixes dev & viewer blank screens!)
-  const safeNavMode: NavMode = navMode === 'team' && !perms.canViewUsers ? 'portfolio' : navMode;
+  const safeNavMode: NavMode = navMode === 'team' && !perms.canViewUsers ? 'today' : navMode;
   const safeProjectTab: ProjectTabId =
     (projectTab === 'budget' && !perms.canViewBudget) ||
     (projectTab === 'repo' && !perms.canViewRepo) ||
@@ -262,11 +257,12 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
 
   const effectiveWsConnected = Boolean(currentUserId) && wsConnected;
 
-  // URL synchronization (deep linking + browser back/forward)
   useEffect(() => {
     if (!currentUserId) return;
-    let nextPath = '/portfolio';
-    if (safeNavMode === 'mywork') nextPath = '/my-work';
+    let nextPath = '/today';
+    if (safeNavMode === 'portfolio') nextPath = '/portfolio';
+    else if (safeNavMode === 'calendar') nextPath = '/calendar';
+    else if (safeNavMode === 'mywork') nextPath = '/my-work';
     else if (safeNavMode === 'team') nextPath = '/team';
     else if (safeNavMode === 'project' && activeProjectId) {
       nextPath = activeTaskId
@@ -291,9 +287,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const userMap = useMemo(() => new Map(data.users.map((u) => [u.id, u])), [data.users]);
-
   const accessibleProjects = useMemo(() => data.projects, [data.projects]);
-
   const activeProject = useMemo(
     () => accessibleProjects.find((p) => p.id === activeProjectId) ?? accessibleProjects[0],
     [accessibleProjects, activeProjectId]
@@ -305,7 +299,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
     try {
       await api.setTheme(nextTheme);
     } catch {
-      // Ignore if offline
+      // ignore offline
     }
   }, [data.theme]);
 
@@ -315,7 +309,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
         const res = await api.login(email, password);
         setCurrentUser(res.user);
         setData(res.workspace);
-        setNavMode('portfolio');
+        setNavMode('today');
         addToast(`Signed in as ${res.user.name} (${ROLES[res.user.role].label})`, 'success');
         return true;
       } catch (err) {
@@ -332,7 +326,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
         const res = await api.register(payload);
         setCurrentUser(res.user);
         setData(res.workspace);
-        setNavMode('portfolio');
+        setNavMode('today');
         addToast(`Welcome to FlowBoard, ${res.user.name}!`, 'success');
         return true;
       } catch (err) {
@@ -350,6 +344,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
         setCurrentUser(res.user);
         setData(res.workspace);
         setActiveTaskId(null);
+        setNavMode('today');
         addToast(`Signed in as ${res.user.name} (${ROLES[res.user.role].label})`, 'success');
       } catch (err) {
         addToast(err instanceof Error ? err.message : 'Demo login unavailable', 'error');
@@ -362,7 +357,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
     try {
       await api.logout();
     } catch {
-      // Clear local session regardless
+      // ignore
     }
     setActiveTaskId(null);
     setCurrentUser(null);
@@ -377,7 +372,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
     }
     setConfirmDialog({
       title: 'Reset Enterprise Workspace Data?',
-      message: 'This will restore all default projects, users, budgets, tasks, docs, and audit trails in the database.',
+      message: 'This will restore all default projects, requirements, users, budgets, tasks, docs, and audit trails in the database.',
       confirmLabel: 'Reset Workspace',
       variant: 'danger',
       onConfirm: () => {
@@ -403,6 +398,14 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
     setActiveTaskId(taskId);
   }, []);
 
+  const navigateToProjectTab = useCallback((projectId: string, tab: ProjectTabId, entityId?: string) => {
+    setActiveProjectId(projectId);
+    setNavMode('project');
+    setProjectTab(tab);
+    setActiveTaskId(null);
+    setFocusedEntityId(entityId ?? null);
+  }, []);
+
   const value = useMemo<WorkspaceContextValue>(
     () => ({
       data,
@@ -423,6 +426,8 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       setProjectTab,
       activeTaskId,
       setActiveTaskId,
+      focusedEntityId,
+      setFocusedEntityId,
       toasts,
       addToast,
       dismissToast,
@@ -437,6 +442,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       logout,
       resetDemoData,
       openTaskInProject,
+      navigateToProjectTab,
     }),
     [
       data,
@@ -453,6 +459,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       activeProjectId,
       safeProjectTab,
       activeTaskId,
+      focusedEntityId,
       toasts,
       addToast,
       dismissToast,
@@ -466,6 +473,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       logout,
       resetDemoData,
       openTaskInProject,
+      navigateToProjectTab,
     ]
   );
 

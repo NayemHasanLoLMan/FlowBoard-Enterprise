@@ -2,14 +2,18 @@ export type RoleId = 'admin' | 'pm' | 'dev' | 'viewer';
 export type PriorityId = 'urgent' | 'high' | 'medium' | 'low';
 export type HealthStatus = 'on-track' | 'at-risk' | 'off-track';
 export type ThemeMode = 'light' | 'dark';
-export type NavMode = 'portfolio' | 'mywork' | 'team' | 'project';
+export type NavMode = 'today' | 'portfolio' | 'calendar' | 'mywork' | 'team' | 'project';
 export type BoardSubView = 'kanban' | 'list';
 export type SwimlaneMode = 'none' | 'assignee' | 'priority' | 'epic';
 export type ColumnCategory = 'backlog' | 'todo' | 'in_progress' | 'review' | 'done';
 export type TaskIssueType = 'task' | 'story' | 'bug' | 'epic';
 
+export type ProjectTabGroup = 'plan' | 'work' | 'knowledge' | 'control';
+
 export type ProjectTabId =
   | 'overview'
+  | 'requirements'
+  | 'sprints'
   | 'board'
   | 'timeline'
   | 'issues'
@@ -27,6 +31,26 @@ export type ExpenseStatus = 'Pending' | 'Approved' | 'Rejected';
 export type PRStatus = 'Open' | 'Review Needed' | 'Merged';
 export type TimeLogStatus = 'submitted' | 'approved' | 'rejected';
 
+export type RequirementType = 'functional' | 'non_functional' | 'constraint';
+export type RequirementStatus = 'draft' | 'in_review' | 'approved' | 'in_sprint' | 'done';
+export type FileFolder = 'Requirements' | 'Design' | 'Contracts' | 'Meeting Packs' | 'Other';
+
+export interface NotificationPreferences {
+  inApp: boolean;
+  email: boolean;
+  browserPush: boolean;
+  digestHour: number;
+  events: {
+    assignment: boolean;
+    mention: boolean;
+    dueSoon: boolean;
+    sprint: boolean;
+    meeting: boolean;
+    approval: boolean;
+    requirement: boolean;
+  };
+}
+
 export interface Permissions {
   canManageUsers: boolean;
   canViewUsers: boolean;
@@ -37,6 +61,8 @@ export interface Permissions {
   canDeleteTask: boolean;
   canDragTasks: boolean;
   canManageSprints: boolean;
+  canManageRequirements: boolean;
+  canApproveRequirements: boolean;
   canLogTime: boolean;
   canApproveTimesheets: boolean;
   canComment: boolean;
@@ -48,6 +74,7 @@ export interface Permissions {
   canAddExpense: boolean;
   canViewRepo: boolean;
   canManageRepo: boolean;
+  canConfigureRepo: boolean;
   canMergePR: boolean;
   canManageAutomations: boolean;
   canConvertActionItems: boolean;
@@ -71,6 +98,7 @@ export interface User {
   weeklyCapacity: number;
   ptoDates: string[];
   projectIds: string[];
+  notificationPrefs: NotificationPreferences;
 }
 
 export interface AuditEntry {
@@ -80,7 +108,18 @@ export interface AuditEntry {
   target: string;
   project: string;
   projectId: string | null;
-  category: 'auth' | 'rbac' | 'task' | 'budget' | 'doc' | 'repo' | 'automation' | 'project' | 'issue';
+  category:
+    | 'auth'
+    | 'rbac'
+    | 'task'
+    | 'budget'
+    | 'doc'
+    | 'repo'
+    | 'automation'
+    | 'project'
+    | 'issue'
+    | 'requirement'
+    | 'meeting';
   /** ISO-8601 UTC timestamp */
   timestamp: string;
   details?: string;
@@ -89,11 +128,13 @@ export interface AuditEntry {
 export interface WorkspaceNotification {
   id: string;
   userId: string;
-  type: 'mention' | 'assignment' | 'approval' | 'automation' | 'system';
+  type: 'mention' | 'assignment' | 'approval' | 'automation' | 'reminder' | 'meeting' | 'requirement' | 'system';
   title: string;
   body: string;
   projectId?: string;
   taskId?: string;
+  targetTab?: ProjectTabId;
+  targetEntityId?: string;
   read: boolean;
   createdAt: string;
 }
@@ -108,12 +149,23 @@ export interface BoardColumn {
   wipStrict?: boolean;
 }
 
+export interface SavedBoardView {
+  id: string;
+  name: string;
+  sprintFilter: string;
+  priorityFilter: string;
+  assigneeFilter: string;
+  swimlane: SwimlaneMode;
+  searchQuery: string;
+}
+
 export interface Sprint {
   id: string;
   name: string;
   goal: string;
   startDate: string;
   endDate: string;
+  capacityPoints: number;
   status: 'planned' | 'active' | 'completed';
 }
 
@@ -123,6 +175,48 @@ export interface Epic {
   color: string;
   description: string;
   status: 'open' | 'in_progress' | 'done';
+}
+
+export interface AcceptanceCriterion {
+  id: string;
+  text: string;
+  verified: boolean;
+}
+
+export interface Requirement {
+  id: string;
+  key: string;
+  title: string;
+  statement: string;
+  type: RequirementType;
+  priority: PriorityId;
+  status: RequirementStatus;
+  ownerId: string;
+  approvedBy?: string;
+  approvedAt?: string;
+  acceptanceCriteria: AcceptanceCriterion[];
+  epicId?: string;
+  sprintId?: string;
+  linkedTaskIds: string[];
+  linkedDocIds: string[];
+  linkedFileIds: string[];
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ProjectFile {
+  id: string;
+  folder: FileFolder;
+  filename: string;
+  mimeType: string;
+  size: number;
+  version: number;
+  description: string;
+  url: string;
+  uploadedBy: string;
+  uploadedAt: string;
+  linkedRequirementId?: string;
+  linkedMeetingId?: string;
 }
 
 export interface Milestone {
@@ -182,6 +276,7 @@ export interface Task {
   issueType: TaskIssueType;
   epicId?: string;
   sprintId?: string;
+  requirementId?: string;
   title: string;
   description: string;
   priority: PriorityId;
@@ -254,7 +349,7 @@ export interface Expense {
 
 export interface MeetingChapter {
   time: string;
-  pct: number;
+  seconds: number;
   label: string;
 }
 
@@ -264,18 +359,24 @@ export interface ActionItem {
   assigneeId: string;
   converted: boolean;
   convertedTaskId?: string;
+  linkedRequirementId?: string;
 }
 
 export interface Meeting {
   id: string;
   title: string;
   date: string;
+  startTime: string;
+  timezone: string;
   durationSec: number;
   duration: string;
+  meetingUrl?: string;
+  agenda?: string;
   hostId: string;
   attendees: string[];
   status: 'Recorded' | 'Upcoming';
   audioUrl?: string;
+  mediaMimeType?: string;
   chapters: MeetingChapter[];
   transcript: string;
   actionItems: ActionItem[];
@@ -286,10 +387,14 @@ export interface PullRequest {
   number: number;
   title: string;
   authorId: string;
+  authorName?: string;
   branch: string;
   status: PRStatus;
   linkedTask: string;
   approvals: number;
+  url?: string;
+  createdAt?: string;
+  mergedAt?: string;
 }
 
 export interface Commit {
@@ -297,8 +402,10 @@ export interface Commit {
   hash: string;
   message: string;
   authorId: string;
+  authorName?: string;
   /** ISO-8601 UTC timestamp */
   timestamp: string;
+  url?: string;
 }
 
 export interface Deployment {
@@ -314,15 +421,19 @@ export interface DoraMetrics {
   leadTimeHours: number;
   changeFailurePct: number;
   mttrHours: number;
+  sampleSize: number;
 }
 
 export interface Repository {
+  connected: boolean;
+  provider: 'github' | 'gitlab';
   name: string;
   branch: string;
   cloneUrl: string;
-  ciStatus: 'Passing' | 'Running' | 'Failed';
+  hasWebhookSecret: boolean;
+  ciStatus: 'Passing' | 'Running' | 'Failed' | 'Unknown';
   lastBuildTime: string;
-  dora: DoraMetrics;
+  dora: DoraMetrics | null;
   prs: PullRequest[];
   commits: Commit[];
   deployments: Deployment[];
@@ -396,11 +507,17 @@ export interface Project {
   health: HealthStatus;
   charter: string;
   totalBudget: number;
+  revision: number;
+  updatedAt: string;
   nextSeq: number;
   nextIssueSeq: number;
+  nextReqSeq: number;
   columns: BoardColumn[];
+  savedViews: SavedBoardView[];
   epics: Epic[];
   sprints: Sprint[];
+  requirements: Requirement[];
+  files: ProjectFile[];
   milestones: Milestone[];
   tasks: Task[];
   issues: Issue[];

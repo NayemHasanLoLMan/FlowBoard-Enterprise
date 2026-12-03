@@ -1,0 +1,117 @@
+import { diffCalendarDays, relDate } from '../src/utils/dates';
+import { isDoneColumnId } from '../src/utils/financials';
+import type { FlowBoardDB } from './db';
+import type { EmailTransport } from './email';
+
+/**
+ * Evaluates time-based reminders across all projects with DB deduplication:
+ * - Tasks due within 24 hours or overdue
+ * - Active sprints ending within 24 hours
+ * - Upcoming meetings scheduled for today
+ */
+export async function runReminderSweep(db: FlowBoardDB, emailTransport: EmailTransport): Promise<number> {
+  const today = relDate(0);
+  const users = db.getUsers();
+  const userMap = new Map(users.map((u) => [u.id, u]));
+  const projects = db.getProjects();
+  let createdCount = 0;
+
+  for (const p of projects) {
+    // 1. Task due tomorrow / overdue reminders
+    for (const t of p.tasks) {
+      if (!t.dueDate || isDoneColumnId(p, t.columnId)) continue;
+      const daysUntilDue = diffCalendarDays(today, t.dueDate);
+      const assignee = userMap.get(t.assigneeId);
+      if (!assignee || assignee.status !== 'active' || !assignee.notificationPrefs?.events?.dueSoon) continue;
+
+      if (daysUntilDue === 0 || daysUntilDue === 1) {
+        const dedupeKey = `task-due:${t.id}:${today}`;
+        if (!db.hasSentReminder(dedupeKey)) {
+          const title = daysUntilDue === 0 ? `${t.key} is due today` : `${t.key} is due tomorrow`;
+          const body = `"${t.title}" in ${p.name} is due ${t.dueDate}.`;
+          db.addNotification({
+            userId: assignee.id,
+            type: 'reminder',
+            title,
+            body,
+            projectId: p.id,
+            taskId: t.id,
+            targetTab: 'board',
+          });
+          db.markReminderSent(dedupeKey);
+          createdCount++;
+          if (assignee.notificationPrefs.email) {
+            await emailTransport.send({ to: assignee.email, subject: `[FlowBoard] ${title}`, text: body });
+          }
+        }
+      } else if (daysUntilDue < 0) {
+        const dedupeKey = `task-overdue:${t.id}:${today}`;
+        if (!db.hasSentReminder(dedupeKey)) {
+          const title = `${t.key} is overdue (${Math.abs(daysUntilDue)}d)`;
+          const body = `"${t.title}" in ${p.name} passed its due date (${t.dueDate}).`;
+          db.addNotification({
+            userId: assignee.id,
+            type: 'reminder',
+            title,
+            body,
+            projectId: p.id,
+            taskId: t.id,
+            targetTab: 'board',
+          });
+          db.markReminderSent(dedupeKey);
+          createdCount++;
+        }
+      }
+    }
+
+    // 2. Active sprints ending today or tomorrow
+    for (const sp of p.sprints) {
+      if (sp.status !== 'active') continue;
+      const daysLeft = diffCalendarDays(today, sp.endDate);
+      if (daysLeft === 0 || daysLeft === 1) {
+        const leads = users.filter((u) => (u.role === 'admin' || u.role === 'pm') && u.notificationPrefs?.events?.sprint);
+        for (const lead of leads) {
+          const dedupeKey = `sprint-end:${sp.id}:${lead.id}:${today}`;
+          if (!db.hasSentReminder(dedupeKey)) {
+            db.addNotification({
+              userId: lead.id,
+              type: 'reminder',
+              title: `${sp.name} ends ${daysLeft === 0 ? 'today' : 'tomorrow'}`,
+              body: `Review incomplete tasks and sprint burndown in ${p.name}.`,
+              projectId: p.id,
+              targetTab: 'sprints',
+              targetEntityId: sp.id,
+            });
+            db.markReminderSent(dedupeKey);
+            createdCount++;
+          }
+        }
+      }
+    }
+
+    // 3. Upcoming meetings today
+    for (const mt of p.meetings) {
+      if (mt.status !== 'Upcoming' || mt.date !== today) continue;
+      for (const uid of mt.attendees || []) {
+        const member = userMap.get(uid);
+        if (!member || !member.notificationPrefs?.events?.meeting) continue;
+        const dedupeKey = `meeting-today:${mt.id}:${uid}:${today}`;
+        if (!db.hasSentReminder(dedupeKey)) {
+          db.addNotification({
+            userId: uid,
+            type: 'meeting',
+            title: `Meeting today: ${mt.title}`,
+            body: `Starts at ${mt.startTime || 'TBD'} (${mt.timezone || 'UTC'}) in ${p.name}.`,
+            projectId: p.id,
+            targetTab: 'meetings',
+            targetEntityId: mt.id,
+          });
+          db.markReminderSent(dedupeKey);
+          createdCount++;
+        }
+      }
+    }
+  }
+
+  return createdCount;
+}

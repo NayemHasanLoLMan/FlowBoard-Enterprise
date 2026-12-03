@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import http from 'node:http';
 import { Socket } from 'node:net';
 import os from 'node:os';
@@ -6,6 +7,7 @@ import type { Express } from 'express';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createServerApp } from './app';
 import { DEFAULT_SEED_PASSWORD } from './db';
+import { buildSafeContentDisposition } from './storage';
 
 interface InjectResponse {
   status: number;
@@ -240,7 +242,7 @@ describe('FlowBoard Enterprise Backend API & RBAC Integration Suite', () => {
     expect(restoreRes.status).toBe(200);
     const restored = restoreRes.body as unknown as { doc: { version: string; title: string } };
     expect(restored.doc.version).toBe('v2.6');
-    expect(restored.doc.title).toBe('System Architecture & Multi-Tenant RFC');
+    expect(restored.doc.title).toBe('System Architecture & Concurrency RFC');
   });
 
   it('rejects circular task dependencies and auto-closes linked tasks on PR merge', async () => {
@@ -262,5 +264,156 @@ describe('FlowBoard Enterprise Backend API & RBAC Integration Suite', () => {
     expect(mergeRes.status).toBe(200);
     const mergeBody = mergeRes.body as unknown as { triggered: string[] };
     expect(mergeBody.triggered).toContain('Auto-Close Linked Task on PR Merge');
+  });
+
+  it('enforces optimistic locking (409), strict task PATCH allowlist, and safe file headers', async () => {
+    const admin = await loginAs('alex@flowboard.io');
+
+    // Stale revision must be rejected with 409 Conflict
+    const conflict = await injectRequest(app, {
+      method: 'PATCH',
+      url: '/api/v1/projects/p1',
+      headers: { Cookie: admin.cookie, 'X-Expected-Revision': '999' },
+      body: { health: 'at-risk' },
+    });
+    expect(conflict.status).toBe(409);
+    expect(conflict.body.code).toBe('OPTIMISTIC_LOCK_CONFLICT');
+
+    // Mass-assignment of protected timeLogs via PATCH /tasks must be rejected (400)
+    const massAssign = await injectRequest(app, {
+      method: 'PATCH',
+      url: '/api/v1/projects/p1/tasks/t1',
+      headers: { Cookie: admin.cookie },
+      body: { timeLogs: [{ id: 'hack', userId: 'u1', hours: 99, date: '2026-01-01', note: 'fake', billable: true, status: 'approved' }] },
+    });
+    expect(massAssign.status).toBe(400);
+
+    // Unsafe MIME types forced to attachment & CRLF stripped
+    const htmlDisp = buildSafeContentDisposition('evil\r\n"xss.html', 'text/html');
+    expect(htmlDisp.startsWith('attachment;')).toBe(true);
+    expect(htmlDisp).not.toContain('\r');
+    expect(htmlDisp).not.toContain('\n');
+    const pdfDisp = buildSafeContentDisposition('spec.pdf', 'application/pdf');
+    expect(pdfDisp.startsWith('inline;')).toBe(true);
+  });
+
+  it('supports Requirements Register lifecycle, Sprint confirmation, real invite tokens, and signed GitHub webhooks', async () => {
+    const admin = await loginAs('alex@flowboard.io');
+    const dev = await loginAs('marcus@flowboard.io');
+
+    // 1. Create Requirement + enforce PM/Admin approval + create linked task
+    const reqCreate = await injectRequest(app, {
+      method: 'POST',
+      url: '/api/v1/projects/p1/requirements',
+      headers: { Cookie: dev.cookie },
+      body: {
+        title: 'Export signed audit CSV',
+        statement: 'Admins can export CSV with UTC timestamps.',
+        type: 'functional',
+        priority: 'high',
+        acceptanceCriteria: ['Contains ISO timestamps'],
+      },
+    });
+    expect(reqCreate.status).toBe(201);
+    const reqObj = reqCreate.body.requirement as { id: string; key: string };
+
+    // Dev cannot approve requirement (403)
+    const devApprove = await injectRequest(app, {
+      method: 'PATCH',
+      url: `/api/v1/projects/p1/requirements/${reqObj.id}`,
+      headers: { Cookie: dev.cookie },
+      body: { status: 'approved' },
+    });
+    expect(devApprove.status).toBe(403);
+
+    // Admin approves & creates linked task
+    const adminApprove = await injectRequest(app, {
+      method: 'PATCH',
+      url: `/api/v1/projects/p1/requirements/${reqObj.id}`,
+      headers: { Cookie: admin.cookie },
+      body: { status: 'approved' },
+    });
+    expect(adminApprove.status).toBe(200);
+
+    const taskFromReq = await injectRequest(app, {
+      method: 'POST',
+      url: `/api/v1/projects/p1/requirements/${reqObj.id}/create-task`,
+      headers: { Cookie: admin.cookie },
+    });
+    expect(taskFromReq.status).toBe(201);
+
+    // 2. Starting planned sprint while another is active requires confirmation (409)
+    const startWithoutConfirm = await injectRequest(app, {
+      method: 'PATCH',
+      url: '/api/v1/projects/p1/sprints/sp3',
+      headers: { Cookie: admin.cookie },
+      body: { status: 'active' },
+    });
+    expect(startWithoutConfirm.status).toBe(409);
+    expect(startWithoutConfirm.body.code).toBe('ACTIVE_SPRINT_EXISTS');
+
+    // 3. Unsigned Git webhook rejected (401), then signed deployment_status computes real DORA
+    const unsignedWh = await injectRequest(app, {
+      method: 'POST',
+      url: '/api/v1/webhooks/git/p1',
+      headers: { 'X-GitHub-Event': 'deployment_status' },
+      body: { deployment_status: { state: 'success', environment: 'Production' } },
+    });
+    expect(unsignedWh.status).toBe(401);
+
+    const secret = 'super-secret-gh-token-2026';
+    const cfgRes = await injectRequest(app, {
+      method: 'PATCH',
+      url: '/api/v1/projects/p1/repo/config',
+      headers: { Cookie: admin.cookie },
+      body: { provider: 'github', name: 'flowboard/real-repo', branch: 'main', connected: true, webhookSecret: secret },
+    });
+    expect(cfgRes.status).toBe(200);
+
+    const payload = {
+      deployment_status: { state: 'success', environment: 'Production' },
+      deployment: { ref: 'v5.0.0', environment: 'Production' },
+    };
+    const sig = `sha256=${crypto.createHmac('sha256', secret).update(JSON.stringify(payload)).digest('hex')}`;
+    const signedWh = await injectRequest(app, {
+      method: 'POST',
+      url: '/api/v1/webhooks/git/p1',
+      headers: { 'X-GitHub-Event': 'deployment_status', 'X-Hub-Signature-256': sig },
+      body: payload,
+    });
+    expect(signedWh.status).toBe(200);
+
+    const wsAfter = await injectRequest(app, { method: 'GET', url: '/api/v1/workspace', headers: { Cookie: admin.cookie } });
+    const p1 = (wsAfter.body.projects as Array<{ id: string; repo: { dora: { sampleSize: number } | null } }>).find((p) => p.id === 'p1')!;
+    expect(p1.repo.dora?.sampleSize).toBe(1);
+
+    // 4. Invite user creates status 'invited' with single-use token (not default password!)
+    const inv = await injectRequest(app, {
+      method: 'POST',
+      url: '/api/v1/users',
+      headers: { Cookie: admin.cookie },
+      body: { name: 'Taylor Quinn', email: 'taylor@flowboard.io', role: 'dev', title: 'QA Engineer' },
+    });
+    expect(inv.status).toBe(201);
+    expect((inv.body.user as { status: string }).status).toBe('invited');
+    expect(typeof inv.body.inviteToken).toBe('string');
+
+    // Default password does NOT work for invited user
+    const tryDefault = await loginAs('taylor@flowboard.io', DEFAULT_SEED_PASSWORD);
+    expect(tryDefault.status).toBe(401);
+
+    // Accepting invite with token sets real password and activates account
+    const accept = await injectRequest(app, {
+      method: 'POST',
+      url: '/api/v1/auth/accept-invite',
+      body: { token: inv.body.inviteToken, password: 'NewStrongPassword!9' },
+    });
+    expect(accept.status).toBe(200);
+    expect((accept.body.user as { status: string }).status).toBe('active');
+
+    // 5. Workspace .ics calendar feed returns valid VCALENDAR
+    const icsRes = await injectRequest(app, { method: 'GET', url: '/api/v1/calendar.ics', headers: { Cookie: admin.cookie } });
+    expect(icsRes.status).toBe(200);
+    expect(String(icsRes.body.raw || '')).toContain('BEGIN:VCALENDAR');
   });
 });

@@ -11,6 +11,7 @@ const { server } = createServerApp({
   uploadsDir: process.env.UPLOADS_DIR || path.resolve(process.cwd(), 'data', 'uploads'),
   allowDemoLogin: process.env.ALLOW_DEMO_LOGIN !== 'false',
   serveStaticDir,
+  enableReminderTimer: true,
 });
 
 server.listen(PORT, () => {

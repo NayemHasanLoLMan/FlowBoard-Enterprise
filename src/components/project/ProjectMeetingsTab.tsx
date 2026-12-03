@@ -1,21 +1,38 @@
-import React, { useEffect, useId, useMemo, useState } from 'react';
-import { Calendar, CheckCircle2, ExternalLink, Pause, Play, Plus, Users, Video } from 'lucide-react';
+import React, { useId, useMemo, useRef, useState } from 'react';
+import {
+  Calendar,
+  CheckCircle2,
+  Download,
+  ExternalLink,
+  Plus,
+  Trash2,
+  Upload,
+  Users,
+  Video,
+} from 'lucide-react';
 import type { ActionItem, Permissions, Project, User } from '../../types';
-import { formatDateShort, formatDurationMMSS, relDate } from '../../utils/dates';
+import { formatDateShort, relDate } from '../../utils/dates';
 
 interface ProjectMeetingsTabProps {
   project: Project;
   users: User[];
   perms: Permissions;
+  focusedId?: string | null;
   onCreateMeeting: (payload: {
     title: string;
     date: string;
+    startTime: string;
+    timezone: string;
     durationSec: number;
+    meetingUrl?: string;
+    agenda?: string;
     status: 'Recorded' | 'Upcoming';
     attendees: string[];
     transcript: string;
   }) => Promise<void>;
-  onAddActionItem: (meetingId: string, text: string, assigneeId: string) => Promise<void>;
+  onDeleteMeeting: (meetingId: string) => void;
+  onUploadRecording: (meetingId: string, file: File) => Promise<void>;
+  onAddActionItem: (meetingId: string, text: string, assigneeId: string, linkedRequirementId?: string) => Promise<void>;
   onConvertActionItem: (meetingId: string, item: ActionItem) => void;
   onOpenTask: (taskId: string) => void;
 }
@@ -24,53 +41,61 @@ export function ProjectMeetingsTab({
   project,
   users,
   perms,
+  focusedId,
   onCreateMeeting,
+  onDeleteMeeting,
+  onUploadRecording,
   onAddActionItem,
   onConvertActionItem,
   onOpenTask,
 }: ProjectMeetingsTabProps) {
-  const [selectedId, setSelectedId] = useState<string | null>(project.meetings[0]?.id || null);
-  const [playing, setPlaying] = useState(false);
-  const [elapsedSec, setElapsedSec] = useState(0);
-  const [speed, setSpeed] = useState(1);
+  const [selectedId, setSelectedId] = useState<string | null>(focusedId || project.meetings[0]?.id || null);
+  const [playbackRate, setPlaybackRate] = useState(1);
+  const [uploadingMedia, setUploadingMedia] = useState(false);
 
   const [showCreate, setShowCreate] = useState(false);
   const [newTitle, setNewTitle] = useState('');
-  const [newDate, setNewDate] = useState(() => relDate(2));
-  const [newStatus, setNewStatus] = useState<'Upcoming' | 'Recorded'>('Upcoming');
+  const [newDate, setNewDate] = useState(() => relDate(1));
+  const [newTime, setNewTime] = useState('14:00');
+  const [newTz, setNewTz] = useState(() => Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC');
   const [newMinutes, setNewMinutes] = useState('30');
-  const [newNotes, setNewNotes] = useState('');
+  const [newUrl, setNewUrl] = useState('');
+  const [newAgenda, setNewAgenda] = useState('');
+  const [selectedAttendees, setSelectedAttendees] = useState<string[]>(() =>
+    users.slice(0, 2).map((u) => u.id)
+  );
 
   const [aiText, setAiText] = useState('');
   const [aiAssignee, setAiAssignee] = useState(users.find((u) => u.role !== 'viewer')?.id || users[0]?.id || '');
+  const [aiReqId, setAiReqId] = useState('');
 
   const mTitleId = useId();
+  const mediaRef = useRef<HTMLMediaElement | null>(null);
+  const uploadInputRef = useRef<HTMLInputElement>(null);
+
   const userMap = useMemo(() => new Map(users.map((u) => [u.id, u])), [users]);
+  const reqMap = useMemo(() => new Map((project.requirements || []).map((r) => [r.id, r])), [project.requirements]);
   const assignable = useMemo(() => users.filter((u) => u.role !== 'viewer'), [users]);
 
   const activeMeeting = project.meetings.find((m) => m.id === selectedId) || project.meetings[0];
-  const durationSec = activeMeeting?.durationSec || 1800;
 
-  useEffect(() => {
-    if (!playing || !activeMeeting || activeMeeting.status !== 'Recorded') return;
-    const interval = setInterval(() => {
-      setElapsedSec((prev) => {
-        const next = prev + speed;
-        if (next >= durationSec) {
-          setPlaying(false);
-          return durationSec;
-        }
-        return next;
-      });
-    }, 1000);
-    return () => clearInterval(interval);
-  }, [playing, speed, durationSec, activeMeeting]);
+  const handleSpeedChange = () => {
+    const next = playbackRate === 1 ? 1.25 : playbackRate === 1.25 ? 1.5 : playbackRate === 1.5 ? 2 : 1;
+    setPlaybackRate(next);
+    if (mediaRef.current) {
+      mediaRef.current.playbackRate = next;
+    }
+  };
 
-  const progressPct = durationSec > 0 ? Math.min(100, Math.max(0, (elapsedSec / durationSec) * 100)) : 0;
+  const seekChapter = (seconds: number) => {
+    if (mediaRef.current) {
+      mediaRef.current.currentTime = seconds;
+      void mediaRef.current.play();
+    }
+  };
 
-  const seekToPct = (pct: number) => {
-    const clamped = Math.min(100, Math.max(0, pct));
-    setElapsedSec(Math.round((clamped / 100) * durationSec));
+  const toggleAttendee = (uid: string) => {
+    setSelectedAttendees((prev) => (prev.includes(uid) ? prev.filter((id) => id !== uid) : [...prev, uid]));
   };
 
   const handleCreate = async (e: React.FormEvent) => {
@@ -79,25 +104,46 @@ export function ProjectMeetingsTab({
     await onCreateMeeting({
       title: newTitle.trim(),
       date: newDate,
+      startTime: newTime,
+      timezone: newTz.trim() || 'UTC',
       durationSec: Math.max(60, (parseInt(newMinutes, 10) || 30) * 60),
-      status: newStatus,
-      attendees: assignable.map((u) => u.id),
-      transcript: newNotes.trim() || 'Agenda and meeting notes.',
+      meetingUrl: newUrl.trim() || undefined,
+      agenda: newAgenda.trim() || undefined,
+      status: 'Upcoming',
+      attendees: selectedAttendees,
+      transcript: newAgenda.trim() || 'Meeting agenda & notes.',
     });
     setNewTitle('');
-    setNewNotes('');
+    setNewUrl('');
+    setNewAgenda('');
     setShowCreate(false);
+  };
+
+  const handleMediaUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file || !activeMeeting) return;
+    setUploadingMedia(true);
+    try {
+      await onUploadRecording(activeMeeting.id, file);
+    } finally {
+      setUploadingMedia(false);
+      if (uploadInputRef.current) uploadInputRef.current.value = '';
+    }
   };
 
   const handleAddActionItem = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!activeMeeting || !aiText.trim()) return;
-    await onAddActionItem(activeMeeting.id, aiText.trim(), aiAssignee);
+    await onAddActionItem(activeMeeting.id, aiText.trim(), aiAssignee, aiReqId || undefined);
     setAiText('');
+    setAiReqId('');
   };
+
+  const isVideo = Boolean(activeMeeting?.mediaMimeType?.startsWith('video/'));
 
   return (
     <div className="p-4 lg:p-6 max-w-6xl mx-auto grid grid-cols-1 lg:grid-cols-12 gap-6">
+      {/* Left List & Scheduler */}
       <div className="lg:col-span-4 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-4 space-y-3 h-fit">
         <div className="flex items-center justify-between">
           <h3 className="text-xs font-bold uppercase tracking-wider text-slate-400">
@@ -133,32 +179,69 @@ export function ProjectMeetingsTab({
                 onChange={(e) => setNewDate(e.target.value)}
                 className="px-2 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
               />
-              <select
-                aria-label="Meeting status"
-                value={newStatus}
-                onChange={(e) => setNewStatus(e.target.value as 'Upcoming' | 'Recorded')}
+              <input
+                type="time"
+                aria-label="Start time"
+                value={newTime}
+                onChange={(e) => setNewTime(e.target.value)}
                 className="px-2 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
-              >
-                <option value="Upcoming">Upcoming</option>
-                <option value="Recorded">Recorded</option>
-              </select>
+              />
+            </div>
+            <div className="grid grid-cols-2 gap-2">
+              <input
+                aria-label="Timezone"
+                value={newTz}
+                onChange={(e) => setNewTz(e.target.value)}
+                placeholder="UTC"
+                className="px-2 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
+              />
+              <input
+                type="number"
+                min={5}
+                max={240}
+                aria-label="Duration minutes"
+                value={newMinutes}
+                onChange={(e) => setNewMinutes(e.target.value)}
+                placeholder="Mins"
+                className="px-2 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
+              />
             </div>
             <input
-              type="number"
-              min={5}
-              max={240}
-              aria-label="Duration minutes"
-              value={newMinutes}
-              onChange={(e) => setNewMinutes(e.target.value)}
-              placeholder="Duration (mins)"
+              type="url"
+              aria-label="Meeting join URL"
+              value={newUrl}
+              onChange={(e) => setNewUrl(e.target.value)}
+              placeholder="https://meet.google.com/... or Zoom URL"
               className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
             />
+            <div>
+              <div className="text-[11px] font-semibold text-slate-500 mb-1">Select Attendees</div>
+              <div className="flex flex-wrap gap-1.5">
+                {users.map((u) => {
+                  const active = selectedAttendees.includes(u.id);
+                  return (
+                    <button
+                      key={u.id}
+                      type="button"
+                      onClick={() => toggleAttendee(u.id)}
+                      className={`px-2 py-0.5 rounded-md text-[11px] border ${
+                        active
+                          ? 'bg-indigo-600 text-white border-indigo-600'
+                          : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300'
+                      }`}
+                    >
+                      {u.name.split(' ')[0]}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
             <textarea
-              aria-label="Agenda or notes"
-              value={newNotes}
-              onChange={(e) => setNewNotes(e.target.value)}
+              aria-label="Agenda"
+              value={newAgenda}
+              onChange={(e) => setNewAgenda(e.target.value)}
               rows={2}
-              placeholder="Agenda / notes..."
+              placeholder="Agenda & pre-read links..."
               className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
             />
             <div className="flex justify-end gap-1.5">
@@ -166,7 +249,7 @@ export function ProjectMeetingsTab({
                 Cancel
               </button>
               <button type="submit" className="px-3 py-1 rounded-lg bg-indigo-600 text-white font-semibold">
-                Save
+                Schedule &amp; Notify
               </button>
             </div>
           </form>
@@ -179,11 +262,7 @@ export function ProjectMeetingsTab({
             <button
               key={m.id}
               type="button"
-              onClick={() => {
-                setSelectedId(m.id);
-                setPlaying(false);
-                setElapsedSec(0);
-              }}
+              onClick={() => setSelectedId(m.id)}
               className={`w-full text-left p-3 rounded-xl border transition-colors ${
                 activeMeeting?.id === m.id
                   ? 'bg-indigo-50 dark:bg-indigo-500/15 border-indigo-300 dark:border-indigo-500/40'
@@ -194,131 +273,152 @@ export function ProjectMeetingsTab({
                 <span className="text-xs font-semibold truncate">{m.title}</span>
                 <span
                   className={`text-[10px] font-semibold px-1.5 py-0.5 rounded shrink-0 ${
-                    m.status === 'Recorded'
+                    m.audioUrl
                       ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-500/20 dark:text-emerald-300'
-                      : 'bg-amber-100 text-amber-700 dark:bg-amber-500/20 dark:text-amber-300'
+                      : m.status === 'Upcoming'
+                      ? 'bg-amber-100 text-amber-700 dark:bg-amber-500/20 dark:text-amber-300'
+                      : 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300'
                   }`}
                 >
-                  {m.status}
+                  {m.audioUrl ? 'Media Ready' : m.status}
                 </span>
               </div>
               <div className="text-[11px] text-slate-400 mt-1">
-                {formatDateShort(m.date, true)} • {m.duration}
+                {formatDateShort(m.date, true)} • {m.startTime || '14:00'} {m.timezone || 'UTC'} ({m.duration})
               </div>
             </button>
           ))
         )}
       </div>
 
+      {/* Right Detail Pane */}
       <div className="lg:col-span-8 space-y-5">
         {activeMeeting ? (
           <>
-            {/* Recorded Player OR Upcoming Session Banner (no fake player on Upcoming meetings!) */}
-            {activeMeeting.status === 'Recorded' ? (
-              <div className="bg-slate-900 text-white rounded-2xl p-5 space-y-4">
-                <div className="flex items-start justify-between gap-3">
-                  <div>
-                    <div className="text-[11px] uppercase tracking-wider text-indigo-400 font-semibold">
-                      Recorded Session • {formatDateShort(activeMeeting.date, true)}
-                    </div>
-                    <h3 className="text-base font-bold mt-0.5">{activeMeeting.title}</h3>
-                    <div className="text-[11px] text-slate-400 mt-1 flex items-center gap-2">
-                      <Users className="w-3 h-3" aria-hidden="true" />
-                      Host: {userMap.get(activeMeeting.hostId)?.name || 'Unknown'} •{' '}
-                      {activeMeeting.attendees.map((id) => userMap.get(id)?.name?.split(' ')[0]).filter(Boolean).join(', ')}
-                    </div>
+            {/* Meeting Header + Real Media Player / Upload Card */}
+            <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 space-y-4">
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <div>
+                  <div className="text-xs font-semibold text-indigo-600 dark:text-indigo-400 flex items-center gap-1.5">
+                    <Calendar className="w-3.5 h-3.5" aria-hidden="true" />
+                    {formatDateShort(activeMeeting.date, true)} • {activeMeeting.startTime || '14:00'}{' '}
+                    {activeMeeting.timezone || 'UTC'} ({activeMeeting.duration})
                   </div>
-                  <button
-                    type="button"
-                    aria-label={`Playback speed ${speed}x`}
-                    onClick={() => setSpeed((s) => (s === 1 ? 1.5 : s === 1.5 ? 2 : 1))}
-                    className="px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/20 text-xs font-mono"
-                  >
-                    {speed}x
-                  </button>
+                  <h3 className="text-base font-bold mt-1">{activeMeeting.title}</h3>
+                  <div className="text-xs text-slate-500 mt-1 flex items-center gap-2 flex-wrap">
+                    <Users className="w-3.5 h-3.5" aria-hidden="true" />
+                    Host: {userMap.get(activeMeeting.hostId)?.name || 'Unknown'} • Attendees:{' '}
+                    {activeMeeting.attendees.map((id) => userMap.get(id)?.name?.split(' ')[0]).filter(Boolean).join(', ')}
+                  </div>
                 </div>
-
-                {/* Accessible Timeline Scrubber */}
-                <div className="flex items-center gap-3">
-                  <button
-                    type="button"
-                    aria-label={playing ? 'Pause playback' : 'Play recording'}
-                    onClick={() => setPlaying((p) => !p)}
-                    className="w-10 h-10 rounded-full bg-indigo-500 hover:bg-indigo-400 flex items-center justify-center shrink-0"
-                  >
-                    {playing ? <Pause className="w-4 h-4 fill-current" /> : <Play className="w-4 h-4 fill-current ml-0.5" />}
-                  </button>
-                  <div className="flex-1 space-y-1">
-                    <div
-                      role="slider"
-                      tabIndex={0}
-                      aria-label="Recording playback timeline"
-                      aria-valuemin={0}
-                      aria-valuemax={durationSec}
-                      aria-valuenow={elapsedSec}
-                      onKeyDown={(e) => {
-                        if (e.key === 'ArrowRight') setElapsedSec((s) => Math.min(durationSec, s + 15));
-                        if (e.key === 'ArrowLeft') setElapsedSec((s) => Math.max(0, s - 15));
-                      }}
-                      onClick={(e) => {
-                        const rect = e.currentTarget.getBoundingClientRect();
-                        seekToPct(((e.clientX - rect.left) / rect.width) * 100);
-                      }}
-                      className="h-10 flex items-end gap-1 cursor-pointer focus:outline-none focus:ring-2 focus:ring-indigo-400 rounded"
+                <div className="flex flex-wrap items-center gap-2">
+                  {activeMeeting.meetingUrl && (
+                    <a
+                      href={activeMeeting.meetingUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold"
                     >
-                      {Array.from({ length: 48 }).map((_, idx) => {
-                        const barPct = (idx / 48) * 100;
-                        const seed = (activeMeeting.id.charCodeAt(activeMeeting.id.length - 1) || 7) * 13;
-                        const h = 22 + (((idx + seed) * 17) % 72);
-                        return (
-                          <div
-                            key={idx}
-                            className={`flex-1 rounded-full transition-colors ${
-                              barPct <= progressPct ? 'bg-indigo-400' : 'bg-white/20'
-                            }`}
-                            style={{ height: `${h}%` }}
-                          />
-                        );
-                      })}
-                    </div>
-                    <div className="flex justify-between text-[10px] font-mono text-slate-400">
-                      <span>{formatDurationMMSS(elapsedSec)}</span>
-                      <span>{formatDurationMMSS(durationSec)}</span>
-                    </div>
-                  </div>
+                      Join Room <ExternalLink className="w-3.5 h-3.5" />
+                    </a>
+                  )}
+                  <a
+                    href={`/api/v1/projects/${encodeURIComponent(project.id)}/meetings/${encodeURIComponent(activeMeeting.id)}/ics`}
+                    className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 text-xs font-semibold"
+                  >
+                    <Download className="w-3.5 h-3.5" /> .ics Invite
+                  </a>
+                  {perms.canManageMeetings && (
+                    <button
+                      type="button"
+                      onClick={() => onDeleteMeeting(activeMeeting.id)}
+                      aria-label={`Delete meeting ${activeMeeting.title}`}
+                      className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-500/10"
+                    >
+                      <Trash2 className="w-4 h-4" />
+                    </button>
+                  )}
                 </div>
+              </div>
 
-                {activeMeeting.chapters.length > 0 && (
-                  <div className="flex flex-wrap gap-2 pt-2 border-t border-white/10">
-                    {activeMeeting.chapters.map((ch) => (
+              {/* Real HTML5 Audio / Video Recording Player (ZERO fake timer!) */}
+              {activeMeeting.audioUrl ? (
+                <div className="p-4 rounded-xl bg-slate-900 text-white space-y-3">
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="font-semibold text-emerald-400">Recorded Media Attached</span>
+                    <button
+                      type="button"
+                      onClick={handleSpeedChange}
+                      className="px-2 py-0.5 rounded bg-white/10 hover:bg-white/20 font-mono text-[11px]"
+                    >
+                      Speed: {playbackRate}x
+                    </button>
+                  </div>
+                  {isVideo ? (
+                    <video
+                      ref={(el) => {
+                        mediaRef.current = el;
+                      }}
+                      src={activeMeeting.audioUrl}
+                      controls
+                      className="w-full max-h-80 rounded-lg bg-black"
+                    />
+                  ) : (
+                    <audio
+                      ref={(el) => {
+                        mediaRef.current = el;
+                      }}
+                      src={activeMeeting.audioUrl}
+                      controls
+                      className="w-full"
+                    />
+                  )}
+                  {activeMeeting.chapters.length > 0 && (
+                    <div className="flex flex-wrap gap-2 pt-2 border-t border-white/10">
+                      {activeMeeting.chapters.map((ch) => (
+                        <button
+                          key={`${ch.time}-${ch.label}`}
+                          type="button"
+                          onClick={() => seekChapter(ch.seconds)}
+                          className="text-[11px] px-2.5 py-1 rounded-lg bg-white/10 hover:bg-indigo-500/40"
+                        >
+                          <span className="font-mono text-indigo-300 mr-1.5">{ch.time}</span>
+                          {ch.label}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              ) : (
+                <div className="p-4 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-dashed border-slate-300 dark:border-slate-700 flex flex-wrap items-center justify-between gap-3 text-xs">
+                  <div className="text-slate-500">
+                    No audio or video recording uploaded for this session yet.
+                  </div>
+                  {perms.canManageMeetings && (
+                    <>
+                      <input
+                        ref={uploadInputRef}
+                        type="file"
+                        accept="audio/*,video/*"
+                        onChange={handleMediaUpload}
+                        className="hidden"
+                      />
                       <button
-                        key={`${ch.time}-${ch.label}`}
                         type="button"
-                        onClick={() => seekToPct(ch.pct)}
-                        className="text-[11px] px-2.5 py-1 rounded-lg bg-white/10 hover:bg-indigo-500/40 transition-colors"
+                        disabled={uploadingMedia}
+                        onClick={() => uploadInputRef.current?.click()}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white font-semibold"
                       >
-                        <span className="font-mono text-indigo-300 mr-1.5">{ch.time}</span>
-                        {ch.label}
+                        <Upload className="w-3.5 h-3.5" />
+                        {uploadingMedia ? 'Uploading...' : 'Upload Audio / Video'}
                       </button>
-                    ))}
-                  </div>
-                )}
-              </div>
-            ) : (
-              <div className="bg-white dark:bg-slate-900 border border-amber-200 dark:border-amber-500/30 rounded-2xl p-5 space-y-2">
-                <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-amber-600 dark:text-amber-400">
-                  <Calendar className="w-4 h-4" aria-hidden="true" />
-                  Upcoming Session • {formatDateShort(activeMeeting.date, true)} ({activeMeeting.duration})
+                    </>
+                  )}
                 </div>
-                <h3 className="text-base font-bold">{activeMeeting.title}</h3>
-                <div className="text-xs text-slate-500">
-                  Host: {userMap.get(activeMeeting.hostId)?.name || 'Unknown'} • Attendees:{' '}
-                  {activeMeeting.attendees.map((id) => userMap.get(id)?.name).filter(Boolean).join(', ')}
-                </div>
-              </div>
-            )}
+              )}
+            </div>
 
-            {/* Action Items */}
+            {/* Action Items (with Requirement Link + Task Conversion) */}
             <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 space-y-3">
               <h4 className="text-sm font-bold">Action Items ({activeMeeting.actionItems.length})</h4>
               {activeMeeting.actionItems.length === 0 ? (
@@ -326,13 +426,21 @@ export function ProjectMeetingsTab({
               ) : (
                 activeMeeting.actionItems.map((ai) => {
                   const owner = userMap.get(ai.assigneeId);
+                  const linkedReq = ai.linkedRequirementId ? reqMap.get(ai.linkedRequirementId) : undefined;
                   return (
                     <div
                       key={ai.id}
                       className="flex flex-wrap items-center justify-between gap-3 p-3 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200/70 dark:border-slate-800 text-xs"
                     >
                       <div className="min-w-0 flex-1">
-                        <div className="font-medium">{ai.text}</div>
+                        <div className="font-medium flex items-center gap-2 flex-wrap">
+                          <span>{ai.text}</span>
+                          {linkedReq && (
+                            <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-indigo-50 dark:bg-indigo-500/15 text-indigo-600 dark:text-indigo-300">
+                              {linkedReq.key}
+                            </span>
+                          )}
+                        </div>
                         <div className="text-[11px] text-slate-400 mt-0.5">Owner: {owner?.name || 'Unassigned'}</div>
                       </div>
                       {ai.converted ? (
@@ -370,8 +478,8 @@ export function ProjectMeetingsTab({
                     aria-label="New action item"
                     value={aiText}
                     onChange={(e) => setAiText(e.target.value)}
-                    placeholder="Capture new action item..."
-                    className="flex-1 min-w-[180px] px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs"
+                    placeholder="Capture action item..."
+                    className="flex-1 min-w-[160px] px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs"
                   />
                   <select
                     aria-label="Action item owner"
@@ -381,6 +489,17 @@ export function ProjectMeetingsTab({
                   >
                     {assignable.map((u) => <option key={u.id} value={u.id}>{u.name}</option>)}
                   </select>
+                  <select
+                    aria-label="Link requirement"
+                    value={aiReqId}
+                    onChange={(e) => setAiReqId(e.target.value)}
+                    className="px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs"
+                  >
+                    <option value="">Link REQ (optional)</option>
+                    {(project.requirements || []).map((r) => (
+                      <option key={r.id} value={r.id}>{r.key}</option>
+                    ))}
+                  </select>
                   <button type="submit" className="px-3 py-1.5 rounded-lg bg-slate-900 dark:bg-white text-white dark:text-slate-900 text-xs font-semibold">
                     Add
                   </button>
@@ -388,14 +507,20 @@ export function ProjectMeetingsTab({
               )}
             </div>
 
-            {/* Transcript / Notes */}
-            <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5">
-              <h4 className="text-sm font-bold mb-2">
-                {activeMeeting.status === 'Recorded' ? 'Meeting Transcript' : 'Session Agenda & Notes'}
-              </h4>
-              <pre className="whitespace-pre-wrap font-sans text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
-                {activeMeeting.transcript}
-              </pre>
+            {/* Agenda & Transcript */}
+            <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 space-y-3">
+              {activeMeeting.agenda && (
+                <div>
+                  <h4 className="text-xs font-bold uppercase tracking-wider text-slate-400 mb-1">Agenda</h4>
+                  <p className="text-xs text-slate-700 dark:text-slate-300">{activeMeeting.agenda}</p>
+                </div>
+              )}
+              <div>
+                <h4 className="text-sm font-bold mb-1.5">Notes &amp; Transcript</h4>
+                <pre className="whitespace-pre-wrap font-sans text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
+                  {activeMeeting.transcript}
+                </pre>
+              </div>
             </div>
           </>
         ) : (

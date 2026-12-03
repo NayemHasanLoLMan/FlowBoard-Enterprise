@@ -303,6 +303,8 @@ interface ProjectBoardTabProps {
   onMoveTask: (taskId: string, targetColId: string, position?: number) => void;
   onBulkAction: (taskIds: string[], action: 'move' | 'priority' | 'assignee' | 'sprint' | 'delete', value?: string) => void;
   onToggleStrictWip: (col: BoardColumn) => void;
+  onSaveView?: (view: { name: string; sprintFilter: string; priorityFilter: string; assigneeFilter: string; swimlane: SwimlaneMode; searchQuery: string }) => void;
+  onDeleteView?: (viewId: string) => void;
 }
 
 export function ProjectBoardTab({
@@ -322,11 +324,16 @@ export function ProjectBoardTab({
   onMoveTask,
   onBulkAction,
   onToggleStrictWip,
+  onSaveView,
+  onDeleteView,
 }: ProjectBoardTabProps) {
-  const [sprintFilter, setSprintFilter] = useState<string>('all');
+  const activeSprint = project.sprints.find((s) => s.status === 'active');
+  const [sprintFilter, setSprintFilter] = useState<string>(activeSprint?.id || 'all');
   const [swimlane, setSwimlane] = useState<SwimlaneMode>('none');
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [activeDragId, setActiveDragId] = useState<string | null>(null);
+  const [savingViewName, setSavingViewName] = useState('');
+  const [showSaveView, setShowSaveView] = useState(false);
 
   const userMap = useMemo(() => new Map(users.map((u) => [u.id, u])), [users]);
   const sensors = useSensors(
@@ -445,6 +452,91 @@ export function ProjectBoardTab({
 
   return (
     <div className="flex flex-col h-full">
+      {/* Active Sprint Banner + Saved Views */}
+      <div className="px-4 lg:px-6 py-2 bg-slate-50 dark:bg-slate-950/60 border-b border-slate-200/70 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2 text-xs shrink-0">
+        <div className="flex flex-wrap items-center gap-2">
+          {activeSprint && (
+            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-indigo-50 dark:bg-indigo-500/15 text-indigo-700 dark:text-indigo-300 font-semibold">
+              Active: {activeSprint.name}
+              {activeSprint.goal && <span className="font-normal text-indigo-600/80 dark:text-indigo-300/80">— {activeSprint.goal}</span>}
+            </span>
+          )}
+          {(project.savedViews || []).map((sv) => (
+            <span
+              key={sv.id}
+              className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700"
+            >
+              <button
+                type="button"
+                onClick={() => {
+                  setSprintFilter(sv.sprintFilter);
+                  setPriorityFilter(sv.priorityFilter);
+                  setAssigneeFilter(sv.assigneeFilter);
+                  setSwimlane(sv.swimlane);
+                  setSearchQuery(sv.searchQuery);
+                }}
+                className="font-medium hover:text-indigo-600"
+              >
+                {sv.name}
+              </button>
+              {perms.canEditTasks && onDeleteView && (
+                <button
+                  type="button"
+                  aria-label={`Delete saved view ${sv.name}`}
+                  onClick={() => onDeleteView(sv.id)}
+                  className="text-slate-400 hover:text-rose-500"
+                >
+                  ×
+                </button>
+              )}
+            </span>
+          ))}
+        </div>
+        {perms.canEditTasks && onSaveView && (
+          showSaveView ? (
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                if (!savingViewName.trim()) return;
+                onSaveView({
+                  name: savingViewName.trim(),
+                  sprintFilter,
+                  priorityFilter,
+                  assigneeFilter,
+                  swimlane,
+                  searchQuery,
+                });
+                setSavingViewName('');
+                setShowSaveView(false);
+              }}
+              className="flex items-center gap-1.5"
+            >
+              <input
+                aria-label="Saved view name"
+                value={savingViewName}
+                onChange={(e) => setSavingViewName(e.target.value)}
+                placeholder="View name..."
+                className="px-2 py-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs w-32"
+              />
+              <button type="submit" className="px-2.5 py-1 rounded-lg bg-indigo-600 text-white font-semibold">
+                Save
+              </button>
+              <button type="button" onClick={() => setShowSaveView(false)} className="text-slate-400 hover:text-slate-600">
+                ×
+              </button>
+            </form>
+          ) : (
+            <button
+              type="button"
+              onClick={() => setShowSaveView(true)}
+              className="text-[11px] font-semibold text-indigo-600 dark:text-indigo-400 hover:underline"
+            >
+              + Save Current View
+            </button>
+          )
+        )}
+      </div>
+
       {/* Toolbar */}
       <div className="px-4 lg:px-6 py-3 bg-white dark:bg-slate-900 border-b border-slate-200/80 dark:border-slate-800 flex flex-wrap items-center justify-between gap-3 shrink-0">
         <div className="flex flex-wrap items-center gap-2">

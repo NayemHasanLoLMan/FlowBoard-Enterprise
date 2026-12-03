@@ -75,11 +75,6 @@ export function userCanAccessProject(user: User, projectId: string): boolean {
 
 /**
  * Strictly enforces RBAC and field-level security BEFORE any JSON leaves the server.
- * - Filters projects to only those the user is authorized to view
- * - Masks hourlyRate, totalBudget, and expenses when !perms.canViewBudget
- * - Strips repo metadata when !perms.canViewRepo
- * - Strips automations & run logs when !perms.canManageAutomations
- * - Scopes audit logs to accessible projects (and strips budget/internal events for viewers)
  */
 export function sanitizeWorkspaceForUser(
   raw: {
@@ -107,12 +102,15 @@ export function sanitizeWorkspaceForUser(
     repo: perms.canViewRepo
       ? p.repo
       : {
+          connected: false,
+          provider: 'github',
           name: 'Restricted',
           branch: 'main',
           cloneUrl: '',
-          ciStatus: 'Passing',
+          hasWebhookSecret: false,
+          ciStatus: 'Unknown',
           lastBuildTime: '',
-          dora: { deployFreqPerWeek: 0, leadTimeHours: 0, changeFailurePct: 0, mttrHours: 0 },
+          dora: null,
           prs: [],
           commits: [],
           deployments: [],

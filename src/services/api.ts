@@ -2,10 +2,18 @@ import type {
   AutomationCondition,
   AutomationRule,
   Expense,
+  FileFolder,
   HealthStatus,
   Issue,
+  NotificationPreferences,
   PriorityId,
+  ProjectFile,
+  Requirement,
+  RequirementStatus,
+  RequirementType,
   RoleId,
+  SavedBoardView,
+  SwimlaneMode,
   Task,
   ThemeMode,
   TimeLogStatus,
@@ -15,23 +23,37 @@ import type {
 
 export class ApiError extends Error {
   public readonly status: number;
-  constructor(message: string, status: number) {
+  public readonly code?: string;
+  public readonly workspace?: WorkspaceData;
+  constructor(message: string, status: number, code?: string, workspace?: WorkspaceData) {
     super(message);
     this.name = 'ApiError';
     this.status = status;
+    this.code = code;
+    this.workspace = workspace;
   }
 }
 
-async function request<T>(url: string, init: RequestInit = {}): Promise<T> {
+const projectRevisions = new Map<string, number>();
+
+export function syncProjectRevisions(workspace: WorkspaceData): void {
+  for (const p of workspace.projects) {
+    if (typeof p.revision === 'number') {
+      projectRevisions.set(p.id, p.revision);
+    }
+  }
+}
+
+async function request<T>(url: string, init: RequestInit = {}, projectIdForLock?: string): Promise<T> {
   const headers = new Headers(init.headers);
   if (!(init.body instanceof FormData) && init.body && !headers.has('Content-Type')) {
     headers.set('Content-Type', 'application/json');
   }
-  const res = await fetch(url, {
-    credentials: 'include',
-    ...init,
-    headers,
-  });
+  if (projectIdForLock && projectRevisions.has(projectIdForLock)) {
+    headers.set('X-Expected-Revision', String(projectRevisions.get(projectIdForLock)));
+  }
+
+  const res = await fetch(url, { credentials: 'include', ...init, headers });
   const text = await res.text();
   let json: Record<string, unknown> = {};
   if (text) {
@@ -42,10 +64,19 @@ async function request<T>(url: string, init: RequestInit = {}): Promise<T> {
     }
   }
   if (!res.ok) {
+    const freshWs = json.workspace as WorkspaceData | undefined;
+    if (freshWs) syncProjectRevisions(freshWs);
     throw new ApiError(
       typeof json.error === 'string' ? json.error : `Request failed (${res.status})`,
-      res.status
+      res.status,
+      typeof json.code === 'string' ? json.code : undefined,
+      freshWs
     );
+  }
+  const maybeWs = (json as { workspace?: WorkspaceData }).workspace;
+  if (maybeWs) syncProjectRevisions(maybeWs);
+  if (Array.isArray((json as unknown as WorkspaceData).projects)) {
+    syncProjectRevisions(json as unknown as WorkspaceData);
   }
   return json as T;
 }
@@ -76,49 +107,25 @@ export interface SessionInfo {
 }
 
 export const api = {
-  getAuthConfig: () =>
-    request<{ allowDemoLogin: boolean; demoUsers: DemoUserPreview[] }>('/api/v1/auth/config'),
-
+  getAuthConfig: () => request<{ allowDemoLogin: boolean; demoUsers: DemoUserPreview[] }>('/api/v1/auth/config'),
   me: () => request<AuthResponse>('/api/v1/auth/me'),
-
   login: (email: string, password: string) =>
-    request<AuthResponse>('/api/v1/auth/login', {
-      method: 'POST',
-      body: JSON.stringify({ email, password }),
-    }),
-
+    request<AuthResponse>('/api/v1/auth/login', { method: 'POST', body: JSON.stringify({ email, password }) }),
   register: (payload: { name: string; email: string; password: string; title?: string }) =>
-    request<AuthResponse>('/api/v1/auth/register', {
-      method: 'POST',
-      body: JSON.stringify(payload),
-    }),
-
+    request<AuthResponse>('/api/v1/auth/register', { method: 'POST', body: JSON.stringify(payload) }),
+  acceptInvite: (token: string, password: string) =>
+    request<AuthResponse>('/api/v1/auth/accept-invite', { method: 'POST', body: JSON.stringify({ token, password }) }),
   demoLogin: (userId: string) =>
-    request<AuthResponse>('/api/v1/auth/demo-login', {
-      method: 'POST',
-      body: JSON.stringify({ userId }),
-    }),
-
+    request<AuthResponse>('/api/v1/auth/demo-login', { method: 'POST', body: JSON.stringify({ userId }) }),
   logout: () => request<{ ok: boolean }>('/api/v1/auth/logout', { method: 'POST' }),
-
-  listSessions: () =>
-    request<{ currentSessionId: string; sessions: SessionInfo[] }>('/api/v1/auth/sessions'),
-
+  listSessions: () => request<{ currentSessionId: string; sessions: SessionInfo[] }>('/api/v1/auth/sessions'),
   revokeSession: (sessionId: string) =>
-    request<{ ok: boolean }>(`/api/v1/auth/sessions/${encodeURIComponent(sessionId)}`, {
-      method: 'DELETE',
-    }),
+    request<{ ok: boolean }>(`/api/v1/auth/sessions/${encodeURIComponent(sessionId)}`, { method: 'DELETE' }),
 
   getWorkspace: () => request<WorkspaceData>('/api/v1/workspace'),
-
   setTheme: (theme: ThemeMode) =>
-    request<{ theme: ThemeMode }>('/api/v1/workspace/theme', {
-      method: 'PATCH',
-      body: JSON.stringify({ theme }),
-    }),
-
-  resetWorkspace: () =>
-    request<AuthResponse>('/api/v1/workspace/reset', { method: 'POST' }),
+    request<{ theme: ThemeMode }>('/api/v1/workspace/theme', { method: 'PATCH', body: JSON.stringify({ theme }) }),
+  resetWorkspace: () => request<AuthResponse>('/api/v1/workspace/reset', { method: 'POST' }),
 
   // Users
   createUser: (payload: {
@@ -132,7 +139,7 @@ export const api = {
     weeklyCapacity?: number;
     projectIds?: string[];
   }) =>
-    request<{ user: User; workspace: WorkspaceData }>('/api/v1/users', {
+    request<{ user: User; inviteToken?: string; workspace: WorkspaceData }>('/api/v1/users', {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
@@ -147,9 +154,7 @@ export const api = {
     }),
 
   deleteUser: (userId: string) =>
-    request<{ ok: boolean; workspace: WorkspaceData }>(`/api/v1/users/${encodeURIComponent(userId)}`, {
-      method: 'DELETE',
-    }),
+    request<{ ok: boolean; workspace: WorkspaceData }>(`/api/v1/users/${encodeURIComponent(userId)}`, { method: 'DELETE' }),
 
   // Projects
   createProject: (payload: {
@@ -159,6 +164,7 @@ export const api = {
     currency?: 'USD' | 'EUR' | 'GBP' | 'CAD';
     totalBudget: number;
     charter?: string;
+    template?: 'software' | 'client' | 'blank';
   }) =>
     request<{ project: WorkspaceData['projects'][number]; workspace: WorkspaceData }>('/api/v1/projects', {
       method: 'POST',
@@ -169,77 +175,175 @@ export const api = {
     projectId: string,
     patch: { name?: string; health?: HealthStatus; charter?: string; totalBudget?: number; currency?: string }
   ) =>
-    request<{ workspace: WorkspaceData }>(`/api/v1/projects/${encodeURIComponent(projectId)}`, {
-      method: 'PATCH',
-      body: JSON.stringify(patch),
-    }),
+    request<{ workspace: WorkspaceData }>(
+      `/api/v1/projects/${encodeURIComponent(projectId)}`,
+      { method: 'PATCH', body: JSON.stringify(patch) },
+      projectId
+    ),
 
-  deleteProject: (projectId: string) =>
-    request<{ workspace: WorkspaceData }>(`/api/v1/projects/${encodeURIComponent(projectId)}`, {
-      method: 'DELETE',
-    }),
-
-  // Columns, Sprints, Epics, Milestones
-  createColumn: (
+  // Saved Views
+  createSavedView: (
     projectId: string,
-    payload: { name: string; color: string; category: string; wipLimit: number; wipStrict: boolean }
+    payload: { name: string; sprintFilter: string; priorityFilter: string; assigneeFilter: string; swimlane: SwimlaneMode; searchQuery: string }
   ) =>
-    request<{ workspace: WorkspaceData }>(`/api/v1/projects/${encodeURIComponent(projectId)}/columns`, {
-      method: 'POST',
-      body: JSON.stringify(payload),
-    }),
+    request<{ view: SavedBoardView; workspace: WorkspaceData }>(
+      `/api/v1/projects/${encodeURIComponent(projectId)}/saved-views`,
+      { method: 'POST', body: JSON.stringify(payload) },
+      projectId
+    ),
 
-  updateColumn: (
-    projectId: string,
-    colId: string,
-    patch: { name?: string; wipLimit?: number; wipStrict?: boolean; color?: string }
-  ) =>
+  deleteSavedView: (projectId: string, viewId: string) =>
+    request<{ workspace: WorkspaceData }>(
+      `/api/v1/projects/${encodeURIComponent(projectId)}/saved-views/${encodeURIComponent(viewId)}`,
+      { method: 'DELETE' },
+      projectId
+    ),
+
+  // Columns, Sprints, Milestones
+  updateColumn: (projectId: string, colId: string, patch: { name?: string; wipLimit?: number; wipStrict?: boolean; color?: string }) =>
     request<{ workspace: WorkspaceData }>(
       `/api/v1/projects/${encodeURIComponent(projectId)}/columns/${encodeURIComponent(colId)}`,
-      { method: 'PATCH', body: JSON.stringify(patch) }
+      { method: 'PATCH', body: JSON.stringify(patch) },
+      projectId
     ),
 
   createSprint: (
     projectId: string,
-    payload: { name: string; goal: string; startDate: string; endDate: string; status?: 'planned' | 'active' }
+    payload: { name: string; goal: string; startDate: string; endDate: string; capacityPoints?: number; status?: 'planned' | 'active' }
   ) =>
-    request<{ workspace: WorkspaceData }>(`/api/v1/projects/${encodeURIComponent(projectId)}/sprints`, {
-      method: 'POST',
-      body: JSON.stringify(payload),
-    }),
-
-  updateSprintStatus: (projectId: string, sprintId: string, status: 'planned' | 'active' | 'completed') =>
     request<{ workspace: WorkspaceData }>(
-      `/api/v1/projects/${encodeURIComponent(projectId)}/sprints/${encodeURIComponent(sprintId)}`,
-      { method: 'PATCH', body: JSON.stringify({ status }) }
+      `/api/v1/projects/${encodeURIComponent(projectId)}/sprints`,
+      { method: 'POST', body: JSON.stringify(payload) },
+      projectId
     ),
 
-  createEpic: (projectId: string, payload: { name: string; color: string; description: string }) =>
-    request<{ workspace: WorkspaceData }>(`/api/v1/projects/${encodeURIComponent(projectId)}/epics`, {
-      method: 'POST',
-      body: JSON.stringify(payload),
-    }),
-
-  createMilestone: (projectId: string, payload: { title: string; dueDate: string }) =>
-    request<{ workspace: WorkspaceData }>(`/api/v1/projects/${encodeURIComponent(projectId)}/milestones`, {
-      method: 'POST',
-      body: JSON.stringify(payload),
-    }),
-
-  updateMilestone: (
+  updateSprint: (
     projectId: string,
-    milestoneId: string,
-    patch: { completed?: boolean; title?: string; dueDate?: string }
+    sprintId: string,
+    patch: {
+      name?: string;
+      goal?: string;
+      startDate?: string;
+      endDate?: string;
+      capacityPoints?: number;
+      status?: 'planned' | 'active' | 'completed';
+      closeOtherActive?: boolean;
+      carryOverToSprintId?: string | null;
+    }
   ) =>
     request<{ workspace: WorkspaceData }>(
+      `/api/v1/projects/${encodeURIComponent(projectId)}/sprints/${encodeURIComponent(sprintId)}`,
+      { method: 'PATCH', body: JSON.stringify(patch) },
+      projectId
+    ),
+
+  deleteSprint: (projectId: string, sprintId: string) =>
+    request<{ workspace: WorkspaceData }>(
+      `/api/v1/projects/${encodeURIComponent(projectId)}/sprints/${encodeURIComponent(sprintId)}`,
+      { method: 'DELETE' },
+      projectId
+    ),
+
+  createMilestone: (projectId: string, payload: { title: string; dueDate: string }) =>
+    request<{ workspace: WorkspaceData }>(
+      `/api/v1/projects/${encodeURIComponent(projectId)}/milestones`,
+      { method: 'POST', body: JSON.stringify(payload) },
+      projectId
+    ),
+
+  updateMilestone: (projectId: string, milestoneId: string, patch: { completed?: boolean; title?: string; dueDate?: string }) =>
+    request<{ workspace: WorkspaceData }>(
       `/api/v1/projects/${encodeURIComponent(projectId)}/milestones/${encodeURIComponent(milestoneId)}`,
-      { method: 'PATCH', body: JSON.stringify(patch) }
+      { method: 'PATCH', body: JSON.stringify(patch) },
+      projectId
     ),
 
   deleteMilestone: (projectId: string, milestoneId: string) =>
     request<{ workspace: WorkspaceData }>(
       `/api/v1/projects/${encodeURIComponent(projectId)}/milestones/${encodeURIComponent(milestoneId)}`,
-      { method: 'DELETE' }
+      { method: 'DELETE' },
+      projectId
+    ),
+
+  // Requirements Register
+  createRequirement: (
+    projectId: string,
+    payload: {
+      title: string;
+      statement: string;
+      type: RequirementType;
+      priority: PriorityId;
+      epicId?: string;
+      sprintId?: string;
+      acceptanceCriteria: string[];
+    }
+  ) =>
+    request<{ requirement: Requirement; workspace: WorkspaceData }>(
+      `/api/v1/projects/${encodeURIComponent(projectId)}/requirements`,
+      { method: 'POST', body: JSON.stringify(payload) },
+      projectId
+    ),
+
+  updateRequirement: (
+    projectId: string,
+    reqId: string,
+    patch: Partial<{
+      title: string;
+      statement: string;
+      type: RequirementType;
+      priority: PriorityId;
+      status: RequirementStatus;
+      epicId: string | null;
+      sprintId: string | null;
+      acceptanceCriteria: Requirement['acceptanceCriteria'];
+      linkedTaskIds: string[];
+      linkedDocIds: string[];
+      linkedFileIds: string[];
+    }>
+  ) =>
+    request<{ requirement: Requirement; workspace: WorkspaceData }>(
+      `/api/v1/projects/${encodeURIComponent(projectId)}/requirements/${encodeURIComponent(reqId)}`,
+      { method: 'PATCH', body: JSON.stringify(patch) },
+      projectId
+    ),
+
+  createTaskFromRequirement: (projectId: string, reqId: string) =>
+    request<{ task: Task; workspace: WorkspaceData }>(
+      `/api/v1/projects/${encodeURIComponent(projectId)}/requirements/${encodeURIComponent(reqId)}/create-task`,
+      { method: 'POST' },
+      projectId
+    ),
+
+  deleteRequirement: (projectId: string, reqId: string) =>
+    request<{ workspace: WorkspaceData }>(
+      `/api/v1/projects/${encodeURIComponent(projectId)}/requirements/${encodeURIComponent(reqId)}`,
+      { method: 'DELETE' },
+      projectId
+    ),
+
+  // Project File Vault
+  uploadProjectFile: (
+    projectId: string,
+    payload: { file: File; folder: FileFolder; description?: string; linkedRequirementId?: string; linkedMeetingId?: string }
+  ) => {
+    const fd = new FormData();
+    fd.append('file', payload.file);
+    fd.append('folder', payload.folder);
+    if (payload.description) fd.append('description', payload.description);
+    if (payload.linkedRequirementId) fd.append('linkedRequirementId', payload.linkedRequirementId);
+    if (payload.linkedMeetingId) fd.append('linkedMeetingId', payload.linkedMeetingId);
+    return request<{ file: ProjectFile; workspace: WorkspaceData }>(
+      `/api/v1/projects/${encodeURIComponent(projectId)}/files`,
+      { method: 'POST', body: fd },
+      projectId
+    );
+  },
+
+  deleteProjectFile: (projectId: string, fileId: string) =>
+    request<{ workspace: WorkspaceData }>(
+      `/api/v1/projects/${encodeURIComponent(projectId)}/files/${encodeURIComponent(fileId)}`,
+      { method: 'DELETE' },
+      projectId
     ),
 
   // Tasks
@@ -252,6 +356,7 @@ export const api = {
       issueType?: Task['issueType'];
       epicId?: string;
       sprintId?: string;
+      requirementId?: string;
       priority: PriorityId;
       assigneeId: string;
       startDate: string;
@@ -262,56 +367,60 @@ export const api = {
   ) =>
     request<{ task: Task; triggered: string[]; workspace: WorkspaceData }>(
       `/api/v1/projects/${encodeURIComponent(projectId)}/tasks`,
-      { method: 'POST', body: JSON.stringify(payload) }
+      { method: 'POST', body: JSON.stringify(payload) },
+      projectId
     ),
 
-  updateTask: (projectId: string, taskId: string, patch: Partial<Task>) =>
+  updateTask: (projectId: string, taskId: string, patch: Record<string, unknown>) =>
     request<{ task: Task; triggered: string[]; workspace: WorkspaceData }>(
       `/api/v1/projects/${encodeURIComponent(projectId)}/tasks/${encodeURIComponent(taskId)}`,
-      { method: 'PATCH', body: JSON.stringify(patch) }
+      { method: 'PATCH', body: JSON.stringify(patch) },
+      projectId
     ),
 
   moveTask: (projectId: string, taskId: string, targetColId: string, position?: number) =>
     request<{ triggered: string[]; workspace: WorkspaceData }>(
       `/api/v1/projects/${encodeURIComponent(projectId)}/tasks/${encodeURIComponent(taskId)}/move`,
-      { method: 'POST', body: JSON.stringify({ targetColId, position }) }
+      { method: 'POST', body: JSON.stringify({ targetColId, position }) },
+      projectId
     ),
 
   bulkTasks: (
     projectId: string,
     payload: { taskIds: string[]; action: 'move' | 'priority' | 'assignee' | 'sprint' | 'delete'; value?: string }
   ) =>
-    request<{ workspace: WorkspaceData }>(`/api/v1/projects/${encodeURIComponent(projectId)}/tasks/bulk`, {
-      method: 'POST',
-      body: JSON.stringify(payload),
-    }),
+    request<{ workspace: WorkspaceData }>(
+      `/api/v1/projects/${encodeURIComponent(projectId)}/tasks/bulk`,
+      { method: 'POST', body: JSON.stringify(payload) },
+      projectId
+    ),
 
   deleteTask: (projectId: string, taskId: string) =>
     request<{ workspace: WorkspaceData }>(
       `/api/v1/projects/${encodeURIComponent(projectId)}/tasks/${encodeURIComponent(taskId)}`,
-      { method: 'DELETE' }
+      { method: 'DELETE' },
+      projectId
     ),
 
   addComment: (projectId: string, taskId: string, text: string) =>
     request<{ workspace: WorkspaceData }>(
       `/api/v1/projects/${encodeURIComponent(projectId)}/tasks/${encodeURIComponent(taskId)}/comments`,
-      { method: 'POST', body: JSON.stringify({ text }) }
+      { method: 'POST', body: JSON.stringify({ text }) },
+      projectId
     ),
 
-  addTimeLog: (
-    projectId: string,
-    taskId: string,
-    payload: { hours: number; note: string; billable?: boolean; date?: string }
-  ) =>
+  addTimeLog: (projectId: string, taskId: string, payload: { hours: number; note: string; billable?: boolean; date?: string }) =>
     request<{ triggered: string[]; workspace: WorkspaceData }>(
       `/api/v1/projects/${encodeURIComponent(projectId)}/tasks/${encodeURIComponent(taskId)}/time-logs`,
-      { method: 'POST', body: JSON.stringify(payload) }
+      { method: 'POST', body: JSON.stringify(payload) },
+      projectId
     ),
 
   updateTimeLogStatus: (projectId: string, taskId: string, logId: string, status: TimeLogStatus) =>
     request<{ workspace: WorkspaceData }>(
       `/api/v1/projects/${encodeURIComponent(projectId)}/tasks/${encodeURIComponent(taskId)}/time-logs/${encodeURIComponent(logId)}`,
-      { method: 'PATCH', body: JSON.stringify({ status }) }
+      { method: 'PATCH', body: JSON.stringify({ status }) },
+      projectId
     ),
 
   uploadAttachment: (projectId: string, taskId: string, file: File) => {
@@ -319,7 +428,8 @@ export const api = {
     fd.append('file', file);
     return request<{ workspace: WorkspaceData }>(
       `/api/v1/projects/${encodeURIComponent(projectId)}/tasks/${encodeURIComponent(taskId)}/attachments`,
-      { method: 'POST', body: fd }
+      { method: 'POST', body: fd },
+      projectId
     );
   },
 
@@ -340,113 +450,156 @@ export const api = {
   ) =>
     request<{ issue: Issue; triggered: string[]; workspace: WorkspaceData }>(
       `/api/v1/projects/${encodeURIComponent(projectId)}/issues`,
-      { method: 'POST', body: JSON.stringify(payload) }
+      { method: 'POST', body: JSON.stringify(payload) },
+      projectId
     ),
 
   updateIssue: (projectId: string, issueId: string, patch: Partial<Issue>) =>
     request<{ workspace: WorkspaceData }>(
       `/api/v1/projects/${encodeURIComponent(projectId)}/issues/${encodeURIComponent(issueId)}`,
-      { method: 'PATCH', body: JSON.stringify(patch) }
+      { method: 'PATCH', body: JSON.stringify(patch) },
+      projectId
     ),
 
   deleteIssue: (projectId: string, issueId: string) =>
     request<{ workspace: WorkspaceData }>(
       `/api/v1/projects/${encodeURIComponent(projectId)}/issues/${encodeURIComponent(issueId)}`,
-      { method: 'DELETE' }
+      { method: 'DELETE' },
+      projectId
     ),
 
   // Docs
   createDoc: (projectId: string, payload: { title: string; category: string; content: string }) =>
     request<{ doc: WorkspaceData['projects'][number]['docs'][number]; workspace: WorkspaceData }>(
       `/api/v1/projects/${encodeURIComponent(projectId)}/docs`,
-      { method: 'POST', body: JSON.stringify(payload) }
+      { method: 'POST', body: JSON.stringify(payload) },
+      projectId
     ),
 
   updateDoc: (projectId: string, docId: string, payload: { title: string; category: string; content: string }) =>
     request<{ doc: WorkspaceData['projects'][number]['docs'][number]; workspace: WorkspaceData }>(
       `/api/v1/projects/${encodeURIComponent(projectId)}/docs/${encodeURIComponent(docId)}`,
-      { method: 'PUT', body: JSON.stringify(payload) }
+      { method: 'PUT', body: JSON.stringify(payload) },
+      projectId
     ),
 
   restoreDocVersion: (projectId: string, docId: string, version: string) =>
     request<{ workspace: WorkspaceData }>(
       `/api/v1/projects/${encodeURIComponent(projectId)}/docs/${encodeURIComponent(docId)}/restore`,
-      { method: 'POST', body: JSON.stringify({ version }) }
+      { method: 'POST', body: JSON.stringify({ version }) },
+      projectId
     ),
 
   deleteDoc: (projectId: string, docId: string) =>
     request<{ workspace: WorkspaceData }>(
       `/api/v1/projects/${encodeURIComponent(projectId)}/docs/${encodeURIComponent(docId)}`,
-      { method: 'DELETE' }
+      { method: 'DELETE' },
+      projectId
     ),
 
   // Expenses
-  createExpense: (
-    projectId: string,
-    payload: { title: string; category: string; amount: number; capex?: boolean }
-  ) =>
+  createExpense: (projectId: string, payload: { title: string; category: string; amount: number; capex?: boolean }) =>
     request<{ expense: Expense; workspace: WorkspaceData }>(
       `/api/v1/projects/${encodeURIComponent(projectId)}/expenses`,
-      { method: 'POST', body: JSON.stringify(payload) }
+      { method: 'POST', body: JSON.stringify(payload) },
+      projectId
     ),
 
-  decideExpense: (
-    projectId: string,
-    expId: string,
-    status: 'Approved' | 'Rejected',
-    rejectionReason?: string
-  ) =>
+  decideExpense: (projectId: string, expId: string, status: 'Approved' | 'Rejected', rejectionReason?: string) =>
     request<{ triggered: string[]; workspace: WorkspaceData }>(
       `/api/v1/projects/${encodeURIComponent(projectId)}/expenses/${encodeURIComponent(expId)}`,
-      { method: 'PATCH', body: JSON.stringify({ status, rejectionReason }) }
+      { method: 'PATCH', body: JSON.stringify({ status, rejectionReason }) },
+      projectId
     ),
 
-  // Meetings
+  // Meetings & Real Media Upload
   createMeeting: (
     projectId: string,
     payload: {
       title: string;
       date: string;
+      startTime: string;
+      timezone: string;
       durationSec: number;
+      meetingUrl?: string;
+      agenda?: string;
       status: 'Recorded' | 'Upcoming';
       attendees: string[];
       transcript: string;
     }
   ) =>
-    request<{ workspace: WorkspaceData }>(`/api/v1/projects/${encodeURIComponent(projectId)}/meetings`, {
-      method: 'POST',
-      body: JSON.stringify(payload),
-    }),
+    request<{ workspace: WorkspaceData }>(
+      `/api/v1/projects/${encodeURIComponent(projectId)}/meetings`,
+      { method: 'POST', body: JSON.stringify(payload) },
+      projectId
+    ),
 
-  addMeetingActionItem: (projectId: string, meetingId: string, payload: { text: string; assigneeId: string }) =>
+  updateMeeting: (projectId: string, meetingId: string, patch: Record<string, unknown>) =>
+    request<{ workspace: WorkspaceData }>(
+      `/api/v1/projects/${encodeURIComponent(projectId)}/meetings/${encodeURIComponent(meetingId)}`,
+      { method: 'PATCH', body: JSON.stringify(patch) },
+      projectId
+    ),
+
+  deleteMeeting: (projectId: string, meetingId: string) =>
+    request<{ workspace: WorkspaceData }>(
+      `/api/v1/projects/${encodeURIComponent(projectId)}/meetings/${encodeURIComponent(meetingId)}`,
+      { method: 'DELETE' },
+      projectId
+    ),
+
+  uploadMeetingRecording: (projectId: string, meetingId: string, file: File) => {
+    const fd = new FormData();
+    fd.append('recording', file);
+    return request<{ audioUrl: string; workspace: WorkspaceData }>(
+      `/api/v1/projects/${encodeURIComponent(projectId)}/meetings/${encodeURIComponent(meetingId)}/recording`,
+      { method: 'POST', body: fd },
+      projectId
+    );
+  },
+
+  addMeetingActionItem: (
+    projectId: string,
+    meetingId: string,
+    payload: { text: string; assigneeId: string; linkedRequirementId?: string }
+  ) =>
     request<{ workspace: WorkspaceData }>(
       `/api/v1/projects/${encodeURIComponent(projectId)}/meetings/${encodeURIComponent(meetingId)}/action-items`,
-      { method: 'POST', body: JSON.stringify(payload) }
+      { method: 'POST', body: JSON.stringify(payload) },
+      projectId
     ),
 
   convertActionItem: (projectId: string, meetingId: string, itemId: string) =>
     request<{ task: Task; workspace: WorkspaceData }>(
       `/api/v1/projects/${encodeURIComponent(projectId)}/meetings/${encodeURIComponent(meetingId)}/action-items/${encodeURIComponent(itemId)}/convert`,
-      { method: 'POST' }
+      { method: 'POST' },
+      projectId
     ),
 
   // Repo
+  configureRepo: (
+    projectId: string,
+    payload: { provider?: 'github' | 'gitlab'; name?: string; branch?: string; cloneUrl?: string; connected?: boolean; webhookSecret?: string }
+  ) =>
+    request<{ workspace: WorkspaceData }>(
+      `/api/v1/projects/${encodeURIComponent(projectId)}/repo/config`,
+      { method: 'PATCH', body: JSON.stringify(payload) },
+      projectId
+    ),
+
   createPR: (projectId: string, payload: { title: string; branch: string; linkedTask: string }) =>
-    request<{ workspace: WorkspaceData }>(`/api/v1/projects/${encodeURIComponent(projectId)}/repo/prs`, {
-      method: 'POST',
-      body: JSON.stringify(payload),
-    }),
+    request<{ workspace: WorkspaceData }>(
+      `/api/v1/projects/${encodeURIComponent(projectId)}/repo/prs`,
+      { method: 'POST', body: JSON.stringify(payload) },
+      projectId
+    ),
 
   mergePR: (projectId: string, prId: string) =>
     request<{ triggered: string[]; workspace: WorkspaceData }>(
       `/api/v1/projects/${encodeURIComponent(projectId)}/repo/prs/${encodeURIComponent(prId)}/merge`,
-      { method: 'POST' }
+      { method: 'POST' },
+      projectId
     ),
-
-  triggerBuild: (projectId: string) =>
-    request<{ workspace: WorkspaceData }>(`/api/v1/projects/${encodeURIComponent(projectId)}/repo/builds`, {
-      method: 'POST',
-    }),
 
   // Automations
   createAutomation: (
@@ -458,28 +611,37 @@ export const api = {
       actions: AutomationRule['actions'];
     }
   ) =>
-    request<{ workspace: WorkspaceData }>(`/api/v1/projects/${encodeURIComponent(projectId)}/automations`, {
-      method: 'POST',
-      body: JSON.stringify(payload),
-    }),
+    request<{ workspace: WorkspaceData }>(
+      `/api/v1/projects/${encodeURIComponent(projectId)}/automations`,
+      { method: 'POST', body: JSON.stringify(payload) },
+      projectId
+    ),
 
   toggleAutomation: (projectId: string, ruleId: string, enabled: boolean) =>
     request<{ workspace: WorkspaceData }>(
       `/api/v1/projects/${encodeURIComponent(projectId)}/automations/${encodeURIComponent(ruleId)}`,
-      { method: 'PATCH', body: JSON.stringify({ enabled }) }
+      { method: 'PATCH', body: JSON.stringify({ enabled }) },
+      projectId
     ),
 
   deleteAutomation: (projectId: string, ruleId: string) =>
     request<{ workspace: WorkspaceData }>(
       `/api/v1/projects/${encodeURIComponent(projectId)}/automations/${encodeURIComponent(ruleId)}`,
-      { method: 'DELETE' }
+      { method: 'DELETE' },
+      projectId
     ),
 
-  // Notifications
-  markNotificationRead: (notifId: string) =>
-    request<{ workspace: WorkspaceData }>(`/api/v1/notifications/${encodeURIComponent(notifId)}/read`, {
+  // Notifications & Reminders
+  updateNotificationPrefs: (prefs: NotificationPreferences) =>
+    request<{ user: User; workspace: WorkspaceData }>('/api/v1/notifications/preferences', {
       method: 'PATCH',
+      body: JSON.stringify(prefs),
     }),
+
+  runReminders: () => request<{ created: number; workspace: WorkspaceData }>('/api/v1/reminders/run', { method: 'POST' }),
+
+  markNotificationRead: (notifId: string) =>
+    request<{ workspace: WorkspaceData }>(`/api/v1/notifications/${encodeURIComponent(notifId)}/read`, { method: 'PATCH' }),
 
   markAllNotificationsRead: () =>
     request<{ workspace: WorkspaceData }>('/api/v1/notifications/read-all', { method: 'PATCH' }),

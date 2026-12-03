@@ -2,10 +2,12 @@ import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
   Calendar,
+  ClipboardList,
   DollarSign,
   FileText,
   GitBranch,
   Kanban,
+  Layers,
   LayoutDashboard,
   Loader2,
   Lock,
@@ -16,8 +18,8 @@ import {
 import { ROLES } from './constants/rbac';
 import { TimerProvider, useTimer } from './context/TimerContext';
 import { WorkspaceProvider, useWorkspace } from './context/WorkspaceContext';
-import { api } from './services/api';
-import type { BoardSubView, ProjectTabId } from './types';
+import { api, ApiError } from './services/api';
+import type { BoardSubView, ProjectTabGroup, ProjectTabId } from './types';
 import { getProjectFinancials } from './utils/financials';
 import { CommandPalette } from './components/common/CommandPalette';
 import { ConfirmDialog } from './components/common/ConfirmDialog';
@@ -42,11 +44,30 @@ import { ProjectIssuesTab } from './components/project/ProjectIssuesTab';
 import { ProjectMeetingsTab } from './components/project/ProjectMeetingsTab';
 import { ProjectOverviewTab } from './components/project/ProjectOverviewTab';
 import { ProjectRepoTab } from './components/project/ProjectRepoTab';
+import { ProjectRequirementsTab } from './components/project/ProjectRequirementsTab';
 import { ProjectResourcesTab } from './components/project/ProjectResourcesTab';
+import { ProjectSprintsTab } from './components/project/ProjectSprintsTab';
 import { ProjectTimelineTab } from './components/project/ProjectTimelineTab';
+import { CalendarView } from './components/views/CalendarView';
 import { MyWorkView } from './components/views/MyWorkView';
 import { PortfolioDashboard } from './components/views/PortfolioDashboard';
 import { TeamPermissionsView } from './components/views/TeamPermissionsView';
+import { TodayHomeView } from './components/views/TodayHomeView';
+
+interface TabDef {
+  id: ProjectTabId;
+  group: ProjectTabGroup;
+  label: string;
+  icon: React.ComponentType<{ className?: string }>;
+  restricted?: boolean;
+}
+
+const GROUP_LABELS: Record<ProjectTabGroup, string> = {
+  plan: 'Plan',
+  work: 'Work',
+  knowledge: 'Knowledge',
+  control: 'Control',
+};
 
 function WorkspaceApp() {
   const {
@@ -63,6 +84,7 @@ function WorkspaceApp() {
     setProjectTab,
     activeTaskId,
     setActiveTaskId,
+    focusedEntityId,
     toasts,
     addToast,
     dismissToast,
@@ -70,6 +92,7 @@ function WorkspaceApp() {
     setConfirmDialog,
     applyWorkspace,
     openTaskInProject,
+    navigateToProjectTab,
   } = useWorkspace();
 
   const { cancelTimerIfTask } = useTimer();
@@ -117,6 +140,11 @@ function WorkspaceApp() {
     try {
       await fn();
     } catch (err) {
+      if (err instanceof ApiError && err.code === 'OPTIMISTIC_LOCK_CONFLICT' && err.workspace) {
+        applyWorkspace(err.workspace);
+        addToast('Project was updated by someone else — refreshed to latest version. Please retry.', 'error');
+        return;
+      }
       addToast(err instanceof Error ? err.message : 'Operation failed', 'error');
     }
   };
@@ -141,29 +169,68 @@ function WorkspaceApp() {
     );
   }
 
-  const projectTabs: {
-    id: ProjectTabId;
-    label: string;
-    icon: React.ComponentType<{ className?: string }>;
-    restricted?: boolean;
-  }[] = [
-    { id: 'overview', label: 'Overview', icon: LayoutDashboard },
-    { id: 'board', label: 'Board & Tasks', icon: Kanban },
-    { id: 'timeline', label: 'Timeline', icon: Calendar },
-    { id: 'issues', label: 'Issues & Risks', icon: AlertTriangle },
-    { id: 'docs', label: 'Docs', icon: FileText },
-    { id: 'resources', label: 'Resources', icon: Users },
-    { id: 'budget', label: 'Budget', icon: DollarSign, restricted: !perms.canViewBudget },
-    { id: 'meetings', label: 'Meetings', icon: Video },
-    { id: 'repo', label: 'Repository', icon: GitBranch, restricted: !perms.canViewRepo },
-    { id: 'automations', label: 'Automations', icon: Zap, restricted: !perms.canManageAutomations },
+  const allTabs: TabDef[] = [
+    { id: 'overview', group: 'plan', label: 'Overview', icon: LayoutDashboard },
+    { id: 'requirements', group: 'plan', label: 'Requirements', icon: ClipboardList },
+    { id: 'sprints', group: 'plan', label: 'Sprints', icon: Layers },
+    { id: 'board', group: 'work', label: 'Board & Tasks', icon: Kanban },
+    { id: 'timeline', group: 'work', label: 'Gantt', icon: Calendar },
+    { id: 'issues', group: 'work', label: 'Issues & Risks', icon: AlertTriangle },
+    { id: 'docs', group: 'knowledge', label: 'Docs & Files', icon: FileText },
+    { id: 'meetings', group: 'knowledge', label: 'Meetings', icon: Video },
+    { id: 'resources', group: 'control', label: 'People', icon: Users },
+    { id: 'budget', group: 'control', label: 'Budget', icon: DollarSign, restricted: !perms.canViewBudget },
+    { id: 'repo', group: 'control', label: 'Repository', icon: GitBranch, restricted: !perms.canViewRepo },
+    { id: 'automations', group: 'control', label: 'Automations', icon: Zap, restricted: !perms.canManageAutomations },
   ];
+
+  const currentTabDef = allTabs.find((t) => t.id === projectTab) || allTabs[0];
+  const activeGroup: ProjectTabGroup = currentTabDef.group;
+  const subTabs = allTabs.filter((t) => t.group === activeGroup);
 
   const openTaskByKey = (taskKey: string) => {
     if (!activeProject) return;
     const found = activeProject.tasks.find((t) => t.key === taskKey);
     if (found) setActiveTaskId(found.id);
     else addToast(`Task ${taskKey} not found`, 'info');
+  };
+
+  const handleSprintUpdate = async (
+    sprintId: string,
+    patch: Parameters<typeof api.updateSprint>[2]
+  ) => {
+    if (!activeProject) return;
+    try {
+      const res = await api.updateSprint(activeProject.id, sprintId, patch);
+      applyWorkspace(res.workspace);
+      addToast('Sprint updated', 'success');
+    } catch (err) {
+      if (err instanceof ApiError && err.code === 'ACTIVE_SPRINT_EXISTS') {
+        setConfirmDialog({
+          title: 'Close Currently Active Sprint?',
+          message: `${err.message}`,
+          confirmLabel: 'Close Previous & Start',
+          variant: 'primary',
+          onConfirm: () => {
+            void runAction(async () => {
+              const res = await api.updateSprint(activeProject.id, sprintId, {
+                ...patch,
+                closeOtherActive: true,
+              });
+              applyWorkspace(res.workspace);
+              addToast('Active sprint switched', 'success');
+            });
+          },
+        });
+        return;
+      }
+      if (err instanceof ApiError && err.code === 'OPTIMISTIC_LOCK_CONFLICT' && err.workspace) {
+        applyWorkspace(err.workspace);
+        addToast('Project was updated by someone else — refreshed to latest version.', 'error');
+        return;
+      }
+      addToast(err instanceof Error ? err.message : 'Failed to update sprint', 'error');
+    }
   };
 
   return (
@@ -187,40 +254,99 @@ function WorkspaceApp() {
           }}
         />
 
+        {/* 4-Group Clean Project Navigation (Plan • Work • Knowledge • Control) */}
         {navMode === 'project' && activeProject && (
-          <div className="bg-white dark:bg-slate-900 border-b border-slate-200/80 dark:border-slate-800 px-4 lg:px-6 flex items-center gap-1 overflow-x-auto shrink-0">
-            {projectTabs.map((tab) => {
-              const Icon = tab.icon;
-              const isActive = projectTab === tab.id;
-              return (
-                <button
-                  key={tab.id}
-                  type="button"
-                  onClick={() => {
-                    if (tab.restricted) {
-                      addToast(`${tab.label} is restricted for ${ROLES[currentUser.role].label}`, 'error');
-                      return;
-                    }
-                    setProjectTab(tab.id);
-                  }}
-                  className={`flex items-center gap-1.5 px-3 py-3 text-xs font-medium border-b-2 whitespace-nowrap transition-colors ${
-                    isActive
-                      ? 'border-indigo-600 text-indigo-600 dark:text-indigo-400'
-                      : tab.restricted
-                      ? 'border-transparent text-slate-300 dark:text-slate-600 cursor-not-allowed'
-                      : 'border-transparent text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200'
-                  }`}
-                >
-                  <Icon className="w-3.5 h-3.5" aria-hidden="true" />
-                  <span>{tab.label}</span>
-                  {tab.restricted && <Lock className="w-3 h-3 opacity-70" aria-hidden="true" />}
-                </button>
-              );
-            })}
+          <div className="bg-white dark:bg-slate-900 border-b border-slate-200/80 dark:border-slate-800 px-4 lg:px-6 py-2 flex flex-wrap items-center justify-between gap-2 shrink-0">
+            <div className="inline-flex rounded-xl bg-slate-100 dark:bg-slate-800 p-0.5">
+              {(['plan', 'work', 'knowledge', 'control'] as const).map((grp) => {
+                const isGrp = activeGroup === grp;
+                return (
+                  <button
+                    key={grp}
+                    type="button"
+                    onClick={() => {
+                      const firstAvailable = allTabs.find((t) => t.group === grp && !t.restricted);
+                      if (firstAvailable) setProjectTab(firstAvailable.id);
+                    }}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-colors ${
+                      isGrp
+                        ? 'bg-white dark:bg-slate-900 text-indigo-600 dark:text-indigo-400 shadow-xs'
+                        : 'text-slate-500 hover:text-slate-800 dark:hover:text-slate-200'
+                    }`}
+                  >
+                    {GROUP_LABELS[grp]}
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="flex items-center gap-1 overflow-x-auto">
+              {subTabs.map((tab) => {
+                const Icon = tab.icon;
+                const isActive = projectTab === tab.id;
+                return (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    onClick={() => {
+                      if (tab.restricted) {
+                        addToast(`${tab.label} is restricted for ${ROLES[currentUser.role].label}`, 'error');
+                        return;
+                      }
+                      setProjectTab(tab.id);
+                    }}
+                    className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium whitespace-nowrap transition-colors ${
+                      isActive
+                        ? 'bg-indigo-50 dark:bg-indigo-500/15 text-indigo-700 dark:text-indigo-300 font-semibold'
+                        : tab.restricted
+                        ? 'text-slate-300 dark:text-slate-600 cursor-not-allowed'
+                        : 'text-slate-500 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800'
+                    }`}
+                  >
+                    <Icon className="w-3.5 h-3.5" aria-hidden="true" />
+                    <span>{tab.label}</span>
+                    {tab.restricted && <Lock className="w-3 h-3 opacity-70" aria-hidden="true" />}
+                  </button>
+                );
+              })}
+            </div>
           </div>
         )}
 
         <main className="flex-1 overflow-auto">
+          {navMode === 'today' && (
+            <TodayHomeView
+              projects={accessibleProjects}
+              currentUser={currentUser}
+              perms={perms}
+              notifications={data.notifications}
+              onOpenTask={openTaskInProject}
+              onNavigateProjectTab={navigateToProjectTab}
+              onOpenCalendar={() => setNavMode('calendar')}
+              onRunReminders={async () => {
+                await runAction(async () => {
+                  const res = await api.runReminders();
+                  applyWorkspace(res.workspace);
+                  addToast(
+                    res.created > 0
+                      ? `Generated ${res.created} new deadline/meeting reminder(s)`
+                      : 'All due reminders are up to date',
+                    'info'
+                  );
+                });
+              }}
+            />
+          )}
+
+          {navMode === 'calendar' && (
+            <CalendarView
+              projects={accessibleProjects}
+              users={data.users}
+              onOpenTask={openTaskInProject}
+              onNavigateProjectTab={navigateToProjectTab}
+            />
+          )}
+
           {navMode === 'portfolio' && (
             <PortfolioDashboard
               projects={accessibleProjects}
@@ -237,11 +363,7 @@ function WorkspaceApp() {
           )}
 
           {navMode === 'mywork' && (
-            <MyWorkView
-              projects={accessibleProjects}
-              currentUser={currentUser}
-              onOpenTask={openTaskInProject}
-            />
+            <MyWorkView projects={accessibleProjects} currentUser={currentUser} onOpenTask={openTaskInProject} />
           )}
 
           {navMode === 'team' && perms.canViewUsers && (
@@ -261,7 +383,12 @@ function WorkspaceApp() {
                 await runAction(async () => {
                   const res = await api.createUser(payload);
                   applyWorkspace(res.workspace);
-                  addToast(`Invited ${res.user.name}`, 'success');
+                  addToast(
+                    res.inviteToken
+                      ? `Invited ${res.user.name} (status: invited — single-use token generated)`
+                      : `Created ${res.user.name}`,
+                    'success'
+                  );
                 });
               }}
               onDeleteUser={async (userId) => {
@@ -331,17 +458,91 @@ function WorkspaceApp() {
                     });
                   }}
                   onUpdateSprintStatus={(sprintId, status) => {
-                    void runAction(async () => {
-                      const res = await api.updateSprintStatus(activeProject.id, sprintId, status);
+                    void handleSprintUpdate(sprintId, { status });
+                  }}
+                />
+              )}
+
+              {projectTab === 'requirements' && (
+                <ProjectRequirementsTab
+                  key={activeProject.id}
+                  project={activeProject}
+                  users={data.users}
+                  perms={perms}
+                  focusedId={focusedEntityId}
+                  onCreateRequirement={async (payload) => {
+                    await runAction(async () => {
+                      const res = await api.createRequirement(activeProject.id, payload);
                       applyWorkspace(res.workspace);
-                      addToast(`Sprint marked ${status}`, 'success');
+                      addToast(`Created ${res.requirement.key}`, 'success');
                     });
                   }}
+                  onUpdateRequirement={async (reqId, patch) => {
+                    await runAction(async () => {
+                      const res = await api.updateRequirement(activeProject.id, reqId, patch);
+                      applyWorkspace(res.workspace);
+                    });
+                  }}
+                  onCreateTaskFromReq={async (reqId) => {
+                    await runAction(async () => {
+                      const res = await api.createTaskFromRequirement(activeProject.id, reqId);
+                      applyWorkspace(res.workspace);
+                      addToast(`Created linked task ${res.task.key}`, 'success');
+                    });
+                  }}
+                  onDeleteRequirement={(reqId) => {
+                    setConfirmDialog({
+                      title: 'Delete Requirement?',
+                      message: 'This specification will be permanently removed from the register.',
+                      confirmLabel: 'Delete',
+                      variant: 'danger',
+                      onConfirm: () => {
+                        void runAction(async () => {
+                          const res = await api.deleteRequirement(activeProject.id, reqId);
+                          applyWorkspace(res.workspace);
+                          addToast('Requirement deleted', 'info');
+                        });
+                      },
+                    });
+                  }}
+                  onOpenTask={(tId) => setActiveTaskId(tId)}
+                />
+              )}
+
+              {projectTab === 'sprints' && (
+                <ProjectSprintsTab
+                  key={activeProject.id}
+                  project={activeProject}
+                  users={data.users}
+                  perms={perms}
+                  onCreateSprint={async (payload) => {
+                    await runAction(async () => {
+                      const res = await api.createSprint(activeProject.id, payload);
+                      applyWorkspace(res.workspace);
+                      addToast(`Created ${payload.name}`, 'success');
+                    });
+                  }}
+                  onUpdateSprint={handleSprintUpdate}
+                  onDeleteSprint={async (sprintId) => {
+                    await runAction(async () => {
+                      const res = await api.deleteSprint(activeProject.id, sprintId);
+                      applyWorkspace(res.workspace);
+                      addToast('Empty sprint deleted', 'info');
+                    });
+                  }}
+                  onAssignTaskSprint={async (taskId, sprintId) => {
+                    await runAction(async () => {
+                      const res = await api.updateTask(activeProject.id, taskId, { sprintId });
+                      applyWorkspace(res.workspace);
+                    });
+                  }}
+                  onOpenTask={(tId) => setActiveTaskId(tId)}
                 />
               )}
 
               {projectTab === 'board' && (
                 <ProjectBoardTab
+                  key={activeProject.id}
                   project={activeProject}
                   users={data.users}
                   perms={perms}
@@ -391,10 +592,20 @@ function WorkspaceApp() {
                     void runAction(async () => {
                       const res = await api.updateColumn(activeProject.id, col.id, { wipStrict: !col.wipStrict });
                       applyWorkspace(res.workspace);
-                      addToast(
-                        `${col.name}: ${!col.wipStrict ? 'Strict WIP enabled' : 'Soft WIP enabled'}`,
-                        'info'
-                      );
+                      addToast(`${col.name}: ${!col.wipStrict ? 'Strict WIP enabled' : 'Soft WIP enabled'}`, 'info');
+                    });
+                  }}
+                  onSaveView={(view) => {
+                    void runAction(async () => {
+                      const res = await api.createSavedView(activeProject.id, view);
+                      applyWorkspace(res.workspace);
+                      addToast(`Saved view "${view.name}"`, 'success');
+                    });
+                  }}
+                  onDeleteView={(viewId) => {
+                    void runAction(async () => {
+                      const res = await api.deleteSavedView(activeProject.id, viewId);
+                      applyWorkspace(res.workspace);
                     });
                   }}
                 />
@@ -489,6 +700,28 @@ function WorkspaceApp() {
                       },
                     });
                   }}
+                  onUploadProjectFile={async (payload) => {
+                    await runAction(async () => {
+                      const res = await api.uploadProjectFile(activeProject.id, payload);
+                      applyWorkspace(res.workspace);
+                      addToast(`Uploaded ${res.file.filename} (v${res.file.version})`, 'success');
+                    });
+                  }}
+                  onDeleteProjectFile={(fileId) => {
+                    setConfirmDialog({
+                      title: 'Delete Project File?',
+                      message: 'This file will be permanently removed from the project vault.',
+                      confirmLabel: 'Delete File',
+                      variant: 'danger',
+                      onConfirm: () => {
+                        void runAction(async () => {
+                          const res = await api.deleteProjectFile(activeProject.id, fileId);
+                          applyWorkspace(res.workspace);
+                          addToast('File deleted', 'info');
+                        });
+                      },
+                    });
+                  }}
                 />
               )}
 
@@ -536,16 +769,43 @@ function WorkspaceApp() {
                   project={activeProject}
                   users={data.users}
                   perms={perms}
+                  focusedId={focusedEntityId}
                   onCreateMeeting={async (payload) => {
                     await runAction(async () => {
                       const res = await api.createMeeting(activeProject.id, payload);
                       applyWorkspace(res.workspace);
-                      addToast('Meeting saved', 'success');
+                      addToast('Meeting scheduled & attendees notified', 'success');
                     });
                   }}
-                  onAddActionItem={async (meetingId, text, assigneeId) => {
+                  onDeleteMeeting={(meetingId) => {
+                    setConfirmDialog({
+                      title: 'Delete Meeting?',
+                      message: 'This meeting record and its action items will be permanently removed.',
+                      confirmLabel: 'Delete',
+                      variant: 'danger',
+                      onConfirm: () => {
+                        void runAction(async () => {
+                          const res = await api.deleteMeeting(activeProject.id, meetingId);
+                          applyWorkspace(res.workspace);
+                          addToast('Meeting deleted', 'info');
+                        });
+                      },
+                    });
+                  }}
+                  onUploadRecording={async (meetingId, file) => {
                     await runAction(async () => {
-                      const res = await api.addMeetingActionItem(activeProject.id, meetingId, { text, assigneeId });
+                      const res = await api.uploadMeetingRecording(activeProject.id, meetingId, file);
+                      applyWorkspace(res.workspace);
+                      addToast(`Recording "${file.name}" attached`, 'success');
+                    });
+                  }}
+                  onAddActionItem={async (meetingId, text, assigneeId, linkedRequirementId) => {
+                    await runAction(async () => {
+                      const res = await api.addMeetingActionItem(activeProject.id, meetingId, {
+                        text,
+                        assigneeId,
+                        linkedRequirementId,
+                      });
                       applyWorkspace(res.workspace);
                       addToast('Action item added', 'success');
                     });
@@ -567,25 +827,25 @@ function WorkspaceApp() {
                   project={activeProject}
                   users={data.users}
                   perms={perms}
-                  onTriggerBuild={async () => {
+                  onConfigureRepo={async (payload) => {
                     await runAction(async () => {
-                      const res = await api.triggerBuild(activeProject.id);
+                      const res = await api.configureRepo(activeProject.id, payload);
                       applyWorkspace(res.workspace);
-                      addToast('CI/CD build & staging deploy completed!', 'success');
+                      addToast('Repository webhook configuration saved', 'success');
                     });
                   }}
                   onAddPR={async (title, branch, linkedTask) => {
                     await runAction(async () => {
                       const res = await api.createPR(activeProject.id, { title, branch, linkedTask });
                       applyWorkspace(res.workspace);
-                      addToast('Pull Request opened', 'success');
+                      addToast('Pull Request tracked', 'success');
                     });
                   }}
                   onMergePR={async (prId) => {
                     await runAction(async () => {
                       const res = await api.mergePR(activeProject.id, prId);
                       applyWorkspace(res.workspace);
-                      addToast('Pull Request merged & commit recorded', 'success');
+                      addToast('Pull Request marked merged', 'success');
                       if (res.triggered.length > 0) {
                         addToast(`Automation ran: ${res.triggered[0]}`, 'info');
                       }

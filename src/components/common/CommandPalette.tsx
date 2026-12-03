@@ -2,13 +2,16 @@ import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   Briefcase,
+  Calendar,
   CheckSquare,
+  ClipboardList,
   FileText,
   FolderKanban,
   Moon,
   Search,
   Shield,
   Sun,
+  Sunrise,
   X,
 } from 'lucide-react';
 import { useWorkspace } from '../../context/WorkspaceContext';
@@ -72,6 +75,22 @@ function CommandPaletteDialog({ onClose }: { onClose: () => void }) {
     const q = query.trim().toLowerCase();
     const list: CommandItem[] = [
       {
+        id: 'nav-today',
+        group: 'Navigation',
+        label: 'Today Command Home',
+        sub: 'Overdue tasks, due this week, meetings & approvals',
+        icon: Sunrise,
+        action: () => setNavMode('today'),
+      },
+      {
+        id: 'nav-calendar',
+        group: 'Navigation',
+        label: 'Workspace Calendar',
+        sub: 'Tasks, sprints, milestones, meetings & PTO grid',
+        icon: Calendar,
+        action: () => setNavMode('calendar'),
+      },
+      {
         id: 'nav-portfolio',
         group: 'Navigation',
         label: 'Portfolio Dashboard',
@@ -124,6 +143,20 @@ function CommandPaletteDialog({ onClose }: { onClose: () => void }) {
           setProjectTab('overview');
         },
       });
+      for (const r of p.requirements || []) {
+        list.push({
+          id: `req-${r.id}`,
+          group: 'Requirements',
+          label: `${r.key}: ${r.title}`,
+          sub: `${p.name} • ${r.status.replace('_', ' ').toUpperCase()}`,
+          icon: ClipboardList,
+          action: () => {
+            setActiveProjectId(p.id);
+            setNavMode('project');
+            setProjectTab('requirements');
+          },
+        });
+      }
       for (const t of p.tasks) {
         list.push({
           id: `task-${t.id}`,

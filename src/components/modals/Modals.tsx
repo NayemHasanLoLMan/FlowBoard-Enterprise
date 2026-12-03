@@ -273,6 +273,7 @@ interface NewProjectModalProps {
     currency: 'USD' | 'EUR' | 'GBP' | 'CAD';
     totalBudget: number;
     charter: string;
+    template: 'software' | 'client' | 'blank';
   }) => void;
 }
 
@@ -281,11 +282,12 @@ export function NewProjectModal({ existingKeys, onClose, onCreate }: NewProjectM
   const [key, setKey] = useState('');
   const [color, setColor] = useState('#6366f1');
   const [currency, setCurrency] = useState<'USD' | 'EUR' | 'GBP' | 'CAD'>('USD');
+  const [template, setTemplate] = useState<'software' | 'client' | 'blank'>('software');
   const [totalBudget, setTotalBudget] = useState('100000');
   const [charter, setCharter] = useState('');
   const [error, setError] = useState('');
 
-  const ids = { name: useId(), key: useId(), budget: useId(), currency: useId(), charter: useId() };
+  const ids = { name: useId(), key: useId(), budget: useId(), currency: useId(), template: useId(), charter: useId() };
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -315,6 +317,7 @@ export function NewProjectModal({ existingKeys, onClose, onCreate }: NewProjectM
       currency,
       totalBudget: parsedBudget,
       charter: charter.trim() || 'Enterprise delivery initiative.',
+      template,
     });
   };
 
@@ -374,6 +377,19 @@ export function NewProjectModal({ existingKeys, onClose, onCreate }: NewProjectM
               <option value="CAD">CAD ($)</option>
             </select>
           </div>
+        </div>
+        <div>
+          <label htmlFor={ids.template} className="block text-[11px] font-semibold text-slate-500 mb-1">Starter Template</label>
+          <select
+            id={ids.template}
+            value={template}
+            onChange={(e) => setTemplate(e.target.value as 'software' | 'client' | 'blank')}
+            className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs"
+          >
+            <option value="software">Software Sprint (Starter Sprint 1 + REQ-01 + Architecture Brief)</option>
+            <option value="client">Client Delivery (Discovery Sprint + Scope Sign-off REQ-01 + Brief)</option>
+            <option value="blank">Blank Project (Columns only)</option>
+          </select>
         </div>
         <div>
           <span className="block text-[11px] font-semibold text-slate-500 mb-1">Project Color</span>

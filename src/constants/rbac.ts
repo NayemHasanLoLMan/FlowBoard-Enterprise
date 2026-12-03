@@ -1,31 +1,47 @@
-import type { HealthStatus, Permissions, PriorityId, RoleId } from '../types';
+import type { HealthStatus, NotificationPreferences, Permissions, PriorityId, RoleId } from '../types';
 
-export const SCHEMA_VERSION = 4;
+export const SCHEMA_VERSION = 5;
+
+export const DEFAULT_NOTIFICATION_PREFS: NotificationPreferences = {
+  inApp: true,
+  email: false,
+  browserPush: false,
+  digestHour: 9,
+  events: {
+    assignment: true,
+    mention: true,
+    dueSoon: true,
+    sprint: true,
+    meeting: true,
+    approval: true,
+    requirement: true,
+  },
+};
 
 export const ROLES: Record<RoleId, { id: RoleId; label: string; badge: string; desc: string }> = {
   admin: {
     id: 'admin',
     label: 'Workspace Admin',
     badge: 'bg-purple-100 text-purple-700 dark:bg-purple-500/20 dark:text-purple-300 border-purple-200 dark:border-purple-500/30',
-    desc: 'Full workspace control: RBAC, SSO/sessions, budgets, projects, automations, and audit exports.',
+    desc: 'Full workspace control: RBAC, active sessions, budgets, git webhooks, automations, and audit exports.',
   },
   pm: {
     id: 'pm',
     label: 'Project Manager',
     badge: 'bg-indigo-100 text-indigo-700 dark:bg-indigo-500/20 dark:text-indigo-300 border-indigo-200 dark:border-indigo-500/30',
-    desc: 'Manage projects, sprints, tasks, milestones, budgets, timesheet approvals, docs, and automations.',
+    desc: 'Manage projects, requirements, sprints, tasks, milestones, budgets, timesheet approvals, docs, and automations.',
   },
   dev: {
     id: 'dev',
     label: 'Developer / Member',
     badge: 'bg-emerald-100 text-emerald-700 dark:bg-emerald-500/20 dark:text-emerald-300 border-emerald-200 dark:border-emerald-500/30',
-    desc: 'Execute tasks, log time, edit docs, submit expenses, report issues, and open PRs.',
+    desc: 'Execute sprint tasks, log time, edit docs & files, draft requirements, submit expenses, and manage PRs.',
   },
   viewer: {
     id: 'viewer',
     label: 'Client / Viewer',
     badge: 'bg-amber-100 text-amber-700 dark:bg-amber-500/20 dark:text-amber-300 border-amber-200 dark:border-amber-500/30',
-    desc: 'Read-only access to assigned projects & comments. No rates, budgets, repo, or internal audit logs.',
+    desc: 'Read-only access to assigned projects, requirements, docs, and comments. No rates, budgets, repo, or internal audit logs.',
   },
 };
 
@@ -85,6 +101,8 @@ export function getPermissions(role: RoleId): Permissions {
     canDeleteTask: role === 'admin' || role === 'pm',
     canDragTasks: role !== 'viewer',
     canManageSprints: role === 'admin' || role === 'pm',
+    canManageRequirements: role !== 'viewer',
+    canApproveRequirements: role === 'admin' || role === 'pm',
     canLogTime: role !== 'viewer',
     canApproveTimesheets: role === 'admin' || role === 'pm',
     canComment: true,
@@ -96,6 +114,7 @@ export function getPermissions(role: RoleId): Permissions {
     canAddExpense: role !== 'viewer',
     canViewRepo: role !== 'viewer',
     canManageRepo: role !== 'viewer',
+    canConfigureRepo: role === 'admin' || role === 'pm',
     canMergePR: role === 'admin' || role === 'pm' || role === 'dev',
     canManageAutomations: role === 'admin' || role === 'pm',
     canConvertActionItems: role !== 'viewer',
