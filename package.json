@@ -1,7 +1,7 @@
 {
   "name": "flowboard-enterprise",
   "private": true,
-  "version": "4.0.0",
+  "version": "5.0.0",
   "type": "module",
   "engines": {
     "node": ">=22.5.0"
@@ -17,6 +17,7 @@
     "test:watch": "vitest",
     "typecheck": "tsc --noEmit",
     "lint": "eslint src server",
+    "check": "npm run typecheck && npm run lint && npm test && npm run build",
     "format": "prettier --write \"src/**/*.{ts,tsx,css}\" \"server/**/*.ts\""
   },
   "dependencies": {
