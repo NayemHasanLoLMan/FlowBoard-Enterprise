@@ -4,6 +4,10 @@ export type HealthStatus = 'on-track' | 'at-risk' | 'off-track';
 export type ThemeMode = 'light' | 'dark';
 export type NavMode = 'portfolio' | 'mywork' | 'team' | 'project';
 export type BoardSubView = 'kanban' | 'list';
+export type SwimlaneMode = 'none' | 'assignee' | 'priority' | 'epic';
+export type ColumnCategory = 'backlog' | 'todo' | 'in_progress' | 'review' | 'done';
+export type TaskIssueType = 'task' | 'story' | 'bug' | 'epic';
+
 export type ProjectTabId =
   | 'overview'
   | 'board'
@@ -21,25 +25,35 @@ export type IssueSeverity = 'critical' | 'high' | 'medium' | 'low';
 export type IssueStatus = 'Open' | 'Investigating' | 'Mitigated' | 'Resolved';
 export type ExpenseStatus = 'Pending' | 'Approved' | 'Rejected';
 export type PRStatus = 'Open' | 'Review Needed' | 'Merged';
+export type TimeLogStatus = 'submitted' | 'approved' | 'rejected';
 
 export interface Permissions {
   canManageUsers: boolean;
   canViewUsers: boolean;
   canCreateProject: boolean;
+  canEditProject: boolean;
   canDeleteProject: boolean;
   canEditTasks: boolean;
+  canDeleteTask: boolean;
   canDragTasks: boolean;
+  canManageSprints: boolean;
   canLogTime: boolean;
+  canApproveTimesheets: boolean;
   canComment: boolean;
   canEditDocs: boolean;
   canManageIssues: boolean;
+  canResolveSecurityIssues: boolean;
   canViewBudget: boolean;
   canApproveBudget: boolean;
   canAddExpense: boolean;
   canViewRepo: boolean;
   canManageRepo: boolean;
+  canMergePR: boolean;
   canManageAutomations: boolean;
   canConvertActionItems: boolean;
+  canManageMeetings: boolean;
+  canViewAuditLog: boolean;
+  canResetWorkspace: boolean;
 }
 
 export interface User {
@@ -48,10 +62,14 @@ export interface User {
   email: string;
   role: RoleId;
   title: string;
+  department: string;
+  status: 'active' | 'invited' | 'disabled';
   initials: string;
   color: string;
-  hourlyRate: number;
+  /** Masked to null on the server for roles without canViewBudget */
+  hourlyRate: number | null;
   weeklyCapacity: number;
+  ptoDates: string[];
   projectIds: string[];
 }
 
@@ -61,14 +79,50 @@ export interface AuditEntry {
   action: string;
   target: string;
   project: string;
-  time: string;
+  projectId: string | null;
+  category: 'auth' | 'rbac' | 'task' | 'budget' | 'doc' | 'repo' | 'automation' | 'project' | 'issue';
+  /** ISO-8601 UTC timestamp */
+  timestamp: string;
+  details?: string;
+}
+
+export interface WorkspaceNotification {
+  id: string;
+  userId: string;
+  type: 'mention' | 'assignment' | 'approval' | 'automation' | 'system';
+  title: string;
+  body: string;
+  projectId?: string;
+  taskId?: string;
+  read: boolean;
+  createdAt: string;
 }
 
 export interface BoardColumn {
   id: string;
   name: string;
   color: string;
+  category: ColumnCategory;
+  position: number;
   wipLimit: number;
+  wipStrict?: boolean;
+}
+
+export interface Sprint {
+  id: string;
+  name: string;
+  goal: string;
+  startDate: string;
+  endDate: string;
+  status: 'planned' | 'active' | 'completed';
+}
+
+export interface Epic {
+  id: string;
+  name: string;
+  color: string;
+  description: string;
+  status: 'open' | 'in_progress' | 'done';
 }
 
 export interface Milestone {
@@ -90,11 +144,32 @@ export interface TimeLog {
   hours: number;
   date: string;
   note: string;
+  billable: boolean;
+  status: TimeLogStatus;
 }
 
 export interface Comment {
   id: string;
   authorId: string;
+  text: string;
+  /** ISO-8601 UTC timestamp */
+  createdAt: string;
+  editedAt?: string;
+}
+
+export interface Attachment {
+  id: string;
+  filename: string;
+  mimeType: string;
+  size: number;
+  url: string;
+  uploadedBy: string;
+  uploadedAt: string;
+}
+
+export interface TaskActivity {
+  id: string;
+  userId: string;
   text: string;
   createdAt: string;
 }
@@ -103,6 +178,10 @@ export interface Task {
   id: string;
   key: string;
   columnId: string;
+  position: number;
+  issueType: TaskIssueType;
+  epicId?: string;
+  sprintId?: string;
   title: string;
   description: string;
   priority: PriorityId;
@@ -110,11 +189,16 @@ export interface Task {
   startDate: string;
   dueDate: string;
   storyPoints: number;
+  estimateHours?: number;
   tags: string[];
   blockedBy: string[];
+  watchers: string[];
+  customFields: Record<string, string>;
   subtasks: Subtask[];
   timeLogs: TimeLog[];
   comments: Comment[];
+  attachments: Attachment[];
+  activity: TaskActivity[];
 }
 
 export interface Issue {
@@ -126,7 +210,19 @@ export interface Issue {
   status: IssueStatus;
   assigneeId: string;
   linkedTaskKey: string;
+  likelihood: 1 | 2 | 3 | 4 | 5;
+  impact: 1 | 2 | 3 | 4 | 5;
+  mitigationPlan: string;
   notes: string;
+  createdAt: string;
+}
+
+export interface DocVersion {
+  version: string;
+  title: string;
+  content: string;
+  authorId: string;
+  createdAt: string;
 }
 
 export interface ProjectDoc {
@@ -135,8 +231,10 @@ export interface ProjectDoc {
   category: string;
   version: string;
   authorId: string;
+  /** ISO-8601 UTC timestamp */
   updatedAt: string;
   content: string;
+  versions: DocVersion[];
 }
 
 export interface Expense {
@@ -144,9 +242,14 @@ export interface Expense {
   title: string;
   category: string;
   amount: number;
+  currency: string;
   date: string;
   submittedBy: string;
   status: ExpenseStatus;
+  approvedBy?: string;
+  approvedAt?: string;
+  rejectionReason?: string;
+  capex?: boolean;
 }
 
 export interface MeetingChapter {
@@ -160,16 +263,19 @@ export interface ActionItem {
   text: string;
   assigneeId: string;
   converted: boolean;
+  convertedTaskId?: string;
 }
 
 export interface Meeting {
   id: string;
   title: string;
   date: string;
+  durationSec: number;
   duration: string;
   hostId: string;
   attendees: string[];
   status: 'Recorded' | 'Upcoming';
+  audioUrl?: string;
   chapters: MeetingChapter[];
   transcript: string;
   actionItems: ActionItem[];
@@ -183,6 +289,7 @@ export interface PullRequest {
   branch: string;
   status: PRStatus;
   linkedTask: string;
+  approvals: number;
 }
 
 export interface Commit {
@@ -190,14 +297,23 @@ export interface Commit {
   hash: string;
   message: string;
   authorId: string;
-  time: string;
+  /** ISO-8601 UTC timestamp */
+  timestamp: string;
 }
 
 export interface Deployment {
+  id: string;
   env: string;
   version: string;
-  status: string;
-  time: string;
+  status: 'Healthy' | 'Building' | 'Failed';
+  timestamp: string;
+}
+
+export interface DoraMetrics {
+  deployFreqPerWeek: number;
+  leadTimeHours: number;
+  changeFailurePct: number;
+  mttrHours: number;
 }
 
 export interface Repository {
@@ -206,18 +322,69 @@ export interface Repository {
   cloneUrl: string;
   ciStatus: 'Passing' | 'Running' | 'Failed';
   lastBuildTime: string;
+  dora: DoraMetrics;
   prs: PullRequest[];
   commits: Commit[];
   deployments: Deployment[];
 }
 
+export type AutomationTrigger =
+  | 'task_moved'
+  | 'task_created'
+  | 'issue_created'
+  | 'time_logged'
+  | 'expense_approved'
+  | 'pr_merged';
+
+export type AutomationConditionField =
+  | 'column_category'
+  | 'priority'
+  | 'severity'
+  | 'burn_rate_gt'
+  | 'has_tag'
+  | 'issue_type';
+
+export interface AutomationCondition {
+  field: AutomationConditionField;
+  operator: 'eq' | 'neq' | 'gt' | 'contains';
+  value: string;
+}
+
+export type AutomationActionType =
+  | 'complete_subtasks'
+  | 'set_priority'
+  | 'assign_user'
+  | 'set_project_health'
+  | 'move_linked_task_done'
+  | 'add_task_comment'
+  | 'create_followup_task'
+  | 'notify_leads'
+  | 'webhook';
+
+export interface AutomationAction {
+  type: AutomationActionType;
+  value?: string;
+}
+
 export interface AutomationRule {
   id: string;
   name: string;
-  trigger: string;
-  action: string;
+  trigger: AutomationTrigger;
+  conditions: AutomationCondition[];
+  actions: AutomationAction[];
   enabled: boolean;
   runs: number;
+  lastRunAt?: string;
+}
+
+export interface AutomationRunLog {
+  id: string;
+  ruleId: string;
+  ruleName: string;
+  trigger: AutomationTrigger;
+  summary: string;
+  status: 'success' | 'skipped' | 'error';
+  ranAt: string;
 }
 
 export interface Project {
@@ -225,11 +392,15 @@ export interface Project {
   name: string;
   key: string;
   color: string;
+  currency: string;
   health: HealthStatus;
   charter: string;
   totalBudget: number;
   nextSeq: number;
+  nextIssueSeq: number;
   columns: BoardColumn[];
+  epics: Epic[];
+  sprints: Sprint[];
   milestones: Milestone[];
   tasks: Task[];
   issues: Issue[];
@@ -238,24 +409,36 @@ export interface Project {
   meetings: Meeting[];
   repo: Repository;
   automations: AutomationRule[];
+  automationLogs: AutomationRunLog[];
 }
 
 export interface WorkspaceData {
   schemaVersion: number;
+  organizationName: string;
   theme: ThemeMode;
   users: User[];
   auditLog: AuditEntry[];
+  notifications: WorkspaceNotification[];
   projects: Project[];
+  onlineUserIds?: string[];
+  allowDemoLogin?: boolean;
 }
 
 export interface ProjectFinancials {
   laborSpend: number;
+  billableLabor: number;
   approvedExpenses: number;
   pendingExpenses: number;
   actualSpend: number;
   remaining: number;
   burnRate: number;
   totalHours: number;
+  plannedValue: number;
+  earnedValue: number;
+  cpi: number;
+  spi: number;
+  eac: number;
+  budgetStatus: 'healthy' | 'warning' | 'over';
 }
 
 export interface ActiveTimer {
@@ -276,5 +459,6 @@ export interface ConfirmDialogState {
   title: string;
   message: string;
   confirmLabel?: string;
+  variant?: 'danger' | 'primary';
   onConfirm: () => void;
 }

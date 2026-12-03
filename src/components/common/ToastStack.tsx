@@ -1,24 +1,50 @@
-import { AlertCircle, CheckCircle2 } from 'lucide-react';
+import { AlertTriangle, CheckCircle2, Info, X } from 'lucide-react';
 import type { ToastItem } from '../../types';
 
-export function ToastStack({ toasts }: { toasts: ToastItem[] }) {
+interface ToastStackProps {
+  toasts: ToastItem[];
+  onDismiss?: (id: string) => void;
+}
+
+export function ToastStack({ toasts, onDismiss }: ToastStackProps) {
   return (
-    <div className="fixed bottom-4 right-4 z-[80] flex flex-col gap-2 pointer-events-none" aria-live="polite">
-      {toasts.map((t) => (
-        <div
-          key={t.id}
-          className={`pointer-events-auto px-4 py-2.5 rounded-xl shadow-lg text-xs font-semibold flex items-center gap-2 ${
-            t.type === 'error'
-              ? 'bg-rose-600 text-white'
-              : t.type === 'success'
-              ? 'bg-emerald-600 text-white'
-              : 'bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900'
-          }`}
-        >
-          {t.type === 'error' ? <AlertCircle className="w-3.5 h-3.5" /> : <CheckCircle2 className="w-3.5 h-3.5" />}
-          <span>{t.message}</span>
-        </div>
-      ))}
+    <div className="fixed bottom-4 right-4 z-[80] space-y-2 pointer-events-none max-w-sm">
+      {toasts.map((t) => {
+        const isError = t.type === 'error';
+        return (
+          <div
+            key={t.id}
+            role={isError ? 'alert' : 'status'}
+            aria-live={isError ? 'assertive' : 'polite'}
+            className={`pointer-events-auto flex items-center gap-2.5 px-4 py-2.5 rounded-xl shadow-lg text-xs font-medium border ${
+              isError
+                ? 'bg-rose-600 text-white border-rose-500'
+                : t.type === 'success'
+                ? 'bg-slate-900 dark:bg-white text-white dark:text-slate-900 border-slate-800 dark:border-slate-200'
+                : 'bg-indigo-600 text-white border-indigo-500'
+            }`}
+          >
+            {isError ? (
+              <AlertTriangle className="w-4 h-4 shrink-0" aria-hidden="true" />
+            ) : t.type === 'success' ? (
+              <CheckCircle2 className="w-4 h-4 shrink-0 text-emerald-400 dark:text-emerald-600" aria-hidden="true" />
+            ) : (
+              <Info className="w-4 h-4 shrink-0" aria-hidden="true" />
+            )}
+            <span className="flex-1">{t.message}</span>
+            {onDismiss && (
+              <button
+                type="button"
+                onClick={() => onDismiss(t.id)}
+                aria-label="Dismiss notification"
+                className="p-0.5 rounded opacity-80 hover:opacity-100"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            )}
+          </div>
+        );
+      })}
     </div>
   );
 }

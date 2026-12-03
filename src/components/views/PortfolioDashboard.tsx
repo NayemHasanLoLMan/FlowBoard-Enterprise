@@ -1,216 +1,375 @@
-import { Download } from 'lucide-react';
+import { useMemo, useState } from 'react';
+import {
+  Activity,
+  AlertTriangle,
+  Briefcase,
+  CheckCircle2,
+  DollarSign,
+  Download,
+  Lock,
+  Search,
+  TrendingUp,
+} from 'lucide-react';
 import { HEALTH_META } from '../../constants/rbac';
-import type { AuditEntry, Project, User } from '../../types';
-import { formatCurrency, isOverdue } from '../../utils/dates';
+import type { AuditEntry, Permissions, Project, User } from '../../types';
+import { formatCurrency, formatRelativeTime, getWeekBounds, isOverdue } from '../../utils/dates';
 import { exportAsCSV, exportAsJSON } from '../../utils/export';
-import { getProjectFinancials } from '../../utils/financials';
+import { getProjectFinancials, isDoneColumnId } from '../../utils/financials';
 
 interface PortfolioDashboardProps {
   projects: Project[];
   users: User[];
   auditLog: AuditEntry[];
+  perms: Permissions;
   onSelectProject: (id: string) => void;
+  onToast: (msg: string, type?: 'info' | 'success' | 'error') => void;
 }
 
 export function PortfolioDashboard({
   projects,
   users,
   auditLog,
+  perms,
   onSelectProject,
+  onToast,
 }: PortfolioDashboardProps) {
-  const allTasks = projects.flatMap((p) => {
-    const doneColId = p.columns.find((c) => c.name.toLowerCase() === 'done')?.id;
-    return p.tasks.map((t) => ({ ...t, projectName: p.name, projectId: p.id, doneColId }));
-  });
-  const completedTasks = allTasks.filter((t) => t.columnId === t.doneColId).length;
-  const globalPct = allTasks.length ? Math.round((completedTasks / allTasks.length) * 100) : 0;
+  const [auditFilter, setAuditFilter] = useState('');
+  const [showAllAudit, setShowAllAudit] = useState(false);
 
-  const totalBudget = projects.reduce((s, p) => s + p.totalBudget, 0);
-  const totalSpend = projects.reduce((s, p) => s + getProjectFinancials(p, users).actualSpend, 0);
-  const overdueTasks = allTasks.filter((t) => isOverdue(t.dueDate, t.columnId === t.doneColId));
+  const userMap = useMemo(() => new Map(users.map((u) => [u.id, u])), [users]);
+  const week = useMemo(() => getWeekBounds(0), []);
 
-  const handleExportAuditCSV = () => {
-    exportAsCSV(
-      'flowboard-audit-log.csv',
-      auditLog.map((a) => ({
-        id: a.id,
-        actor: users.find((u) => u.id === a.userId)?.name || a.userId,
-        action: a.action,
-        target: a.target,
-        project: a.project,
-        time: a.time,
-      }))
+  const stats = useMemo(() => {
+    const allTasks = projects.flatMap((p) =>
+      p.tasks.map((t) => ({ ...t, isDone: isDoneColumnId(p, t.columnId) }))
     );
+    const doneTasks = allTasks.filter((t) => t.isDone).length;
+    const overdueTasks = allTasks.filter((t) => isOverdue(t.dueDate, t.isDone)).length;
+    const financialsByProject = new Map(projects.map((p) => [p.id, getProjectFinancials(p, users)]));
+    const totalBudget = projects.reduce((s, p) => s + p.totalBudget, 0);
+    const totalSpend = projects.reduce((s, p) => s + (financialsByProject.get(p.id)?.actualSpend ?? 0), 0);
+    return { allTasks, doneTasks, overdueTasks, financialsByProject, totalBudget, totalSpend };
+  }, [projects, users]);
+
+  const weeklyUtilization = useMemo(() => {
+    const team = users.filter((u) => u.role !== 'viewer');
+    const hoursByUser = new Map<string, number>();
+    const openCountByUser = new Map<string, number>();
+
+    for (const p of projects) {
+      for (const t of p.tasks) {
+        if (!isDoneColumnId(p, t.columnId)) {
+          openCountByUser.set(t.assigneeId, (openCountByUser.get(t.assigneeId) || 0) + 1);
+        }
+        for (const l of t.timeLogs || []) {
+          if (l.date >= week.start && l.date <= week.end) {
+            hoursByUser.set(l.userId, (hoursByUser.get(l.userId) || 0) + l.hours);
+          }
+        }
+      }
+    }
+
+    return team.map((u) => {
+      const logged = Math.round((hoursByUser.get(u.id) || 0) * 10) / 10;
+      const cap = Math.max(1, u.weeklyCapacity || 40);
+      const pct = Math.min(150, Math.round((logged / cap) * 100));
+      return { user: u, logged, cap, pct, openTasks: openCountByUser.get(u.id) || 0 };
+    });
+  }, [projects, users, week]);
+
+  const filteredAudit = useMemo(() => {
+    const q = auditFilter.trim().toLowerCase();
+    if (!q) return auditLog;
+    return auditLog.filter((a) => {
+      const actor = userMap.get(a.userId)?.name || 'Unknown User';
+      return (
+        actor.toLowerCase().includes(q) ||
+        a.action.toLowerCase().includes(q) ||
+        a.target.toLowerCase().includes(q) ||
+        a.project.toLowerCase().includes(q) ||
+        a.category.toLowerCase().includes(q)
+      );
+    });
+  }, [auditLog, auditFilter, userMap]);
+
+  const visibleAudit = showAllAudit ? filteredAudit : filteredAudit.slice(0, 10);
+
+  const handleExportAudit = (fmt: 'csv' | 'json') => {
+    const rows = filteredAudit.map((a) => ({
+      id: a.id,
+      timestamp: a.timestamp,
+      actor: userMap.get(a.userId)?.name || 'Deleted User',
+      category: a.category,
+      action: a.action,
+      target: a.target,
+      project: a.project,
+    }));
+    if (rows.length === 0) {
+      onToast('No audit entries to export', 'info');
+      return;
+    }
+    const ok =
+      fmt === 'csv'
+        ? exportAsCSV(rows, 'flowboard-audit-log.csv')
+        : exportAsJSON(rows, 'flowboard-audit-log.json');
+    onToast(ok ? `Exported ${rows.length} audit entries (${fmt.toUpperCase()})` : 'Export failed', ok ? 'success' : 'error');
   };
 
   return (
     <div className="p-4 lg:p-6 max-w-7xl mx-auto space-y-6">
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        <div className="bg-white dark:bg-slate-900 p-5 rounded-2xl border border-slate-200/80 dark:border-slate-800 shadow-xs">
-          <p className="text-xs font-medium text-slate-500 mb-1">Active Projects</p>
-          <p className="text-3xl font-bold">{projects.length}</p>
-          <p className="text-xs text-emerald-600 dark:text-emerald-400 mt-1.5 font-medium">
-            {projects.filter((p) => p.health === 'on-track').length} On Track
-          </p>
-        </div>
-        <div className="bg-white dark:bg-slate-900 p-5 rounded-2xl border border-slate-200/80 dark:border-slate-800 shadow-xs">
-          <p className="text-xs font-medium text-slate-500 mb-1">Global Task Completion</p>
-          <div className="flex items-baseline gap-2">
-            <p className="text-3xl font-bold text-indigo-600 dark:text-indigo-400">{globalPct}%</p>
-            <span className="text-xs text-slate-400">
-              {completedTasks}/{allTasks.length} tasks
-            </span>
+      {/* KPI Row */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
+        <div className="bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 rounded-2xl p-5 shadow-xs">
+          <div className="flex items-center justify-between text-slate-500 text-xs font-medium">
+            <span>Active Projects</span>
+            <Briefcase className="w-4 h-4 text-indigo-500" aria-hidden="true" />
           </div>
-          <div className="w-full h-1.5 bg-slate-100 dark:bg-slate-800 rounded-full mt-3 overflow-hidden">
-            <div className="h-full bg-indigo-600 rounded-full" style={{ width: `${globalPct}%` }} />
+          <div className="text-2xl font-bold mt-2">{projects.length}</div>
+          <div className="text-xs text-slate-500 mt-1">
+            {projects.filter((p) => p.health === 'on-track').length} on track •{' '}
+            {projects.filter((p) => p.health !== 'on-track').length} attention
           </div>
         </div>
-        <div className="bg-white dark:bg-slate-900 p-5 rounded-2xl border border-slate-200/80 dark:border-slate-800 shadow-xs">
-          <p className="text-xs font-medium text-slate-500 mb-1">Portfolio Budget vs. Spend</p>
-          <p className="text-2xl font-bold">
-            {formatCurrency(totalSpend)}{' '}
-            <span className="text-xs font-normal text-slate-400">/ {formatCurrency(totalBudget)}</span>
-          </p>
-          <p className="text-xs text-slate-400 mt-2">
-            {totalBudget ? Math.round((totalSpend / totalBudget) * 100) : 0}% utilized across portfolio
-          </p>
+
+        <div className="bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 rounded-2xl p-5 shadow-xs">
+          <div className="flex items-center justify-between text-slate-500 text-xs font-medium">
+            <span>Portfolio Completion</span>
+            <CheckCircle2 className="w-4 h-4 text-emerald-500" aria-hidden="true" />
+          </div>
+          <div className="text-2xl font-bold mt-2">
+            {stats.allTasks.length ? Math.round((stats.doneTasks / stats.allTasks.length) * 100) : 0}%
+          </div>
+          <div className="text-xs text-slate-500 mt-1">
+            {stats.doneTasks} of {stats.allTasks.length} tasks completed
+          </div>
         </div>
-        <div className="bg-white dark:bg-slate-900 p-5 rounded-2xl border border-slate-200/80 dark:border-slate-800 shadow-xs">
-          <p className="text-xs font-medium text-slate-500 mb-1">Overdue Alerts</p>
-          <p className={`text-3xl font-bold ${overdueTasks.length > 0 ? 'text-rose-600 dark:text-rose-400' : 'text-emerald-600'}`}>
-            {overdueTasks.length}
-          </p>
-          <p className="text-xs text-slate-400 mt-1.5">
-            {overdueTasks.length > 0 ? 'Needs immediate triage' : 'All milestones on schedule'}
-          </p>
+
+        <div className="bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 rounded-2xl p-5 shadow-xs">
+          <div className="flex items-center justify-between text-slate-500 text-xs font-medium">
+            <span>Portfolio Budget Spend</span>
+            {perms.canViewBudget ? (
+              <DollarSign className="w-4 h-4 text-amber-500" aria-hidden="true" />
+            ) : (
+              <Lock className="w-4 h-4 text-slate-400" aria-hidden="true" />
+            )}
+          </div>
+          {perms.canViewBudget ? (
+            <>
+              <div className="text-2xl font-bold mt-2">{formatCurrency(stats.totalSpend)}</div>
+              <div className="text-xs text-slate-500 mt-1">
+                of {formatCurrency(stats.totalBudget)} ({stats.totalBudget ? Math.round((stats.totalSpend / stats.totalBudget) * 100) : 0}%)
+              </div>
+            </>
+          ) : (
+            <>
+              <div className="text-xl font-bold mt-2 text-slate-400">Restricted</div>
+              <div className="text-xs text-slate-400 mt-1">Financials masked for Viewer role</div>
+            </>
+          )}
+        </div>
+
+        <div className="bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 rounded-2xl p-5 shadow-xs">
+          <div className="flex items-center justify-between text-slate-500 text-xs font-medium">
+            <span>Overdue &amp; Open Risks</span>
+            <AlertTriangle className="w-4 h-4 text-rose-500" aria-hidden="true" />
+          </div>
+          <div className="text-2xl font-bold mt-2 text-rose-600 dark:text-rose-400">
+            {stats.overdueTasks + projects.reduce((s, p) => s + p.issues.filter((i) => i.status !== 'Resolved').length, 0)}
+          </div>
+          <div className="text-xs text-slate-500 mt-1">{stats.overdueTasks} overdue tasks across portfolio</div>
         </div>
       </div>
 
+      {/* Project Cards */}
       <div>
-        <h2 className="text-sm font-bold mb-3">Project Portfolio</h2>
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-          {projects.map((p) => {
-            const fin = getProjectFinancials(p, users);
-            const doneId = p.columns.find((c) => c.name.toLowerCase() === 'done')?.id;
-            const pct = p.tasks.length ? Math.round((p.tasks.filter((t) => t.columnId === doneId).length / p.tasks.length) * 100) : 0;
-            const hMeta = HEALTH_META[p.health] || HEALTH_META['on-track'];
-            return (
-              <div
-                key={p.id}
-                onClick={() => onSelectProject(p.id)}
-                className="bg-white dark:bg-slate-900 p-5 rounded-2xl border border-slate-200/80 dark:border-slate-800 hover:border-indigo-400 dark:hover:border-indigo-500 shadow-xs hover:shadow-md transition-all cursor-pointer"
-              >
-                <div className="flex items-center justify-between gap-2 mb-3">
-                  <div className="flex items-center gap-2">
-                    <span className="w-3 h-3 rounded-full" style={{ backgroundColor: p.color }} />
-                    <h3 className="font-bold text-sm">{p.name}</h3>
+        <h2 className="text-sm font-bold text-slate-800 dark:text-slate-200 mb-3">Project Health &amp; Delivery</h2>
+        {projects.length === 0 ? (
+          <div className="bg-white dark:bg-slate-900 border border-dashed border-slate-300 dark:border-slate-700 rounded-2xl p-10 text-center text-sm text-slate-500">
+            No projects assigned to your account yet.
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
+            {projects.map((p) => {
+              const fin = stats.financialsByProject.get(p.id)!;
+              const doneCount = p.tasks.filter((t) => isDoneColumnId(p, t.columnId)).length;
+              const pct = p.tasks.length ? Math.round((doneCount / p.tasks.length) * 100) : 0;
+              return (
+                <button
+                  key={p.id}
+                  type="button"
+                  onClick={() => onSelectProject(p.id)}
+                  className="text-left bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 hover:border-indigo-400 dark:hover:border-indigo-500 rounded-2xl p-5 transition-all shadow-xs hover:shadow-md focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                >
+                  <div className="flex items-start justify-between gap-2 mb-3">
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <span className="w-3 h-3 rounded-full shrink-0" style={{ backgroundColor: p.color }} aria-hidden="true" />
+                      <div className="min-w-0">
+                        <div className="font-bold text-sm truncate">{p.name}</div>
+                        <div className="text-[11px] font-mono text-slate-400">{p.key}</div>
+                      </div>
+                    </div>
+                    <span className={`inline-flex items-center gap-1 text-[11px] font-semibold px-2 py-0.5 rounded-full border ${HEALTH_META[p.health].badge}`}>
+                      <span className={`w-1.5 h-1.5 rounded-full ${HEALTH_META[p.health].dot}`} aria-hidden="true" />
+                      {HEALTH_META[p.health].label}
+                    </span>
                   </div>
-                  <span className={`px-2 py-0.5 rounded-full text-[10px] font-semibold border ${hMeta.badge}`}>
-                    {hMeta.label}
+                  <p className="text-xs text-slate-500 dark:text-slate-400 line-clamp-2 mb-4">{p.charter}</p>
+                  <div className="space-y-2">
+                    <div className="flex items-center justify-between text-xs">
+                      <span className="text-slate-500">Task Progress</span>
+                      <span className="font-semibold">{pct}%</span>
+                    </div>
+                    <div
+                      role="progressbar"
+                      aria-valuenow={pct}
+                      aria-valuemin={0}
+                      aria-valuemax={100}
+                      aria-label={`${p.name} completion`}
+                      className="h-1.5 w-full bg-slate-100 dark:bg-slate-800 rounded-full overflow-hidden"
+                    >
+                      <div className="h-full rounded-full" style={{ width: `${pct}%`, backgroundColor: p.color }} />
+                    </div>
+                  </div>
+                  <div className="mt-4 pt-3 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between text-xs text-slate-500">
+                    <span>{p.tasks.length} tasks • {p.milestones.length} milestones</span>
+                    {perms.canViewBudget ? (
+                      <span className={fin.burnRate >= 85 ? 'text-amber-600 font-semibold' : ''}>
+                        Burn: {fin.burnRate}% • CPI {fin.cpi.toFixed(2)}
+                      </span>
+                    ) : (
+                      <span className="text-slate-400">Client View</span>
+                    )}
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+        )}
+      </div>
+
+      {/* Resource Utilization & Audit Log */}
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+        <div className="bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 rounded-2xl p-5">
+          <div className="flex items-center justify-between mb-4">
+            <h3 className="text-sm font-bold flex items-center gap-2">
+              <TrendingUp className="w-4 h-4 text-indigo-500" aria-hidden="true" />
+              Weekly Team Utilization ({week.label})
+            </h3>
+          </div>
+          <div className="space-y-3.5">
+            {weeklyUtilization.map(({ user, logged, cap, pct, openTasks }) => (
+              <div key={user.id} className="space-y-1.5">
+                <div className="flex items-center justify-between text-xs">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <span className={`w-6 h-6 rounded-full ${user.color} text-white text-[10px] font-bold flex items-center justify-center shrink-0`}>
+                      {user.initials}
+                    </span>
+                    <span className="font-semibold truncate">{user.name}</span>
+                    <span className="text-slate-400 truncate hidden sm:inline">• {user.title}</span>
+                  </div>
+                  <span className={`font-semibold shrink-0 ${pct > 100 ? 'text-rose-500' : 'text-slate-600 dark:text-slate-300'}`}>
+                    {logged}h / {cap}h ({pct}%) • {openTasks} open
                   </span>
                 </div>
-                <p className="text-xs text-slate-500 dark:text-slate-400 line-clamp-2 mb-4">{p.charter}</p>
-                <div className="space-y-2">
-                  <div className="flex justify-between text-xs">
-                    <span className="text-slate-500">Progress</span>
-                    <span className="font-semibold">{pct}%</span>
-                  </div>
-                  <div className="w-full h-1.5 bg-slate-100 dark:bg-slate-800 rounded-full overflow-hidden">
-                    <div className="h-full rounded-full" style={{ width: `${pct}%`, backgroundColor: p.color }} />
-                  </div>
-                  <div className="pt-2 flex justify-between text-[11px] text-slate-400">
-                    <span>
-                      {p.tasks.length} tasks • {p.issues.length} issues
-                    </span>
-                    <span>Burn: {fin.burnRate}%</span>
-                  </div>
+                <div
+                  role="progressbar"
+                  aria-valuenow={pct}
+                  aria-valuemin={0}
+                  aria-valuemax={100}
+                  aria-label={`${user.name} weekly utilization`}
+                  className="h-2 w-full bg-slate-100 dark:bg-slate-800 rounded-full overflow-hidden"
+                >
+                  <div
+                    className={`h-full rounded-full ${pct > 100 ? 'bg-rose-500' : pct > 80 ? 'bg-amber-500' : 'bg-indigo-500'}`}
+                    style={{ width: `${Math.min(100, pct)}%` }}
+                  />
                 </div>
               </div>
-            );
-          })}
+            ))}
+          </div>
         </div>
-      </div>
 
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        <div className="bg-white dark:bg-slate-900 p-5 rounded-2xl border border-slate-200/80 dark:border-slate-800">
-          <h3 className="text-sm font-bold mb-4">Cross-Project Resource Utilization</h3>
-          <div className="space-y-3.5">
-            {users
-              .filter((u) => u.role !== 'viewer')
-              .map((u) => {
-                const assignedCount = allTasks.filter((t) => t.assigneeId === u.id && t.columnId !== t.doneColId).length;
-                const utilPct = Math.min(125, assignedCount * 28);
-                const over = utilPct > 100;
+        <div className="bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 rounded-2xl p-5">
+          <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+            <h3 className="text-sm font-bold flex items-center gap-2">
+              <Activity className="w-4 h-4 text-indigo-500" aria-hidden="true" />
+              {perms.canViewAuditLog ? 'Enterprise Audit Trail' : 'Project Activity Feed'}
+            </h3>
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => handleExportAudit('csv')}
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-medium border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800"
+              >
+                <Download className="w-3 h-3" aria-hidden="true" />
+                CSV
+              </button>
+              <button
+                type="button"
+                onClick={() => handleExportAudit('json')}
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-medium border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800"
+              >
+                <Download className="w-3 h-3" aria-hidden="true" />
+                JSON
+              </button>
+            </div>
+          </div>
+
+          <div className="relative mb-3">
+            <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" aria-hidden="true" />
+            <input
+              type="text"
+              aria-label="Filter audit events"
+              value={auditFilter}
+              onChange={(e) => setAuditFilter(e.target.value)}
+              placeholder="Filter by actor, action, category, or project..."
+              className="w-full pl-8 pr-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs"
+            />
+          </div>
+
+          <div className="space-y-2.5 max-h-72 overflow-y-auto pr-1">
+            {visibleAudit.length === 0 ? (
+              <div className="text-xs text-slate-400 text-center py-6">No matching audit entries.</div>
+            ) : (
+              visibleAudit.map((a) => {
+                const actor = userMap.get(a.userId);
                 return (
-                  <div key={u.id} className="flex items-center gap-3">
+                  <div key={a.id} className="flex items-start gap-3 text-xs pb-2.5 border-b border-slate-100 dark:border-slate-800 last:border-0">
                     <span
-                      className={`w-8 h-8 rounded-full ${u.color} text-white text-xs font-bold flex items-center justify-center shrink-0`}
+                      className={`w-6 h-6 rounded-full ${actor?.color || 'bg-slate-500'} text-white text-[10px] font-bold flex items-center justify-center shrink-0 mt-0.5`}
                     >
-                      {u.initials}
+                      {actor?.initials || '??'}
                     </span>
                     <div className="flex-1 min-w-0">
-                      <div className="flex justify-between text-xs mb-1">
-                        <span className="font-semibold truncate">
-                          {u.name} <span className="font-normal text-slate-400">({u.title})</span>
+                      <p className="text-slate-700 dark:text-slate-300">
+                        <span className="font-semibold text-slate-900 dark:text-white">{actor?.name || 'System / Deleted User'}</span>{' '}
+                        {a.action}{' '}
+                        <span className="font-medium text-indigo-600 dark:text-indigo-400">{a.target}</span>
+                      </p>
+                      <div className="text-[11px] text-slate-400 mt-0.5 flex items-center gap-2">
+                        <span>{a.project}</span>
+                        <span>•</span>
+                        <span title={a.timestamp}>{formatRelativeTime(a.timestamp)}</span>
+                        <span className="px-1.5 py-0.2 rounded bg-slate-100 dark:bg-slate-800 uppercase text-[9px] font-semibold">
+                          {a.category}
                         </span>
-                        <span className={`font-semibold ${over ? 'text-rose-600' : 'text-slate-600 dark:text-slate-300'}`}>
-                          {utilPct}%
-                        </span>
-                      </div>
-                      <div className="w-full h-2 bg-slate-100 dark:bg-slate-800 rounded-full overflow-hidden">
-                        <div
-                          className={`h-full rounded-full ${over ? 'bg-rose-500' : utilPct > 80 ? 'bg-amber-500' : 'bg-emerald-500'}`}
-                          style={{ width: `${Math.min(100, utilPct)}%` }}
-                        />
                       </div>
                     </div>
                   </div>
                 );
-              })}
+              })
+            )}
           </div>
-        </div>
 
-        <div className="bg-white dark:bg-slate-900 p-5 rounded-2xl border border-slate-200/80 dark:border-slate-800">
-          <div className="flex items-center justify-between mb-4">
-            <h3 className="text-sm font-bold">Global Audit & Activity Log</h3>
-            <div className="flex items-center gap-1.5">
-              <button
-                onClick={handleExportAuditCSV}
-                className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-medium bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700"
-              >
-                <Download className="w-3 h-3" /> CSV
-              </button>
-              <button
-                onClick={() => exportAsJSON('flowboard-audit-log.json', auditLog)}
-                className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-medium bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700"
-              >
-                <Download className="w-3 h-3" /> JSON
-              </button>
-            </div>
-          </div>
-          <div className="space-y-3">
-            {auditLog.slice(0, 8).map((a) => {
-              const actor = users.find((u) => u.id === a.userId) || users[0];
-              return (
-                <div key={a.id} className="flex items-start gap-3 text-xs">
-                  <span
-                    className={`w-6 h-6 rounded-full ${actor.color} text-white text-[10px] font-bold flex items-center justify-center shrink-0 mt-0.5`}
-                  >
-                    {actor.initials}
-                  </span>
-                  <div className="flex-1 min-w-0">
-                    <p className="text-slate-700 dark:text-slate-200">
-                      <span className="font-semibold">{actor.name}</span> {a.action}{' '}
-                      <span className="font-semibold text-indigo-600 dark:text-indigo-400">{a.target}</span>
-                    </p>
-                    <p className="text-[11px] text-slate-400">
-                      {a.project} • {a.time}
-                    </p>
-                  </div>
-                </div>
-              );
-            })}
-          </div>
+          {filteredAudit.length > 10 && (
+            <button
+              type="button"
+              onClick={() => setShowAllAudit((s) => !s)}
+              className="mt-2 text-xs font-semibold text-indigo-600 dark:text-indigo-400 hover:underline"
+            >
+              {showAllAudit ? 'Show less' : `View all ${filteredAudit.length} events`}
+            </button>
+          )}
         </div>
       </div>
     </div>

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
   Calendar,
@@ -7,21 +7,17 @@ import {
   GitBranch,
   Kanban,
   LayoutDashboard,
+  Loader2,
   Lock,
   Users,
   Video,
   Zap,
 } from 'lucide-react';
 import { ROLES } from './constants/rbac';
+import { TimerProvider, useTimer } from './context/TimerContext';
 import { WorkspaceProvider, useWorkspace } from './context/WorkspaceContext';
-import { createDefaultColumns } from './data/seed';
+import { api } from './services/api';
 import type { BoardSubView, ProjectTabId } from './types';
-import {
-  applyBudgetAutomations,
-  applyIssueAutomations,
-  applyTaskMoveAutomations,
-} from './utils/automations';
-import { relDate } from './utils/dates';
 import { getProjectFinancials } from './utils/financials';
 import { CommandPalette } from './components/common/CommandPalette';
 import { ConfirmDialog } from './components/common/ConfirmDialog';
@@ -55,7 +51,7 @@ import { TeamPermissionsView } from './components/views/TeamPermissionsView';
 function WorkspaceApp() {
   const {
     data,
-    setData,
+    loading,
     currentUser,
     perms,
     accessibleProjects,
@@ -67,17 +63,16 @@ function WorkspaceApp() {
     setProjectTab,
     activeTaskId,
     setActiveTaskId,
-    activeTimer,
-    startTimer,
-    stopTimer,
     toasts,
     addToast,
+    dismissToast,
     confirmDialog,
     setConfirmDialog,
-    logAudit,
-    updateProject,
+    applyWorkspace,
     openTaskInProject,
   } = useWorkspace();
+
+  const { cancelTimerIfTask } = useTimer();
 
   const [boardSubView, setBoardSubView] = useState<BoardSubView>('kanban');
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
@@ -87,6 +82,13 @@ function WorkspaceApp() {
   const [searchQuery, setSearchQuery] = useState('');
   const [priorityFilter, setPriorityFilter] = useState('all');
   const [assigneeFilter, setAssigneeFilter] = useState('all');
+  const [filterProjectId, setFilterProjectId] = useState<string | undefined>(activeProject?.id);
+  if (activeProject?.id !== filterProjectId) {
+    setFilterProjectId(activeProject?.id);
+    setSearchQuery('');
+    setPriorityFilter('all');
+    setAssigneeFilter('all');
+  }
 
   const [showNewTaskModal, setShowNewTaskModal] = useState(false);
   const [newTaskDefaultCol, setNewTaskDefaultCol] = useState<string | null>(null);
@@ -106,11 +108,35 @@ function WorkspaceApp() {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, []);
 
+  const activeFinancials = useMemo(
+    () => (activeProject ? getProjectFinancials(activeProject, data.users) : null),
+    [activeProject, data.users]
+  );
+
+  const runAction = async (fn: () => Promise<void>) => {
+    try {
+      await fn();
+    } catch (err) {
+      addToast(err instanceof Error ? err.message : 'Operation failed', 'error');
+    }
+  };
+
+  if (loading) {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-slate-50 dark:bg-slate-950 text-slate-600 dark:text-slate-300">
+        <div className="flex items-center gap-2.5 text-sm font-medium">
+          <Loader2 className="w-5 h-5 animate-spin text-indigo-600" />
+          Connecting to FlowBoard Enterprise...
+        </div>
+      </div>
+    );
+  }
+
   if (!currentUser) {
     return (
       <>
         <AuthScreen />
-        <ToastStack toasts={toasts} />
+        <ToastStack toasts={toasts} onDismiss={dismissToast} />
       </>
     );
   }
@@ -133,6 +159,13 @@ function WorkspaceApp() {
     { id: 'automations', label: 'Automations', icon: Zap, restricted: !perms.canManageAutomations },
   ];
 
+  const openTaskByKey = (taskKey: string) => {
+    if (!activeProject) return;
+    const found = activeProject.tasks.find((t) => t.key === taskKey);
+    if (found) setActiveTaskId(found.id);
+    else addToast(`Task ${taskKey} not found`, 'info');
+  };
+
   return (
     <div className="h-screen w-full flex overflow-hidden bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 font-sans">
       <Sidebar
@@ -149,7 +182,7 @@ function WorkspaceApp() {
           onOpenCommandPalette={() => setCmdOpen(true)}
           onNewTask={() => {
             if (!activeProject) return;
-            setNewTaskDefaultCol(activeProject.columns[1]?.id || activeProject.columns[0]?.id);
+            setNewTaskDefaultCol(activeProject.columns[1]?.id || activeProject.columns[0]?.id || null);
             setShowNewTaskModal(true);
           }}
         />
@@ -162,6 +195,7 @@ function WorkspaceApp() {
               return (
                 <button
                   key={tab.id}
+                  type="button"
                   onClick={() => {
                     if (tab.restricted) {
                       addToast(`${tab.label} is restricted for ${ROLES[currentUser.role].label}`, 'error');
@@ -177,9 +211,9 @@ function WorkspaceApp() {
                       : 'border-transparent text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200'
                   }`}
                 >
-                  <Icon className="w-3.5 h-3.5" />
+                  <Icon className="w-3.5 h-3.5" aria-hidden="true" />
                   <span>{tab.label}</span>
-                  {tab.restricted && <Lock className="w-3 h-3 opacity-70" />}
+                  {tab.restricted && <Lock className="w-3 h-3 opacity-70" aria-hidden="true" />}
                 </button>
               );
             })}
@@ -192,11 +226,13 @@ function WorkspaceApp() {
               projects={accessibleProjects}
               users={data.users}
               auditLog={data.auditLog}
+              perms={perms}
               onSelectProject={(id) => {
                 setActiveProjectId(id);
                 setNavMode('project');
                 setProjectTab('overview');
               }}
+              onToast={addToast}
             />
           )}
 
@@ -211,63 +247,95 @@ function WorkspaceApp() {
           {navMode === 'team' && perms.canViewUsers && (
             <TeamPermissionsView
               users={data.users}
-              projects={data.projects}
+              projects={accessibleProjects}
+              currentUserId={currentUser.id}
               canManage={perms.canManageUsers}
-              onUpdateUserRole={(userId, newRole) => {
-                setData((prev) => ({
-                  ...prev,
-                  users: prev.users.map((u) => (u.id === userId ? { ...u, role: newRole } : u)),
-                }));
-                logAudit(
-                  'changed user role',
-                  `${data.users.find((u) => u.id === userId)?.name} → ${ROLES[newRole].label}`
-                );
-                addToast('User role updated', 'success');
+              onUpdateUser={async (userId, patch) => {
+                await runAction(async () => {
+                  const res = await api.updateUser(userId, patch);
+                  applyWorkspace(res.workspace);
+                  addToast('User permissions updated', 'success');
+                });
               }}
-              onToggleUserProject={(userId, projectId) => {
-                setData((prev) => ({
-                  ...prev,
-                  users: prev.users.map((u) => {
-                    if (u.id !== userId) return u;
-                    const has = (u.projectIds || []).includes(projectId);
-                    return {
-                      ...u,
-                      projectIds: has
-                        ? u.projectIds.filter((id) => id !== projectId)
-                        : [...(u.projectIds || []), projectId],
-                    };
-                  }),
-                }));
-                addToast('Project access updated', 'success');
+              onInviteUser={async (payload) => {
+                await runAction(async () => {
+                  const res = await api.createUser(payload);
+                  applyWorkspace(res.workspace);
+                  addToast(`Invited ${res.user.name}`, 'success');
+                });
               }}
+              onDeleteUser={async (userId) => {
+                setConfirmDialog({
+                  title: 'Remove Team Member?',
+                  message: 'This revokes all sessions and deletes the account from the workspace.',
+                  confirmLabel: 'Remove User',
+                  variant: 'danger',
+                  onConfirm: () => {
+                    void runAction(async () => {
+                      const res = await api.deleteUser(userId);
+                      applyWorkspace(res.workspace);
+                      addToast('User removed', 'info');
+                    });
+                  },
+                });
+              }}
+              onToast={addToast}
             />
           )}
 
-          {navMode === 'project' && activeProject && (
+          {navMode === 'project' && !activeProject && (
+            <div className="p-12 text-center text-sm text-slate-500">
+              No projects are currently assigned to your account.
+            </div>
+          )}
+
+          {navMode === 'project' && activeProject && activeFinancials && (
             <>
               {projectTab === 'overview' && (
                 <ProjectOverviewTab
                   project={activeProject}
-                  financials={getProjectFinancials(activeProject, data.users)}
+                  financials={activeFinancials}
                   perms={perms}
-                  onToggleMilestone={(mId) => {
-                    if (!perms.canEditTasks) return addToast('Read-only for Viewer role', 'error');
-                    updateProject(activeProject.id, (p) => ({
-                      ...p,
-                      milestones: p.milestones.map((m) => (m.id === mId ? { ...m, completed: !m.completed } : m)),
-                    }));
+                  onToggleMilestone={(mId, completed) => {
+                    void runAction(async () => {
+                      const res = await api.updateMilestone(activeProject.id, mId, { completed });
+                      applyWorkspace(res.workspace);
+                    });
                   }}
                   onAddMilestone={(title, dueDate) => {
-                    updateProject(activeProject.id, (p) => ({
-                      ...p,
-                      milestones: [...p.milestones, { id: `m-${Date.now()}`, title, dueDate, completed: false }],
-                    }));
-                    addToast('Milestone added', 'success');
+                    void runAction(async () => {
+                      const res = await api.createMilestone(activeProject.id, { title, dueDate });
+                      applyWorkspace(res.workspace);
+                      addToast('Milestone added', 'success');
+                    });
+                  }}
+                  onDeleteMilestone={(mId) => {
+                    void runAction(async () => {
+                      const res = await api.deleteMilestone(activeProject.id, mId);
+                      applyWorkspace(res.workspace);
+                      addToast('Milestone removed', 'info');
+                    });
                   }}
                   onUpdateHealth={(health) => {
-                    updateProject(activeProject.id, (p) => ({ ...p, health }));
-                    logAudit('updated project health', `${activeProject.name} → ${health}`, activeProject.name);
-                    addToast('Project health updated', 'success');
+                    void runAction(async () => {
+                      const res = await api.updateProject(activeProject.id, { health });
+                      applyWorkspace(res.workspace);
+                      addToast('Project health updated', 'success');
+                    });
+                  }}
+                  onCreateSprint={(payload) => {
+                    void runAction(async () => {
+                      const res = await api.createSprint(activeProject.id, payload);
+                      applyWorkspace(res.workspace);
+                      addToast(`Created ${payload.name}`, 'success');
+                    });
+                  }}
+                  onUpdateSprintStatus={(sprintId, status) => {
+                    void runAction(async () => {
+                      const res = await api.updateSprintStatus(activeProject.id, sprintId, status);
+                      applyWorkspace(res.workspace);
+                      addToast(`Sprint marked ${status}`, 'success');
+                    });
                   }}
                 />
               )}
@@ -290,18 +358,44 @@ function WorkspaceApp() {
                     setNewTaskDefaultCol(colId);
                     setShowNewTaskModal(true);
                   }}
-                  onMoveTask={(taskId, targetColId) => {
-                    if (!perms.canDragTasks) return addToast('Drag-and-drop is locked for Viewer role', 'error');
-                    const task = activeProject.tasks.find((t) => t.id === taskId);
-                    const targetCol = activeProject.columns.find((c) => c.id === targetColId);
-                    if (!task || task.columnId === targetColId) return;
-                    const outcome = applyTaskMoveAutomations(activeProject, taskId, targetColId);
-                    updateProject(activeProject.id, () => outcome.project);
-                    addToast(`Moved ${task.key} to ${targetCol?.name}`, 'success');
-                    if (outcome.triggered.length > 0) {
-                      logAudit('triggered automation', outcome.triggered.join(', '), activeProject.name);
-                      addToast(`Automation ran: ${outcome.triggered[0]}`, 'info');
+                  onMoveTask={(taskId, targetColId, position) => {
+                    void runAction(async () => {
+                      const res = await api.moveTask(activeProject.id, taskId, targetColId, position);
+                      applyWorkspace(res.workspace);
+                      if (res.triggered.length > 0) {
+                        addToast(`Automation ran: ${res.triggered[0]}`, 'info');
+                      }
+                    });
+                  }}
+                  onBulkAction={(taskIds, action, value) => {
+                    const exec = () => {
+                      void runAction(async () => {
+                        const res = await api.bulkTasks(activeProject.id, { taskIds, action, value });
+                        applyWorkspace(res.workspace);
+                        addToast(`Updated ${taskIds.length} task(s)`, 'success');
+                      });
+                    };
+                    if (action === 'delete') {
+                      setConfirmDialog({
+                        title: `Delete ${taskIds.length} Selected Task(s)?`,
+                        message: 'This action cannot be undone.',
+                        confirmLabel: 'Delete Tasks',
+                        variant: 'danger',
+                        onConfirm: exec,
+                      });
+                    } else {
+                      exec();
                     }
+                  }}
+                  onToggleStrictWip={(col) => {
+                    void runAction(async () => {
+                      const res = await api.updateColumn(activeProject.id, col.id, { wipStrict: !col.wipStrict });
+                      applyWorkspace(res.workspace);
+                      addToast(
+                        `${col.name}: ${!col.wipStrict ? 'Strict WIP enabled' : 'Soft WIP enabled'}`,
+                        'info'
+                      );
+                    });
                   }}
                 />
               )}
@@ -310,7 +404,14 @@ function WorkspaceApp() {
                 <ProjectTimelineTab
                   project={activeProject}
                   users={data.users}
+                  perms={perms}
                   onOpenTask={(tId) => setActiveTaskId(tId)}
+                  onRescheduleTask={(taskId, startDate, dueDate) => {
+                    void runAction(async () => {
+                      const res = await api.updateTask(activeProject.id, taskId, { startDate, dueDate });
+                      applyWorkspace(res.workspace);
+                    });
+                  }}
                 />
               )}
 
@@ -321,44 +422,70 @@ function WorkspaceApp() {
                   perms={perms}
                   onNewIssue={() => setShowNewIssueModal(true)}
                   onUpdateStatus={(issId, status) => {
-                    if (!perms.canManageIssues) return addToast('Restricted for Viewer role', 'error');
-                    updateProject(activeProject.id, (p) => ({
-                      ...p,
-                      issues: p.issues.map((i) => (i.id === issId ? { ...i, status } : i)),
-                    }));
-                    addToast(`Issue status updated to ${status}`, 'success');
+                    void runAction(async () => {
+                      const res = await api.updateIssue(activeProject.id, issId, { status });
+                      applyWorkspace(res.workspace);
+                      addToast(`Issue status updated to ${status}`, 'success');
+                    });
                   }}
+                  onDeleteIssue={(issId) => {
+                    setConfirmDialog({
+                      title: 'Delete Issue / Risk?',
+                      message: 'This item will be permanently removed.',
+                      confirmLabel: 'Delete',
+                      variant: 'danger',
+                      onConfirm: () => {
+                        void runAction(async () => {
+                          const res = await api.deleteIssue(activeProject.id, issId);
+                          applyWorkspace(res.workspace);
+                          addToast('Issue deleted', 'info');
+                        });
+                      },
+                    });
+                  }}
+                  onOpenTaskByKey={openTaskByKey}
                 />
               )}
 
               {projectTab === 'docs' && (
                 <ProjectDocsTab
+                  key={activeProject.id}
                   project={activeProject}
                   users={data.users}
-                  currentUser={currentUser}
                   perms={perms}
-                  onSaveDoc={(doc) => {
-                    updateProject(activeProject.id, (p) => {
-                      const exists = p.docs.some((d) => d.id === doc.id);
-                      return {
-                        ...p,
-                        docs: exists ? p.docs.map((d) => (d.id === doc.id ? doc : d)) : [doc, ...p.docs],
-                      };
+                  onCreateDoc={async (payload) => {
+                    await runAction(async () => {
+                      const res = await api.createDoc(activeProject.id, payload);
+                      applyWorkspace(res.workspace);
+                      addToast(`Published "${res.doc.title}"`, 'success');
                     });
-                    logAudit('published doc', `${doc.title} (${doc.version})`, activeProject.name);
-                    addToast(`Saved "${doc.title}"`, 'success');
+                  }}
+                  onUpdateDoc={async (docId, payload) => {
+                    await runAction(async () => {
+                      const res = await api.updateDoc(activeProject.id, docId, payload);
+                      applyWorkspace(res.workspace);
+                      addToast(`Saved "${res.doc.title}" (${res.doc.version})`, 'success');
+                    });
+                  }}
+                  onRestoreVersion={async (docId, version) => {
+                    await runAction(async () => {
+                      const res = await api.restoreDocVersion(activeProject.id, docId, version);
+                      applyWorkspace(res.workspace);
+                      addToast(`Restored version ${version}`, 'success');
+                    });
                   }}
                   onDeleteDoc={(docId) => {
                     setConfirmDialog({
                       title: 'Delete Document?',
-                      message: 'This document will be permanently removed from the knowledge base.',
+                      message: 'This document and its version history will be permanently removed.',
                       confirmLabel: 'Delete',
+                      variant: 'danger',
                       onConfirm: () => {
-                        updateProject(activeProject.id, (p) => ({
-                          ...p,
-                          docs: p.docs.filter((d) => d.id !== docId),
-                        }));
-                        addToast('Document deleted', 'info');
+                        void runAction(async () => {
+                          const res = await api.deleteDoc(activeProject.id, docId);
+                          applyWorkspace(res.workspace);
+                          addToast('Document deleted', 'info');
+                        });
                       },
                     });
                   }}
@@ -366,149 +493,126 @@ function WorkspaceApp() {
               )}
 
               {projectTab === 'resources' && (
-                <ProjectResourcesTab project={activeProject} users={data.users} />
+                <ProjectResourcesTab
+                  project={activeProject}
+                  allProjects={accessibleProjects}
+                  users={data.users}
+                  perms={perms}
+                  onUpdateTimeLogStatus={(taskId, logId, status) => {
+                    void runAction(async () => {
+                      const res = await api.updateTimeLogStatus(activeProject.id, taskId, logId, status);
+                      applyWorkspace(res.workspace);
+                      addToast(`Timesheet entry ${status}`, 'success');
+                    });
+                  }}
+                />
               )}
 
               {projectTab === 'budget' && perms.canViewBudget && (
                 <ProjectBudgetTab
                   project={activeProject}
                   users={data.users}
-                  financials={getProjectFinancials(activeProject, data.users)}
+                  currentUserId={currentUser.id}
+                  financials={activeFinancials}
                   perms={perms}
                   onAddExpense={() => setShowNewExpenseModal(true)}
                   onExpenseDecision={(expId, status) => {
-                    if (!perms.canApproveBudget) return addToast('Only Admin or PM can approve expenses', 'error');
-                    const updated: typeof activeProject = {
-                      ...activeProject,
-                      expenses: activeProject.expenses.map((e) => (e.id === expId ? { ...e, status } : e)),
-                    };
-                    const outcome = status === 'Approved' ? applyBudgetAutomations(updated, data.users) : { project: updated, triggered: [] };
-                    updateProject(activeProject.id, () => outcome.project);
-                    const target = activeProject.expenses.find((e) => e.id === expId)?.title || expId;
-                    logAudit(`${status.toLowerCase()} expense`, target, activeProject.name);
-                    addToast(`Expense ${status}`, status === 'Approved' ? 'success' : 'info');
-                    if (outcome.triggered.length > 0) {
-                      logAudit('triggered automation', outcome.triggered[0], activeProject.name);
-                      addToast(`Automation ran: ${outcome.triggered[0]}`, 'info');
-                    }
+                    void runAction(async () => {
+                      const res = await api.decideExpense(activeProject.id, expId, status);
+                      applyWorkspace(res.workspace);
+                      addToast(`Expense ${status}`, status === 'Approved' ? 'success' : 'info');
+                      if (res.triggered.length > 0) {
+                        addToast(`Automation ran: ${res.triggered[0]}`, 'info');
+                      }
+                    });
                   }}
+                  onToast={addToast}
                 />
               )}
 
               {projectTab === 'meetings' && (
                 <ProjectMeetingsTab
+                  key={activeProject.id}
                   project={activeProject}
+                  users={data.users}
                   perms={perms}
-                  onConvertActionItem={(meetingId, actionItem) => {
-                    if (!perms.canConvertActionItems) return addToast('Restricted for Viewer role', 'error');
-                    const newKey = `${activeProject.key}-${activeProject.nextSeq}`;
-                    const todoCol = activeProject.columns[1]?.id || activeProject.columns[0]?.id;
-                    updateProject(activeProject.id, (p) => ({
-                      ...p,
-                      nextSeq: p.nextSeq + 1,
-                      tasks: [
-                        {
-                          id: `t-${Date.now()}`,
-                          key: newKey,
-                          columnId: todoCol,
-                          title: actionItem.text,
-                          description: 'Converted from meeting action item.',
-                          priority: 'medium',
-                          assigneeId: actionItem.assigneeId || currentUser.id,
-                          startDate: relDate(0),
-                          dueDate: relDate(5),
-                          storyPoints: 3,
-                          tags: ['Meeting'],
-                          blockedBy: [],
-                          subtasks: [],
-                          timeLogs: [],
-                          comments: [],
-                        },
-                        ...p.tasks,
-                      ],
-                      meetings: p.meetings.map((m) =>
-                        m.id === meetingId
-                          ? {
-                              ...m,
-                              actionItems: m.actionItems.map((ai) =>
-                                ai.id === actionItem.id ? { ...ai, converted: true } : ai
-                              ),
-                            }
-                          : m
-                      ),
-                    }));
-                    addToast(`Action item converted to ${newKey}`, 'success');
+                  onCreateMeeting={async (payload) => {
+                    await runAction(async () => {
+                      const res = await api.createMeeting(activeProject.id, payload);
+                      applyWorkspace(res.workspace);
+                      addToast('Meeting saved', 'success');
+                    });
                   }}
+                  onAddActionItem={async (meetingId, text, assigneeId) => {
+                    await runAction(async () => {
+                      const res = await api.addMeetingActionItem(activeProject.id, meetingId, { text, assigneeId });
+                      applyWorkspace(res.workspace);
+                      addToast('Action item added', 'success');
+                    });
+                  }}
+                  onConvertActionItem={(meetingId, actionItem) => {
+                    void runAction(async () => {
+                      const res = await api.convertActionItem(activeProject.id, meetingId, actionItem.id);
+                      applyWorkspace(res.workspace);
+                      addToast(`Converted to ${res.task.key}`, 'success');
+                    });
+                  }}
+                  onOpenTask={(taskId) => setActiveTaskId(taskId)}
                 />
               )}
 
               {projectTab === 'repo' && perms.canViewRepo && (
                 <ProjectRepoTab
+                  key={activeProject.id}
                   project={activeProject}
                   users={data.users}
                   perms={perms}
-                  onTriggerBuild={() => {
-                    updateProject(activeProject.id, (p) => ({
-                      ...p,
-                      repo: { ...p.repo, ciStatus: 'Running', lastBuildTime: 'Just now' },
-                    }));
-                    addToast('CI/CD pipeline triggered...', 'info');
-                    setTimeout(() => {
-                      updateProject(activeProject.id, (p) => ({
-                        ...p,
-                        repo: { ...p.repo, ciStatus: 'Passing', lastBuildTime: 'Just now' },
-                      }));
-                      addToast('CI/CD build passed!', 'success');
-                    }, 1800);
+                  onTriggerBuild={async () => {
+                    await runAction(async () => {
+                      const res = await api.triggerBuild(activeProject.id);
+                      applyWorkspace(res.workspace);
+                      addToast('CI/CD build & staging deploy completed!', 'success');
+                    });
                   }}
-                  onAddPR={(title, branch, linkedTask) => {
-                    const nextNum = (activeProject.repo.prs[0]?.number || 100) + 1;
-                    updateProject(activeProject.id, (p) => ({
-                      ...p,
-                      repo: {
-                        ...p.repo,
-                        prs: [
-                          {
-                            id: `pr-${Date.now()}`,
-                            number: nextNum,
-                            title,
-                            authorId: currentUser.id,
-                            branch,
-                            status: 'Open',
-                            linkedTask,
-                          },
-                          ...p.repo.prs,
-                        ],
-                      },
-                    }));
-                    addToast(`Opened PR #${nextNum}`, 'success');
+                  onAddPR={async (title, branch, linkedTask) => {
+                    await runAction(async () => {
+                      const res = await api.createPR(activeProject.id, { title, branch, linkedTask });
+                      applyWorkspace(res.workspace);
+                      addToast('Pull Request opened', 'success');
+                    });
                   }}
-                  onMergePR={(prId) => {
-                    const pr = activeProject.repo.prs.find((x) => x.id === prId);
-                    updateProject(activeProject.id, (p) => ({
-                      ...p,
-                      repo: {
-                        ...p.repo,
-                        prs: p.repo.prs.map((x) => (x.id === prId ? { ...x, status: 'Merged' } : x)),
-                      },
-                    }));
-                    if (pr) {
-                      logAudit(`merged PR #${pr.number}`, pr.title, activeProject.name);
-                      addToast(`Merged PR #${pr.number}`, 'success');
-                    }
+                  onMergePR={async (prId) => {
+                    await runAction(async () => {
+                      const res = await api.mergePR(activeProject.id, prId);
+                      applyWorkspace(res.workspace);
+                      addToast('Pull Request merged & commit recorded', 'success');
+                      if (res.triggered.length > 0) {
+                        addToast(`Automation ran: ${res.triggered[0]}`, 'info');
+                      }
+                    });
                   }}
+                  onOpenTaskByKey={openTaskByKey}
+                  onToast={addToast}
                 />
               )}
 
               {projectTab === 'automations' && perms.canManageAutomations && (
                 <ProjectAutomationsTab
                   project={activeProject}
-                  onToggleRule={(ruleId) => {
-                    updateProject(activeProject.id, (p) => ({
-                      ...p,
-                      automations: p.automations.map((a) => (a.id === ruleId ? { ...a, enabled: !a.enabled } : a)),
-                    }));
-                    addToast('Automation rule updated', 'success');
+                  perms={perms}
+                  onToggleRule={(ruleId, enabled) => {
+                    void runAction(async () => {
+                      const res = await api.toggleAutomation(activeProject.id, ruleId, enabled);
+                      applyWorkspace(res.workspace);
+                      addToast('Automation rule updated', 'success');
+                    });
+                  }}
+                  onDeleteRule={(ruleId) => {
+                    void runAction(async () => {
+                      const res = await api.deleteAutomation(activeProject.id, ruleId);
+                      applyWorkspace(res.workspace);
+                      addToast('Automation rule deleted', 'info');
+                    });
                   }}
                   onNewRule={() => setShowNewRuleModal(true)}
                 />
@@ -520,34 +624,60 @@ function WorkspaceApp() {
 
       {activeTaskId && activeProject && (
         <TaskDetailDrawer
+          key={activeTaskId}
           project={activeProject}
           task={activeProject.tasks.find((t) => t.id === activeTaskId)}
           users={data.users}
           currentUser={currentUser}
           perms={perms}
-          activeTimer={activeTimer}
-          onStartTimer={(t) => startTimer(activeProject.id, t)}
-          onStopTimer={stopTimer}
           onClose={() => setActiveTaskId(null)}
-          onUpdateTask={(updated) => {
-            updateProject(activeProject.id, (p) => ({
-              ...p,
-              tasks: p.tasks.map((t) => (t.id === updated.id ? updated : t)),
-            }));
+          onUpdateTask={async (taskId, patch) => {
+            await runAction(async () => {
+              const res = await api.updateTask(activeProject.id, taskId, patch);
+              applyWorkspace(res.workspace);
+              if (res.triggered.length > 0) {
+                addToast(`Automation ran: ${res.triggered[0]}`, 'info');
+              }
+            });
           }}
           onDeleteTask={(taskId) => {
             setConfirmDialog({
               title: 'Delete Task?',
-              message: 'This action cannot be undone.',
+              message: 'This task and its time logs will be permanently deleted.',
               confirmLabel: 'Delete Task',
+              variant: 'danger',
               onConfirm: () => {
-                updateProject(activeProject.id, (p) => ({
-                  ...p,
-                  tasks: p.tasks.filter((t) => t.id !== taskId),
-                }));
-                setActiveTaskId(null);
-                addToast('Task deleted', 'info');
+                void runAction(async () => {
+                  cancelTimerIfTask(taskId);
+                  const res = await api.deleteTask(activeProject.id, taskId);
+                  applyWorkspace(res.workspace);
+                  setActiveTaskId(null);
+                  addToast('Task deleted', 'info');
+                });
               },
+            });
+          }}
+          onAddComment={async (taskId, text) => {
+            await runAction(async () => {
+              const res = await api.addComment(activeProject.id, taskId, text);
+              applyWorkspace(res.workspace);
+            });
+          }}
+          onLogManualTime={async (taskId, hours, note, billable) => {
+            await runAction(async () => {
+              const res = await api.addTimeLog(activeProject.id, taskId, { hours, note, billable });
+              applyWorkspace(res.workspace);
+              addToast(`Logged ${hours}h`, 'success');
+              if (res.triggered.length > 0) {
+                addToast(`Automation ran: ${res.triggered[0]}`, 'info');
+              }
+            });
+          }}
+          onUploadAttachment={async (taskId, file) => {
+            await runAction(async () => {
+              const res = await api.uploadAttachment(activeProject.id, taskId, file);
+              applyWorkspace(res.workspace);
+              addToast(`Uploaded ${file.name}`, 'success');
             });
           }}
           addToast={addToast}
@@ -561,67 +691,33 @@ function WorkspaceApp() {
           defaultCol={newTaskDefaultCol}
           onClose={() => setShowNewTaskModal(false)}
           onCreate={(taskData) => {
-            const key = `${activeProject.key}-${activeProject.nextSeq}`;
-            updateProject(activeProject.id, (p) => ({
-              ...p,
-              nextSeq: p.nextSeq + 1,
-              tasks: [
-                { id: `t-${Date.now()}`, key, ...taskData, blockedBy: [], subtasks: [], timeLogs: [], comments: [] },
-                ...p.tasks,
-              ],
-            }));
-            setShowNewTaskModal(false);
-            addToast(`Created ${key}`, 'success');
+            void runAction(async () => {
+              const res = await api.createTask(activeProject.id, taskData);
+              applyWorkspace(res.workspace);
+              setShowNewTaskModal(false);
+              addToast(`Created ${res.task.key}`, 'success');
+              if (res.triggered.length > 0) {
+                addToast(`Automation ran: ${res.triggered[0]}`, 'info');
+              }
+            });
           }}
         />
       )}
 
       {showNewProjectModal && (
         <NewProjectModal
+          existingKeys={accessibleProjects.map((p) => p.key)}
           onClose={() => setShowNewProjectModal(false)}
-          onCreate={({ name, key, color, totalBudget, charter }) => {
-            const id = `p-${Date.now()}`;
-            const newProj = {
-              id,
-              name,
-              key,
-              color,
-              health: 'on-track' as const,
-              charter,
-              totalBudget,
-              nextSeq: 101,
-              columns: createDefaultColumns(id),
-              milestones: [],
-              tasks: [],
-              issues: [],
-              docs: [],
-              expenses: [],
-              meetings: [],
-              repo: {
-                name: `flowboard-corp/${key.toLowerCase()}`,
-                branch: 'main',
-                cloneUrl: `git@github.com:flowboard-corp/${key.toLowerCase()}.git`,
-                ciStatus: 'Passing' as const,
-                lastBuildTime: 'Never',
-                prs: [],
-                commits: [],
-                deployments: [],
-              },
-              automations: [],
-            };
-            setData((prev) => ({
-              ...prev,
-              projects: [...prev.projects, newProj],
-              users: prev.users.map((u) =>
-                u.id === currentUser.id ? { ...u, projectIds: [...(u.projectIds || []), id] } : u
-              ),
-            }));
-            setActiveProjectId(id);
-            setNavMode('project');
-            setProjectTab('overview');
-            setShowNewProjectModal(false);
-            logAudit('created project', name, name);
-            addToast(`Created project "${name}"`, 'success');
+          onCreate={(payload) => {
+            void runAction(async () => {
+              const res = await api.createProject(payload);
+              applyWorkspace(res.workspace);
+              setActiveProjectId(res.project.id);
+              setNavMode('project');
+              setProjectTab('overview');
+              setShowNewProjectModal(false);
+              addToast(`Created project "${res.project.name}"`, 'success');
+            });
           }}
         />
       )}
@@ -632,63 +728,52 @@ function WorkspaceApp() {
           tasks={activeProject.tasks}
           onClose={() => setShowNewIssueModal(false)}
           onCreate={(iss) => {
-            const prefix = iss.type === 'Risk' ? 'RSK' : 'ISS';
-            const num = 100 + activeProject.issues.length + 1;
-            const newIssue = { id: `iss-${Date.now()}`, key: `${prefix}-${num}`, status: 'Open' as const, ...iss };
-            const withIssue = { ...activeProject, issues: [newIssue, ...activeProject.issues] };
-            const outcome = applyIssueAutomations(withIssue, newIssue);
-            updateProject(activeProject.id, () => outcome.project);
-            setShowNewIssueModal(false);
-            addToast(`Logged ${newIssue.key}`, 'success');
-            if (outcome.triggered.length > 0) {
-              logAudit('escalated critical issue', newIssue.key, activeProject.name);
-              addToast(`Automation ran: ${outcome.triggered[0]}`, 'info');
-            }
+            void runAction(async () => {
+              const res = await api.createIssue(activeProject.id, iss);
+              applyWorkspace(res.workspace);
+              setShowNewIssueModal(false);
+              addToast(`Logged ${res.issue.key}`, 'success');
+              if (res.triggered.length > 0) {
+                addToast(`Automation ran: ${res.triggered[0]}`, 'info');
+              }
+            });
           }}
         />
       )}
 
       {showNewExpenseModal && activeProject && (
         <NewExpenseModal
+          currency={activeProject.currency || 'USD'}
           onClose={() => setShowNewExpenseModal(false)}
           onCreate={(exp) => {
-            const status = perms.canApproveBudget ? ('Approved' as const) : ('Pending' as const);
-            const updated = {
-              ...activeProject,
-              expenses: [
-                { id: `exp-${Date.now()}`, date: relDate(0), submittedBy: currentUser.id, status, ...exp },
-                ...activeProject.expenses,
-              ],
-            };
-            const outcome = status === 'Approved' ? applyBudgetAutomations(updated, data.users) : { project: updated, triggered: [] };
-            updateProject(activeProject.id, () => outcome.project);
-            setShowNewExpenseModal(false);
-            addToast('Expense logged', 'success');
-            if (outcome.triggered.length > 0) {
-              logAudit('triggered automation', outcome.triggered[0], activeProject.name);
-              addToast(`Automation ran: ${outcome.triggered[0]}`, 'info');
-            }
+            void runAction(async () => {
+              const res = await api.createExpense(activeProject.id, exp);
+              applyWorkspace(res.workspace);
+              setShowNewExpenseModal(false);
+              addToast('Expense submitted for approval', 'success');
+            });
           }}
         />
       )}
 
       {showNewRuleModal && activeProject && (
         <NewRuleModal
+          users={data.users}
           onClose={() => setShowNewRuleModal(false)}
           onCreate={(rule) => {
-            updateProject(activeProject.id, (p) => ({
-              ...p,
-              automations: [{ id: `aut-${Date.now()}`, enabled: true, runs: 0, ...rule }, ...p.automations],
-            }));
-            setShowNewRuleModal(false);
-            addToast('Automation rule created', 'success');
+            void runAction(async () => {
+              const res = await api.createAutomation(activeProject.id, rule);
+              applyWorkspace(res.workspace);
+              setShowNewRuleModal(false);
+              addToast('Automation rule created', 'success');
+            });
           }}
         />
       )}
 
       <CommandPalette open={cmdOpen} onClose={() => setCmdOpen(false)} />
       <ConfirmDialog dialog={confirmDialog} onClose={() => setConfirmDialog(null)} />
-      <ToastStack toasts={toasts} />
+      <ToastStack toasts={toasts} onDismiss={dismissToast} />
     </div>
   );
 }
@@ -697,7 +782,9 @@ export default function App() {
   return (
     <ErrorBoundary>
       <WorkspaceProvider>
-        <WorkspaceApp />
+        <TimerProvider>
+          <WorkspaceApp />
+        </TimerProvider>
       </WorkspaceProvider>
     </ErrorBoundary>
   );

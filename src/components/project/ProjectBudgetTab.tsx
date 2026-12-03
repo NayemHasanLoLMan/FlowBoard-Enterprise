@@ -1,137 +1,229 @@
-import { Download, Plus } from 'lucide-react';
-import type { ExpenseStatus, Permissions, Project, ProjectFinancials, User } from '../../types';
+import { useMemo } from 'react';
+import { BarChart3, Check, Download, Plus, ShieldCheck, X } from 'lucide-react';
+import type { Permissions, Project, ProjectFinancials, User } from '../../types';
 import { formatCurrency, formatDateShort } from '../../utils/dates';
 import { exportAsCSV } from '../../utils/export';
 
 interface ProjectBudgetTabProps {
   project: Project;
   users: User[];
+  currentUserId: string;
   financials: ProjectFinancials;
   perms: Permissions;
   onAddExpense: () => void;
-  onExpenseDecision: (expenseId: string, status: ExpenseStatus) => void;
+  onExpenseDecision: (expId: string, status: 'Approved' | 'Rejected') => void;
+  onToast: (msg: string, type?: 'info' | 'success' | 'error') => void;
 }
 
 export function ProjectBudgetTab({
   project,
   users,
+  currentUserId,
   financials,
   perms,
   onAddExpense,
   onExpenseDecision,
+  onToast,
 }: ProjectBudgetTabProps) {
-  const handleExportExpenses = () => {
-    exportAsCSV(
-      `${project.key.toLowerCase()}-expenses.csv`,
-      project.expenses.map((e) => ({
-        title: e.title,
-        category: e.category,
-        amount: e.amount,
-        date: e.date,
-        submittedBy: users.find((u) => u.id === e.submittedBy)?.name || e.submittedBy,
-        status: e.status,
-      }))
-    );
+  const userMap = useMemo(() => new Map(users.map((u) => [u.id, u])), [users]);
+  const currency = project.currency || 'USD';
+
+  const categoryBreakdown = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const e of project.expenses) {
+      if (e.status === 'Approved') {
+        map.set(e.category, (map.get(e.category) || 0) + e.amount);
+      }
+    }
+    if (financials.laborSpend > 0) {
+      map.set('Labor (Logged Hours)', financials.laborSpend);
+    }
+    return Array.from(map.entries())
+      .map(([cat, amount]) => ({ cat, amount }))
+      .sort((a, b) => b.amount - a.amount);
+  }, [project.expenses, financials.laborSpend]);
+
+  const handleExportCSV = () => {
+    if (project.expenses.length === 0) {
+      onToast('No expenses to export', 'info');
+      return;
+    }
+    const rows = project.expenses.map((e) => ({
+      Title: e.title,
+      Category: e.category,
+      Type: e.capex ? 'CapEx' : 'OpEx',
+      Amount: e.amount.toFixed(2),
+      Currency: e.currency || currency,
+      Date: e.date,
+      SubmittedBy: userMap.get(e.submittedBy)?.name || 'Unknown',
+      Status: e.status,
+      ApprovedBy: e.approvedBy ? userMap.get(e.approvedBy)?.name || 'Unknown' : '',
+    }));
+    exportAsCSV(rows, `${project.key.toLowerCase()}-expenses.csv`);
+    onToast(`Exported ${rows.length} expenses safely`, 'success');
   };
 
   return (
     <div className="p-4 lg:p-6 max-w-6xl mx-auto space-y-6">
+      {/* Primary Financial KPIs */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        <div className="bg-white dark:bg-slate-900 p-5 rounded-2xl border border-slate-200/80 dark:border-slate-800">
-          <p className="text-xs text-slate-500">Total Budget</p>
-          <p className="text-2xl font-bold mt-1">{formatCurrency(project.totalBudget)}</p>
+        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5">
+          <div className="text-xs text-slate-500">Total Budget</div>
+          <div className="text-2xl font-bold mt-1">{formatCurrency(project.totalBudget, currency)}</div>
+          <div className="text-xs text-slate-400 mt-1">EAC Forecast: {formatCurrency(financials.eac, currency)}</div>
         </div>
-        <div className="bg-white dark:bg-slate-900 p-5 rounded-2xl border border-slate-200/80 dark:border-slate-800">
-          <p className="text-xs text-slate-500">Actual Spend (Labor + Exp)</p>
-          <p className="text-2xl font-bold text-indigo-600 dark:text-indigo-400 mt-1">
-            {formatCurrency(financials.actualSpend)}
-          </p>
-          <p className="text-[11px] text-slate-400 mt-1">
-            Labor: {formatCurrency(financials.laborSpend)} • Pending: {formatCurrency(financials.pendingExpenses)}
-          </p>
+        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5">
+          <div className="text-xs text-slate-500">Actual Spend (AC)</div>
+          <div className="text-2xl font-bold mt-1 text-indigo-600 dark:text-indigo-400">
+            {formatCurrency(financials.actualSpend, currency, true)}
+          </div>
+          <div className="text-xs text-slate-400 mt-1">
+            Labor {formatCurrency(financials.laborSpend, currency)} + Exp {formatCurrency(financials.approvedExpenses, currency)}
+          </div>
         </div>
-        <div className="bg-white dark:bg-slate-900 p-5 rounded-2xl border border-slate-200/80 dark:border-slate-800">
-          <p className="text-xs text-slate-500">Remaining</p>
-          <p
-            className={`text-2xl font-bold mt-1 ${
-              financials.remaining < 0 ? 'text-rose-600' : 'text-emerald-600 dark:text-emerald-400'
-            }`}
-          >
-            {formatCurrency(financials.remaining)}
-          </p>
+        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5">
+          <div className="text-xs text-slate-500">Remaining Budget</div>
+          <div className={`text-2xl font-bold mt-1 ${financials.remaining < 0 ? 'text-rose-500' : 'text-emerald-600'}`}>
+            {formatCurrency(financials.remaining, currency, true)}
+          </div>
+          <div className="text-xs text-slate-400 mt-1">
+            Pending approval: {formatCurrency(financials.pendingExpenses, currency, true)}
+          </div>
         </div>
-        <div className="bg-white dark:bg-slate-900 p-5 rounded-2xl border border-slate-200/80 dark:border-slate-800">
-          <p className="text-xs text-slate-500">Burn Rate</p>
-          <p className={`text-2xl font-bold mt-1 ${financials.burnRate > 85 ? 'text-rose-600' : ''}`}>
+        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5">
+          <div className="text-xs text-slate-500">Utilization &amp; EVM Health</div>
+          <div className={`text-2xl font-bold mt-1 ${financials.burnRate >= 85 ? 'text-rose-500' : ''}`}>
             {financials.burnRate}%
-          </p>
+          </div>
+          <div className="text-xs text-slate-400 mt-1">
+            CPI: <strong className={financials.cpi < 0.9 ? 'text-rose-500' : 'text-emerald-600'}>{financials.cpi.toFixed(2)}</strong> • SPI:{' '}
+            <strong className={financials.spi < 0.9 ? 'text-amber-500' : 'text-emerald-600'}>{financials.spi.toFixed(2)}</strong>
+          </div>
         </div>
       </div>
 
-      <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/80 dark:border-slate-800 overflow-hidden">
-        <div className="px-6 py-4 border-b border-slate-200/80 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2">
-          <h3 className="text-sm font-bold">Expense Ledger</h3>
+      {/* Category Spend Breakdown */}
+      {categoryBreakdown.length > 0 && (
+        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5">
+          <h3 className="text-sm font-bold flex items-center gap-2 mb-3">
+            <BarChart3 className="w-4 h-4 text-indigo-500" aria-hidden="true" />
+            Spend Allocation Breakdown
+          </h3>
+          <div className="space-y-2.5">
+            {categoryBreakdown.map((item) => {
+              const pct = financials.actualSpend > 0 ? Math.round((item.amount / financials.actualSpend) * 100) : 0;
+              return (
+                <div key={item.cat} className="space-y-1">
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="font-medium">{item.cat}</span>
+                    <span className="font-mono text-slate-600 dark:text-slate-300">
+                      {formatCurrency(item.amount, currency, true)} ({pct}%)
+                    </span>
+                  </div>
+                  <div className="h-2 bg-slate-100 dark:bg-slate-800 rounded-full overflow-hidden">
+                    <div className="h-full bg-indigo-500 rounded-full" style={{ width: `${pct}%` }} />
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      {/* Expense Ledger */}
+      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl overflow-hidden">
+        <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h3 className="text-sm font-bold">Expense Ledger &amp; Two-Step Approvals</h3>
+            <p className="text-[11px] text-slate-400 flex items-center gap-1 mt-0.5">
+              <ShieldCheck className="w-3.5 h-3.5 text-emerald-500" aria-hidden="true" />
+              Separation of duties enforced server-side • CSV formula injection protected
+            </p>
+          </div>
           <div className="flex items-center gap-2">
             <button
-              onClick={handleExportExpenses}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700"
+              type="button"
+              onClick={handleExportCSV}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-medium hover:bg-slate-50 dark:hover:bg-slate-800"
             >
-              <Download className="w-3.5 h-3.5" /> Export CSV
+              <Download className="w-3.5 h-3.5" aria-hidden="true" /> Export CSV
             </button>
             {perms.canAddExpense && (
               <button
+                type="button"
                 onClick={onAddExpense}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold text-white bg-indigo-600 hover:bg-indigo-700"
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold"
               >
-                <Plus className="w-3.5 h-3.5" /> Add Expense
+                <Plus className="w-3.5 h-3.5" aria-hidden="true" /> Add Expense
               </button>
             )}
           </div>
         </div>
-        <div className="divide-y divide-slate-100 dark:divide-slate-800 text-xs">
+
+        <div className="divide-y divide-slate-100 dark:divide-slate-800">
           {project.expenses.length === 0 ? (
-            <p className="p-8 text-center text-slate-400">No expenses logged yet.</p>
+            <div className="p-8 text-center text-xs text-slate-400">No expenses logged for this project.</div>
           ) : (
-            project.expenses.map((e) => (
-              <div key={e.id} className="px-6 py-3.5 flex flex-wrap items-center justify-between gap-4">
-                <div>
-                  <p className="font-bold text-sm">{e.title}</p>
-                  <p className="text-slate-400">
-                    {e.category} • {formatDateShort(e.date)} • By {users.find((u) => u.id === e.submittedBy)?.name}
-                  </p>
-                </div>
-                <div className="flex items-center gap-3">
-                  <span className="font-bold text-sm">{formatCurrency(e.amount)}</span>
-                  <span
-                    className={`px-2 py-0.5 rounded-md text-[10px] font-bold ${
-                      e.status === 'Approved'
-                        ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-500/20 dark:text-emerald-300'
-                        : e.status === 'Rejected'
-                        ? 'bg-rose-50 text-rose-700 dark:bg-rose-500/20 dark:text-rose-300'
-                        : 'bg-amber-50 text-amber-700 dark:bg-amber-500/20 dark:text-amber-300'
-                    }`}
-                  >
-                    {e.status}
-                  </span>
-                  {e.status === 'Pending' && perms.canApproveBudget && (
-                    <div className="flex gap-1">
-                      <button
-                        onClick={() => onExpenseDecision(e.id, 'Approved')}
-                        className="px-2 py-1 rounded-lg bg-emerald-600 text-white text-[10px] font-semibold hover:bg-emerald-700"
-                      >
-                        Approve
-                      </button>
-                      <button
-                        onClick={() => onExpenseDecision(e.id, 'Rejected')}
-                        className="px-2 py-1 rounded-lg bg-rose-600 text-white text-[10px] font-semibold hover:bg-rose-700"
-                      >
-                        Reject
-                      </button>
+            project.expenses.map((e) => {
+              const submitter = userMap.get(e.submittedBy);
+              const approver = e.approvedBy ? userMap.get(e.approvedBy) : undefined;
+              const isSelfSubmitted = e.submittedBy === currentUserId;
+              return (
+                <div key={e.id} className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
+                  <div>
+                    <div className="font-semibold text-sm flex items-center gap-2">
+                      <span>{e.title}</span>
+                      <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-500">
+                        {e.capex ? 'CapEx' : 'OpEx'}
+                      </span>
                     </div>
-                  )}
+                    <div className="text-slate-400 mt-0.5">
+                      {e.category} • {formatDateShort(e.date, true)} • Submitted by {submitter?.name || 'Unknown'}
+                      {approver && ` • Decided by ${approver.name}`}
+                    </div>
+                  </div>
+
+                  <div className="flex items-center gap-3 shrink-0">
+                    <span className="font-mono font-bold text-sm">
+                      {formatCurrency(e.amount, e.currency || currency, true)}
+                    </span>
+                    <span
+                      className={`text-[10px] font-semibold px-2 py-0.5 rounded-full border ${
+                        e.status === 'Approved'
+                          ? 'bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-500/15 dark:text-emerald-300 dark:border-emerald-500/30'
+                          : e.status === 'Rejected'
+                          ? 'bg-rose-50 text-rose-700 border-rose-200 dark:bg-rose-500/15 dark:text-rose-300 dark:border-rose-500/30'
+                          : 'bg-amber-50 text-amber-700 border-amber-200 dark:bg-amber-500/15 dark:text-amber-300 dark:border-amber-500/30'
+                      }`}
+                    >
+                      {e.status}
+                    </span>
+                    {e.status === 'Pending' && perms.canApproveBudget && (
+                      <div className="flex items-center gap-1">
+                        <button
+                          type="button"
+                          onClick={() => onExpenseDecision(e.id, 'Approved')}
+                          aria-label={`Approve expense ${e.title}`}
+                          title={isSelfSubmitted ? 'Separation of duties: requires another approver' : 'Approve Expense'}
+                          className="p-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white"
+                        >
+                          <Check className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => onExpenseDecision(e.id, 'Rejected')}
+                          aria-label={`Reject expense ${e.title}`}
+                          title="Reject Expense"
+                          className="p-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white"
+                        >
+                          <X className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    )}
+                  </div>
                 </div>
-              </div>
-            ))
+              );
+            })
           )}
         </div>
       </div>

@@ -4,110 +4,224 @@ import { getInitialData } from '../data/seed';
 import {
   applyBudgetAutomations,
   applyIssueAutomations,
+  applyPRMergeAutomations,
   applyTaskMoveAutomations,
 } from './automations';
-import { formatCurrency, formatDateShort, formatTimer, isOverdue } from './dates';
-import { toCSV } from './export';
+import {
+  diffCalendarDays,
+  formatCurrency,
+  formatDateShort,
+  formatTimer,
+  isOverdue,
+  parseLocalDate,
+  relDate,
+} from './dates';
+import { sanitizeCSVCell, toCSV } from './export';
 import { getProjectFinancials } from './financials';
+import { computeCriticalPath, hasDependencyCycle, isTaskActivelyBlocked } from './scheduling';
 
-describe('RBAC permissions', () => {
-  it('grants admin full control and restricts viewer from edits, budget, and repo', () => {
-    const admin = getPermissions('admin');
-    expect(admin.canManageUsers).toBe(true);
-    expect(admin.canApproveBudget).toBe(true);
-    expect(admin.canDeleteProject).toBe(true);
+describe('RBAC permissions (all 4 roles)', () => {
+  it('grants full administrative permissions to admin', () => {
+    const p = getPermissions('admin');
+    expect(p.canManageUsers).toBe(true);
+    expect(p.canDeleteProject).toBe(true);
+    expect(p.canDeleteTask).toBe(true);
+    expect(p.canApproveBudget).toBe(true);
+    expect(p.canResetWorkspace).toBe(true);
+    expect(p.canViewAuditLog).toBe(true);
+  });
 
-    const viewer = getPermissions('viewer');
-    expect(viewer.canEditTasks).toBe(false);
-    expect(viewer.canViewBudget).toBe(false);
-    expect(viewer.canViewRepo).toBe(false);
-    expect(viewer.canComment).toBe(true);
+  it('grants PM delivery/budget/automation control without user management or workspace reset', () => {
+    const p = getPermissions('pm');
+    expect(p.canViewUsers).toBe(true);
+    expect(p.canManageUsers).toBe(false);
+    expect(p.canApproveBudget).toBe(true);
+    expect(p.canApproveTimesheets).toBe(true);
+    expect(p.canManageAutomations).toBe(true);
+    expect(p.canResetWorkspace).toBe(false);
+  });
+
+  it('restricts dev from RBAC admin, automations, and budget approvals', () => {
+    const p = getPermissions('dev');
+    expect(p.canEditTasks).toBe(true);
+    expect(p.canDeleteTask).toBe(false);
+    expect(p.canViewUsers).toBe(false);
+    expect(p.canManageAutomations).toBe(false);
+    expect(p.canApproveBudget).toBe(false);
+    expect(p.canResolveSecurityIssues).toBe(false);
+  });
+
+  it('restricts viewer strictly to read + comments', () => {
+    const p = getPermissions('viewer');
+    expect(p.canEditTasks).toBe(false);
+    expect(p.canDragTasks).toBe(false);
+    expect(p.canViewBudget).toBe(false);
+    expect(p.canViewRepo).toBe(false);
+    expect(p.canManageAutomations).toBe(false);
+    expect(p.canViewAuditLog).toBe(false);
+    expect(p.canResetWorkspace).toBe(false);
+    expect(p.canComment).toBe(true);
   });
 });
 
-describe('Financial calculations', () => {
-  it('computes labor spend, approved vs pending expenses, remaining, and burn rate', () => {
-    const seed = getInitialData();
-    const proj = seed.projects[0];
-    const fin = getProjectFinancials(proj, seed.users);
+describe('Financial & EVM calculations', () => {
+  it('computes labor spend, approved/pending expenses, and EVM metrics accurately', () => {
+    const data = getInitialData();
+    const p1 = data.projects[0];
+    const fin = getProjectFinancials(p1, data.users);
 
-    expect(fin.approvedExpenses).toBe(18500 + 24000);
-    expect(fin.pendingExpenses).toBe(6400 + 4800);
-    expect(fin.actualSpend).toBe(fin.laborSpend + fin.approvedExpenses);
-    expect(fin.remaining).toBe(proj.totalBudget - fin.actualSpend);
-    expect(fin.burnRate).toBe(Math.round((fin.actualSpend / proj.totalBudget) * 100));
-  });
-});
-
-describe('Automation engine', () => {
-  it('auto-completes subtasks and increments run counter when moving task to Done', () => {
-    const seed = getInitialData();
-    const proj = seed.projects[0];
-    const doneCol = proj.columns.find((c) => c.name === 'Done')!;
-    const initialRuns = proj.automations[0].runs;
-
-    const outcome = applyTaskMoveAutomations(proj, 't1', doneCol.id);
-    const updatedTask = outcome.project.tasks.find((t) => t.id === 't1')!;
-
-    expect(outcome.triggered).toEqual(['Auto-complete subtasks on Done']);
-    expect(updatedTask.subtasks.every((s) => s.done)).toBe(true);
-    expect(outcome.project.automations[0].runs).toBe(initialRuns + 1);
+    expect(fin.laborSpend).toBeGreaterThan(0);
+    expect(fin.approvedExpenses).toBe(30500);
+    expect(fin.pendingExpenses).toBe(6400);
+    expect(fin.actualSpend).toBeCloseTo(fin.laborSpend + 30500, 2);
+    expect(fin.remaining).toBeCloseTo(p1.totalBudget - fin.actualSpend, 2);
+    expect(fin.cpi).toBeGreaterThan(0);
+    expect(fin.eac).toBeGreaterThan(0);
   });
 
-  it('escalates critical issues when rule is enabled', () => {
-    const seed = getInitialData();
-    const proj = seed.projects[0];
-    const outcome = applyIssueAutomations(proj, {
-      id: 'iss-new',
-      key: 'ISS-999',
-      title: 'Prod outage',
-      type: 'Bug',
-      severity: 'critical',
-      status: 'Open',
-      assigneeId: 'u1',
-      linkedTaskKey: '',
-      notes: '',
-    });
-    expect(outcome.triggered).toEqual(['Escalate Critical Issues']);
+  it('handles zero-budget overspend safely (100% burn instead of 0%)', () => {
+    const data = getInitialData();
+    const zeroProj = {
+      ...data.projects[0],
+      totalBudget: 0,
+      expenses: [{ id: 'e1', title: 'Host', category: 'Infra', amount: 500, currency: 'USD', date: relDate(0), submittedBy: 'u1', status: 'Approved' as const }],
+    };
+    const fin = getProjectFinancials(zeroProj, data.users);
+    expect(fin.burnRate).toBe(100);
+    expect(fin.budgetStatus).toBe('over');
   });
 
-  it('flags project health as at-risk when approved spend exceeds 85% of budget', () => {
-    const seed = getInitialData();
+  it('does not silently fabricate $120/hr for unknown users', () => {
+    const data = getInitialData();
     const proj = {
-      ...seed.projects[0],
-      health: 'on-track' as const,
-      expenses: [
-        ...seed.projects[0].expenses,
+      ...data.projects[0],
+      expenses: [],
+      tasks: [
         {
-          id: 'e-big',
-          title: 'Major infra commit',
-          category: 'Cloud/Infrastructure',
-          amount: 140000,
-          date: '2026-12-01',
-          submittedBy: 'u1',
-          status: 'Approved' as const,
+          ...data.projects[0].tasks[0],
+          timeLogs: [{ id: 'tlx', userId: 'deleted-user', hours: 10, date: relDate(0), note: 'x', billable: true, status: 'approved' as const }],
         },
       ],
     };
+    const fin = getProjectFinancials(proj, data.users);
+    expect(fin.laborSpend).toBe(0);
+  });
+});
 
-    const outcome = applyBudgetAutomations(proj, seed.users);
-    expect(outcome.triggered).toEqual(['Budget Burn Alert']);
+describe('Structured AST Automation Engine', () => {
+  it('auto-completes open subtasks when task moves to a Done category column', () => {
+    const data = getInitialData();
+    const p1 = data.projects[0];
+    const doneCol = p1.columns.find((c) => c.category === 'done')!;
+    const outcome = applyTaskMoveAutomations(p1, 't1', doneCol.id, data.users);
+
+    expect(outcome.triggered).toContain('Auto-Complete Subtasks on Done');
+    const updatedTask = outcome.project.tasks.find((t) => t.id === 't1')!;
+    expect(updatedTask.subtasks.every((s) => s.done)).toBe(true);
+    expect(outcome.project.automationLogs.length).toBeGreaterThan(p1.automationLogs.length);
+  });
+
+  it('escalates critical issues by assigning lead, creating follow-up task, and queueing notifications', () => {
+    const data = getInitialData();
+    const p1 = data.projects[0];
+    const critIssue = {
+      id: 'iss-test',
+      key: 'ISS-999',
+      title: 'Auth outage',
+      type: 'Security' as const,
+      severity: 'critical' as const,
+      status: 'Open' as const,
+      assigneeId: 'u3',
+      linkedTaskKey: '',
+      likelihood: 5 as const,
+      impact: 5 as const,
+      mitigationPlan: '',
+      notes: '',
+      createdAt: new Date().toISOString(),
+    };
+    const outcome = applyIssueAutomations({ ...p1, issues: [critIssue, ...p1.issues] }, critIssue, data.users);
+    expect(outcome.triggered).toContain('Escalate Critical Issues & Create Follow-up');
+    expect(outcome.notifications.length).toBeGreaterThan(0);
+    expect(outcome.project.tasks.length).toBe(p1.tasks.length + 1);
+  });
+
+  it('auto-transitions linked task to Done when PR is merged', () => {
+    const data = getInitialData();
+    const p1 = data.projects[0];
+    const pr = p1.repo.prs[0]; // linkedTask: FLW-101
+    const outcome = applyPRMergeAutomations(p1, { ...pr, status: 'Merged' }, data.users);
+    expect(outcome.triggered).toContain('Auto-Close Linked Task on PR Merge');
+    const linked = outcome.project.tasks.find((t) => t.key === 'FLW-101')!;
+    const doneCol = p1.columns.find((c) => c.category === 'done')!;
+    expect(linked.columnId).toBe(doneCol.id);
+  });
+
+  it('triggers budget alert on time_logged as well as expense_approved', () => {
+    const data = getInitialData();
+    const p2 = { ...data.projects[1], health: 'on-track' as const, totalBudget: 10000 };
+    const outcome = applyBudgetAutomations(p2, data.users, 'time_logged');
+    expect(outcome.triggered).toContain('Time-Log Budget Watch (>85%)');
     expect(outcome.project.health).toBe('at-risk');
   });
 });
 
-describe('Date, currency, and CSV utilities', () => {
-  it('formats dates, timers, currency, and overdue checks accurately', () => {
-    expect(formatDateShort('2026-12-03')).toBe('Dec 3');
-    expect(formatDateShort('')).toBe('—');
-    expect(formatTimer(3661)).toBe('01:01:01');
-    expect(formatCurrency(12500)).toBe('$12,500');
-    expect(isOverdue('2026-12-01', false, '2026-12-03')).toBe(true);
-    expect(isOverdue('2026-12-01', true, '2026-12-03')).toBe(false);
+describe('Scheduling, Dependencies & CPM', () => {
+  it('detects direct and transitive dependency cycles', () => {
+    const data = getInitialData();
+    const tasks = data.projects[0].tasks; // FLW-102 blockedBy FLW-101, FLW-107 blockedBy FLW-104 blockedBy FLW-101
+    expect(hasDependencyCycle(tasks, 'FLW-101', 'FLW-101')).toBe(true);
+    expect(hasDependencyCycle(tasks, 'FLW-101', 'FLW-102')).toBe(true);
+    expect(hasDependencyCycle(tasks, 'FLW-101', 'FLW-107')).toBe(true);
+    expect(hasDependencyCycle(tasks, 'FLW-103', 'FLW-101')).toBe(false);
   });
 
-  it('escapes commas and quotes in CSV export', () => {
-    const csv = toCSV([{ name: 'Alpha, "Beta"', amount: 100 }]);
-    expect(csv).toBe('name,amount\n"Alpha, ""Beta""",100');
+  it('treats tasks blocked only by completed tasks as unblocked', () => {
+    const data = getInitialData();
+    const p1 = data.projects[0];
+    const doneCol = p1.columns.find((c) => c.category === 'done')!;
+    const flw102 = p1.tasks.find((t) => t.key === 'FLW-102')!;
+    expect(isTaskActivelyBlocked(p1, flw102)).toBe(true);
+
+    const updated = {
+      ...p1,
+      tasks: p1.tasks.map((t) => (t.key === 'FLW-101' ? { ...t, columnId: doneCol.id } : t)),
+    };
+    expect(isTaskActivelyBlocked(updated, flw102)).toBe(false);
+  });
+
+  it('computes Critical Path duration and zero-slack tasks', () => {
+    const data = getInitialData();
+    const res = computeCriticalPath(data.projects[0].tasks);
+    expect(res.projectDurationDays).toBeGreaterThan(0);
+    expect(res.criticalTaskIds.size).toBeGreaterThan(0);
+  });
+});
+
+describe('Security & Date Utilities', () => {
+  it('neutralizes CSV formula injection payloads (=, +, -, @)', () => {
+    expect(sanitizeCSVCell('=CMD|\' /C calc\'!A0')).toBe("'=CMD|' /C calc'!A0");
+    expect(sanitizeCSVCell('+1+1')).toBe("'+1+1");
+    expect(sanitizeCSVCell('-2+3')).toBe("'-2+3");
+    expect(sanitizeCSVCell('@SUM(A1:A2)')).toBe("'@SUM(A1:A2)");
+
+    const csv = toCSV([
+      { Name: '=HYPERLINK("http://evil")', Amount: 100 },
+      { Name: 'Normal, "Quoted"', Amount: 200, Extra: 'yes' },
+    ]);
+    expect(csv).toContain("'=HYPERLINK");
+    expect(csv).toContain('Extra');
+    expect(csv).toContain('"Normal, ""Quoted"""');
+  });
+
+  it('validates strict local dates and handles edge inputs cleanly', () => {
+    expect(parseLocalDate('2026-02-31')).toBeNull();
+    expect(formatDateShort('2026-02-99')).toBe('—');
+    expect(diffCalendarDays('2026-06-01', '2026-06-05')).toBe(4);
+    expect(formatTimer(NaN)).toBe('00:00:00');
+    expect(formatTimer(3661)).toBe('01:01:01');
+    expect(formatCurrency(1250.5, 'USD', true)).toBe('$1,250.50');
+    expect(isOverdue(relDate(-2), false)).toBe(true);
+    expect(isOverdue(relDate(-2), true)).toBe(false);
+    expect(isOverdue(relDate(0), false)).toBe(false);
   });
 });

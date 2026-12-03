@@ -1,49 +1,79 @@
-import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
-import { getPermissions, ROLES, SCHEMA_VERSION, SESSION_USER_KEY, STORAGE_KEY } from '../constants/rbac';
-import { getInitialData } from '../data/seed';
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { getPermissions, ROLES, SCHEMA_VERSION } from '../constants/rbac';
+import { api, type DemoUserPreview } from '../services/api';
 import type {
-  ActiveTimer,
   ConfirmDialogState,
   NavMode,
   Permissions,
   Project,
   ProjectTabId,
-  Task,
   ToastItem,
   User,
   WorkspaceData,
 } from '../types';
-import { relDate } from '../utils/dates';
 
-function loadWorkspaceData(): WorkspaceData {
-  try {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    if (!raw) return getInitialData();
-    const parsed = JSON.parse(raw) as WorkspaceData;
-    if (parsed && parsed.schemaVersion === SCHEMA_VERSION && Array.isArray(parsed.projects) && Array.isArray(parsed.users)) {
-      return parsed;
-    }
-  } catch {
-    // Fallback to clean seed if storage is unavailable or corrupted
-  }
-  return getInitialData();
-}
+const EMPTY_WORKSPACE: WorkspaceData = {
+  schemaVersion: SCHEMA_VERSION,
+  organizationName: 'FlowBoard Enterprise',
+  theme: 'light',
+  users: [],
+  auditLog: [],
+  notifications: [],
+  projects: [],
+  onlineUserIds: [],
+  allowDemoLogin: false,
+};
 
-function loadSessionUserId(): string | null {
-  try {
-    return sessionStorage.getItem(SESSION_USER_KEY);
-  } catch {
-    return null;
+const VALID_TABS = new Set<ProjectTabId>([
+  'overview',
+  'board',
+  'timeline',
+  'issues',
+  'docs',
+  'resources',
+  'budget',
+  'meetings',
+  'repo',
+  'automations',
+]);
+
+function parseUrlRoute(): {
+  navMode: NavMode;
+  projectId?: string;
+  projectTab?: ProjectTabId;
+  taskId?: string | null;
+} {
+  const p = window.location.pathname;
+  if (p === '/my-work') return { navMode: 'mywork' };
+  if (p === '/team') return { navMode: 'team' };
+  const taskMatch = /^\/projects\/([^/]+)\/tasks\/([^/]+)$/.exec(p);
+  if (taskMatch) {
+    return { navMode: 'project', projectId: decodeURIComponent(taskMatch[1]), projectTab: 'board', taskId: decodeURIComponent(taskMatch[2]) };
   }
+  const projMatch = /^\/projects\/([^/]+)(?:\/([^/]+))?$/.exec(p);
+  if (projMatch) {
+    const tabCandidate = projMatch[2] as ProjectTabId | undefined;
+    return {
+      navMode: 'project',
+      projectId: decodeURIComponent(projMatch[1]),
+      projectTab: tabCandidate && VALID_TABS.has(tabCandidate) ? tabCandidate : 'overview',
+      taskId: null,
+    };
+  }
+  return { navMode: 'portfolio' };
 }
 
 interface WorkspaceContextValue {
   data: WorkspaceData;
-  setData: React.Dispatch<React.SetStateAction<WorkspaceData>>;
+  loading: boolean;
+  wsConnected: boolean;
   currentUser: User | null;
   perms: Permissions;
+  userMap: Map<string, User>;
   accessibleProjects: Project[];
   activeProject: Project | undefined;
+  allowDemoLogin: boolean;
+  demoUsers: DemoUserPreview[];
   navMode: NavMode;
   setNavMode: React.Dispatch<React.SetStateAction<NavMode>>;
   activeProjectId: string;
@@ -52,19 +82,18 @@ interface WorkspaceContextValue {
   setProjectTab: React.Dispatch<React.SetStateAction<ProjectTabId>>;
   activeTaskId: string | null;
   setActiveTaskId: React.Dispatch<React.SetStateAction<string | null>>;
-  activeTimer: ActiveTimer | null;
-  startTimer: (projectId: string, task: Task) => void;
-  stopTimer: () => void;
   toasts: ToastItem[];
   addToast: (message: string, type?: ToastItem['type']) => void;
+  dismissToast: (id: string) => void;
   confirmDialog: ConfirmDialogState | null;
   setConfirmDialog: React.Dispatch<React.SetStateAction<ConfirmDialogState | null>>;
-  logAudit: (action: string, target: string, project?: string) => void;
-  updateProject: (projectId: string, updater: (p: Project) => Project) => void;
-  toggleTheme: () => void;
-  loginByEmail: (email: string) => boolean;
-  quickLogin: (userId: string) => void;
-  logout: () => void;
+  applyWorkspace: (ws: WorkspaceData) => void;
+  refreshWorkspace: () => Promise<void>;
+  toggleTheme: () => Promise<void>;
+  login: (email: string, password: string) => Promise<boolean>;
+  register: (payload: { name: string; email: string; password: string; title?: string }) => Promise<boolean>;
+  demoLogin: (userId: string) => Promise<void>;
+  logout: () => Promise<void>;
   resetDemoData: () => void;
   openTaskInProject: (projectId: string, taskId: string) => void;
 }
@@ -72,209 +101,300 @@ interface WorkspaceContextValue {
 const WorkspaceContext = createContext<WorkspaceContextValue | null>(null);
 
 export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
-  const [data, setData] = useState<WorkspaceData>(loadWorkspaceData);
-  const [currentUserId, setCurrentUserId] = useState<string | null>(loadSessionUserId);
-  const [navMode, setNavMode] = useState<NavMode>('portfolio');
-  const [activeProjectId, setActiveProjectId] = useState<string>('p1');
-  const [projectTab, setProjectTab] = useState<ProjectTabId>('overview');
-  const [activeTaskId, setActiveTaskId] = useState<string | null>(null);
-  const [activeTimer, setActiveTimer] = useState<ActiveTimer | null>(null);
+  const initialRoute = useMemo(() => parseUrlRoute(), []);
+  const [data, setData] = useState<WorkspaceData>(EMPTY_WORKSPACE);
+  const [currentUser, setCurrentUser] = useState<User | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [wsConnected, setWsConnected] = useState(false);
+  const [allowDemoLogin, setAllowDemoLogin] = useState(false);
+  const [demoUsers, setDemoUsers] = useState<DemoUserPreview[]>([]);
+
+  const [navMode, setNavMode] = useState<NavMode>(initialRoute.navMode);
+  const [activeProjectId, setActiveProjectId] = useState<string>(initialRoute.projectId || 'p1');
+  const [projectTab, setProjectTab] = useState<ProjectTabId>(initialRoute.projectTab || 'overview');
+  const [activeTaskId, setActiveTaskId] = useState<string | null>(initialRoute.taskId ?? null);
   const [toasts, setToasts] = useState<ToastItem[]>([]);
   const [confirmDialog, setConfirmDialog] = useState<ConfirmDialogState | null>(null);
+  const toastTimersRef = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map());
+
+  const dismissToast = useCallback((id: string) => {
+    const timer = toastTimersRef.current.get(id);
+    if (timer) {
+      clearTimeout(timer);
+      toastTimersRef.current.delete(id);
+    }
+    setToasts((prev) => prev.filter((t) => t.id !== id));
+  }, []);
+
+  const addToast = useCallback(
+    (message: string, type: ToastItem['type'] = 'info') => {
+      const id = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+      setToasts((prev) => [...prev.slice(-4), { id, message, type }]);
+      const timer = setTimeout(() => {
+        toastTimersRef.current.delete(id);
+        setToasts((prev) => prev.filter((t) => t.id !== id));
+      }, 3800);
+      toastTimersRef.current.set(id, timer);
+    },
+    []
+  );
 
   useEffect(() => {
-    try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
-    } catch {
-      // Ignore quota errors in restricted browsing modes
-    }
-  }, [data]);
+    const timers = toastTimersRef.current;
+    return () => {
+      for (const t of timers.values()) clearTimeout(t);
+      timers.clear();
+    };
+  }, []);
 
+  const applyWorkspace = useCallback((ws: WorkspaceData) => {
+    setData(ws);
+    setCurrentUser((prev) => {
+      if (!prev) return null;
+      return ws.users.find((u) => u.id === prev.id) ?? prev;
+    });
+  }, []);
+
+  const refreshWorkspace = useCallback(async () => {
+    try {
+      const ws = await api.getWorkspace();
+      applyWorkspace(ws);
+    } catch {
+      // Ignore transient refresh errors
+    }
+  }, [applyWorkspace]);
+
+  // Initial session hydration + auth config fetch
   useEffect(() => {
-    try {
-      if (currentUserId) sessionStorage.setItem(SESSION_USER_KEY, currentUserId);
-      else sessionStorage.removeItem(SESSION_USER_KEY);
-    } catch {
-      // Ignore storage errors
-    }
-  }, [currentUserId]);
+    let active = true;
+    (async () => {
+      try {
+        const [configRes, meRes] = await Promise.allSettled([api.getAuthConfig(), api.me()]);
+        if (!active) return;
+        if (configRes.status === 'fulfilled') {
+          setAllowDemoLogin(configRes.value.allowDemoLogin);
+          setDemoUsers(configRes.value.demoUsers);
+        }
+        if (meRes.status === 'fulfilled') {
+          setCurrentUser(meRes.value.user);
+          setData(meRes.value.workspace);
+        }
+      } finally {
+        if (active) setLoading(false);
+      }
+    })();
+    return () => {
+      active = false;
+    };
+  }, []);
 
+  // Theme application
   useEffect(() => {
     const root = document.documentElement;
     if (data.theme === 'dark') root.classList.add('dark');
     else root.classList.remove('dark');
   }, [data.theme]);
 
-  const timerRunning = Boolean(activeTimer);
-  useEffect(() => {
-    if (!timerRunning) return;
-    const interval = setInterval(() => {
-      setActiveTimer((prev) => (prev ? { ...prev, elapsedSec: prev.elapsedSec + 1 } : null));
-    }, 1000);
-    return () => clearInterval(interval);
-  }, [timerRunning]);
+  const currentUserId = currentUser?.id ?? null;
 
-  const currentUser = useMemo(
-    () => data.users.find((u) => u.id === currentUserId) ?? null,
-    [data.users, currentUserId]
-  );
+  // Real-time WebSocket connection for multi-tab sync & live presence
+  useEffect(() => {
+    if (!currentUserId) return;
+    let closed = false;
+    let ws: WebSocket | null = null;
+    let retryTimer: ReturnType<typeof setTimeout> | null = null;
+
+    const connect = () => {
+      if (closed) return;
+      const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+      ws = new WebSocket(`${proto}//${window.location.host}/ws`);
+      ws.onopen = () => setWsConnected(true);
+      ws.onclose = () => {
+        setWsConnected(false);
+        if (!closed) {
+          retryTimer = setTimeout(connect, 3000);
+        }
+      };
+      ws.onmessage = (ev) => {
+        try {
+          const msg = JSON.parse(String(ev.data)) as {
+            type?: string;
+            onlineUserIds?: string[];
+            actorId?: string;
+          };
+          if (msg.type === 'presence' && Array.isArray(msg.onlineUserIds)) {
+            setData((prev) => ({ ...prev, onlineUserIds: msg.onlineUserIds }));
+          } else if (msg.type === 'workspace_updated') {
+            if (Array.isArray(msg.onlineUserIds)) {
+              setData((prev) => ({ ...prev, onlineUserIds: msg.onlineUserIds }));
+            }
+            if (msg.actorId !== currentUserId) {
+              void refreshWorkspace();
+            }
+          }
+        } catch {
+          // Ignore malformed WS payloads
+        }
+      };
+    };
+
+    connect();
+    return () => {
+      closed = true;
+      if (retryTimer) clearTimeout(retryTimer);
+      if (ws) ws.close();
+    };
+  }, [currentUserId, refreshWorkspace]);
 
   const perms = useMemo(
     () => getPermissions(currentUser?.role ?? 'viewer'),
     [currentUser?.role]
   );
 
-  const accessibleProjects = useMemo(() => {
-    if (!currentUser) return [];
-    if (currentUser.role === 'admin') return data.projects;
-    return data.projects.filter((p) => (currentUser.projectIds || []).includes(p.id));
-  }, [data.projects, currentUser]);
+  // Derive safe navMode & projectTab synchronously (zero cascading effects, fixes dev & viewer blank screens!)
+  const safeNavMode: NavMode = navMode === 'team' && !perms.canViewUsers ? 'portfolio' : navMode;
+  const safeProjectTab: ProjectTabId =
+    (projectTab === 'budget' && !perms.canViewBudget) ||
+    (projectTab === 'repo' && !perms.canViewRepo) ||
+    (projectTab === 'automations' && !perms.canManageAutomations)
+      ? 'overview'
+      : projectTab;
+
+  const effectiveWsConnected = Boolean(currentUserId) && wsConnected;
+
+  // URL synchronization (deep linking + browser back/forward)
+  useEffect(() => {
+    if (!currentUserId) return;
+    let nextPath = '/portfolio';
+    if (safeNavMode === 'mywork') nextPath = '/my-work';
+    else if (safeNavMode === 'team') nextPath = '/team';
+    else if (safeNavMode === 'project' && activeProjectId) {
+      nextPath = activeTaskId
+        ? `/projects/${encodeURIComponent(activeProjectId)}/tasks/${encodeURIComponent(activeTaskId)}`
+        : `/projects/${encodeURIComponent(activeProjectId)}/${safeProjectTab}`;
+    }
+    if (window.location.pathname !== nextPath) {
+      window.history.pushState(null, '', nextPath);
+    }
+  }, [currentUserId, safeNavMode, activeProjectId, safeProjectTab, activeTaskId]);
+
+  useEffect(() => {
+    const onPopState = () => {
+      const r = parseUrlRoute();
+      setNavMode(r.navMode);
+      if (r.projectId) setActiveProjectId(r.projectId);
+      if (r.projectTab) setProjectTab(r.projectTab);
+      setActiveTaskId(r.taskId ?? null);
+    };
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, []);
+
+  const userMap = useMemo(() => new Map(data.users.map((u) => [u.id, u])), [data.users]);
+
+  const accessibleProjects = useMemo(() => data.projects, [data.projects]);
 
   const activeProject = useMemo(
     () => accessibleProjects.find((p) => p.id === activeProjectId) ?? accessibleProjects[0],
     [accessibleProjects, activeProjectId]
   );
 
-  const addToast = useCallback((message: string, type: ToastItem['type'] = 'info') => {
-    const id = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
-    setToasts((prev) => [...prev, { id, message, type }]);
-    setTimeout(() => {
-      setToasts((prev) => prev.filter((t) => t.id !== id));
-    }, 3200);
-  }, []);
+  const toggleTheme = useCallback(async () => {
+    const nextTheme = data.theme === 'dark' ? 'light' : 'dark';
+    setData((prev) => ({ ...prev, theme: nextTheme }));
+    try {
+      await api.setTheme(nextTheme);
+    } catch {
+      // Ignore if offline
+    }
+  }, [data.theme]);
 
-  const logAudit = useCallback(
-    (action: string, target: string, project = 'Workspace') => {
-      if (!currentUser) return;
-      setData((prev) => ({
-        ...prev,
-        auditLog: [
-          {
-            id: `a-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
-            userId: currentUser.id,
-            action,
-            target,
-            project,
-            time: 'Just now',
-          },
-          ...prev.auditLog.slice(0, 49),
-        ],
-      }));
-    },
-    [currentUser]
-  );
-
-  const updateProject = useCallback((projectId: string, updater: (p: Project) => Project) => {
-    setData((prev) => ({
-      ...prev,
-      projects: prev.projects.map((p) => (p.id === projectId ? updater(p) : p)),
-    }));
-  }, []);
-
-  const stopTimer = useCallback(() => {
-    if (!activeTimer || !currentUser) return;
-    const loggedHours = Math.max(0.25, Number((activeTimer.elapsedSec / 3600).toFixed(2)));
-    updateProject(activeTimer.projectId, (p) => ({
-      ...p,
-      tasks: p.tasks.map((t) =>
-        t.id === activeTimer.taskId
-          ? {
-              ...t,
-              timeLogs: [
-                ...(t.timeLogs || []),
-                {
-                  id: `tl-${Date.now()}`,
-                  userId: currentUser.id,
-                  hours: loggedHours,
-                  date: relDate(0),
-                  note: 'Tracked via live timer',
-                },
-              ],
-            }
-          : t
-      ),
-    }));
-    addToast(`Logged ${loggedHours}h to ${activeTimer.taskKey}`, 'success');
-    setActiveTimer(null);
-  }, [activeTimer, currentUser, updateProject, addToast]);
-
-  const startTimer = useCallback(
-    (projectId: string, task: Task) => {
-      if (!perms.canLogTime) {
-        addToast('Permission restricted for Viewer role', 'error');
-        return;
-      }
-      if (activeTimer) stopTimer();
-      setActiveTimer({
-        projectId,
-        taskId: task.id,
-        taskKey: task.key,
-        startedAt: Date.now(),
-        elapsedSec: 0,
-      });
-      addToast(`Timer started for ${task.key}`, 'success');
-    },
-    [perms.canLogTime, activeTimer, stopTimer, addToast]
-  );
-
-  const toggleTheme = useCallback(() => {
-    setData((prev) => ({ ...prev, theme: prev.theme === 'dark' ? 'light' : 'dark' }));
-  }, []);
-
-  const loginByEmail = useCallback(
-    (email: string): boolean => {
-      const found = data.users.find((u) => u.email.toLowerCase() === email.trim().toLowerCase());
-      if (!found) {
-        addToast('User not found. Try one of the demo accounts below.', 'error');
+  const login = useCallback(
+    async (email: string, password: string): Promise<boolean> => {
+      try {
+        const res = await api.login(email, password);
+        setCurrentUser(res.user);
+        setData(res.workspace);
+        setNavMode('portfolio');
+        addToast(`Signed in as ${res.user.name} (${ROLES[res.user.role].label})`, 'success');
+        return true;
+      } catch (err) {
+        addToast(err instanceof Error ? err.message : 'Sign-in failed', 'error');
         return false;
       }
-      setCurrentUserId(found.id);
-      setNavMode('portfolio');
-      addToast(`Signed in as ${found.name} (${ROLES[found.role].label})`, 'success');
-      return true;
     },
-    [data.users, addToast]
+    [addToast]
   );
 
-  const quickLogin = useCallback(
-    (userId: string) => {
-      const user = data.users.find((u) => u.id === userId);
-      if (!user) return;
-      setCurrentUserId(user.id);
-      setActiveTaskId(null);
-      if (user.role === 'viewer' && (projectTab === 'budget' || projectTab === 'repo' || projectTab === 'automations')) {
-        setProjectTab('overview');
-      }
-      if (user.role === 'viewer' && navMode === 'team') {
+  const register = useCallback(
+    async (payload: { name: string; email: string; password: string; title?: string }): Promise<boolean> => {
+      try {
+        const res = await api.register(payload);
+        setCurrentUser(res.user);
+        setData(res.workspace);
         setNavMode('portfolio');
+        addToast(`Welcome to FlowBoard, ${res.user.name}!`, 'success');
+        return true;
+      } catch (err) {
+        addToast(err instanceof Error ? err.message : 'Registration failed', 'error');
+        return false;
       }
-      addToast(`Switched to ${user.name} (${ROLES[user.role].label})`, 'success');
     },
-    [data.users, projectTab, navMode, addToast]
+    [addToast]
   );
 
-  const logout = useCallback(() => {
-    setActiveTimer(null);
+  const demoLogin = useCallback(
+    async (userId: string) => {
+      try {
+        const res = await api.demoLogin(userId);
+        setCurrentUser(res.user);
+        setData(res.workspace);
+        setActiveTaskId(null);
+        addToast(`Signed in as ${res.user.name} (${ROLES[res.user.role].label})`, 'success');
+      } catch (err) {
+        addToast(err instanceof Error ? err.message : 'Demo login unavailable', 'error');
+      }
+    },
+    [addToast]
+  );
+
+  const logout = useCallback(async () => {
+    try {
+      await api.logout();
+    } catch {
+      // Clear local session regardless
+    }
     setActiveTaskId(null);
-    setCurrentUserId(null);
+    setCurrentUser(null);
+    setData(EMPTY_WORKSPACE);
+    window.history.replaceState(null, '', '/');
   }, []);
 
   const resetDemoData = useCallback(() => {
+    if (!perms.canResetWorkspace) {
+      addToast('Only Workspace Admins can reset workspace data', 'error');
+      return;
+    }
     setConfirmDialog({
-      title: 'Reset Enterprise Demo Data?',
-      message: 'This will restore all default projects, users, budgets, tasks, docs, and recordings.',
+      title: 'Reset Enterprise Workspace Data?',
+      message: 'This will restore all default projects, users, budgets, tasks, docs, and audit trails in the database.',
       confirmLabel: 'Reset Workspace',
+      variant: 'danger',
       onConfirm: () => {
-        const theme = data.theme;
-        const fresh = getInitialData();
-        fresh.theme = theme;
-        setData(fresh);
-        setActiveTimer(null);
-        setActiveTaskId(null);
-        addToast('Workspace reset to demo defaults', 'success');
+        void (async () => {
+          try {
+            const res = await api.resetWorkspace();
+            setCurrentUser(res.user);
+            setData(res.workspace);
+            setActiveTaskId(null);
+            addToast('Workspace database reset to defaults', 'success');
+          } catch (err) {
+            addToast(err instanceof Error ? err.message : 'Failed to reset workspace', 'error');
+          }
+        })();
       },
     });
-  }, [data.theme, addToast]);
+  }, [perms.canResetWorkspace, addToast]);
 
   const openTaskInProject = useCallback((projectId: string, taskId: string) => {
     setActiveProjectId(projectId);
@@ -283,37 +403,71 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
     setActiveTaskId(taskId);
   }, []);
 
-  const value: WorkspaceContextValue = {
-    data,
-    setData,
-    currentUser,
-    perms,
-    accessibleProjects,
-    activeProject,
-    navMode,
-    setNavMode,
-    activeProjectId,
-    setActiveProjectId,
-    projectTab,
-    setProjectTab,
-    activeTaskId,
-    setActiveTaskId,
-    activeTimer,
-    startTimer,
-    stopTimer,
-    toasts,
-    addToast,
-    confirmDialog,
-    setConfirmDialog,
-    logAudit,
-    updateProject,
-    toggleTheme,
-    loginByEmail,
-    quickLogin,
-    logout,
-    resetDemoData,
-    openTaskInProject,
-  };
+  const value = useMemo<WorkspaceContextValue>(
+    () => ({
+      data,
+      loading,
+      wsConnected: effectiveWsConnected,
+      currentUser,
+      perms,
+      userMap,
+      accessibleProjects,
+      activeProject,
+      allowDemoLogin,
+      demoUsers,
+      navMode: safeNavMode,
+      setNavMode,
+      activeProjectId,
+      setActiveProjectId,
+      projectTab: safeProjectTab,
+      setProjectTab,
+      activeTaskId,
+      setActiveTaskId,
+      toasts,
+      addToast,
+      dismissToast,
+      confirmDialog,
+      setConfirmDialog,
+      applyWorkspace,
+      refreshWorkspace,
+      toggleTheme,
+      login,
+      register,
+      demoLogin,
+      logout,
+      resetDemoData,
+      openTaskInProject,
+    }),
+    [
+      data,
+      loading,
+      effectiveWsConnected,
+      currentUser,
+      perms,
+      userMap,
+      accessibleProjects,
+      activeProject,
+      allowDemoLogin,
+      demoUsers,
+      safeNavMode,
+      activeProjectId,
+      safeProjectTab,
+      activeTaskId,
+      toasts,
+      addToast,
+      dismissToast,
+      confirmDialog,
+      applyWorkspace,
+      refreshWorkspace,
+      toggleTheme,
+      login,
+      register,
+      demoLogin,
+      logout,
+      resetDemoData,
+      openTaskInProject,
+    ]
+  );
 
   return <WorkspaceContext.Provider value={value}>{children}</WorkspaceContext.Provider>;
 }

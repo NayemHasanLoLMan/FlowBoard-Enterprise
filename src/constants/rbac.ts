@@ -1,33 +1,31 @@
 import type { HealthStatus, Permissions, PriorityId, RoleId } from '../types';
 
-export const STORAGE_KEY = 'flowboard_enterprise_v3';
-export const SESSION_USER_KEY = 'flowboard_session_user_id';
-export const SCHEMA_VERSION = 3;
+export const SCHEMA_VERSION = 4;
 
 export const ROLES: Record<RoleId, { id: RoleId; label: string; badge: string; desc: string }> = {
   admin: {
     id: 'admin',
     label: 'Workspace Admin',
     badge: 'bg-purple-100 text-purple-700 dark:bg-purple-500/20 dark:text-purple-300 border-purple-200 dark:border-purple-500/30',
-    desc: 'Full access to projects, budgets, automations, and RBAC settings.',
+    desc: 'Full workspace control: RBAC, SSO/sessions, budgets, projects, automations, and audit exports.',
   },
   pm: {
     id: 'pm',
     label: 'Project Manager',
     badge: 'bg-indigo-100 text-indigo-700 dark:bg-indigo-500/20 dark:text-indigo-300 border-indigo-200 dark:border-indigo-500/30',
-    desc: 'Manage projects, tasks, milestones, budgets, resources, and docs.',
+    desc: 'Manage projects, sprints, tasks, milestones, budgets, timesheet approvals, docs, and automations.',
   },
   dev: {
     id: 'dev',
     label: 'Developer / Member',
     badge: 'bg-emerald-100 text-emerald-700 dark:bg-emerald-500/20 dark:text-emerald-300 border-emerald-200 dark:border-emerald-500/30',
-    desc: 'Drag/edit tasks, log time, report issues, edit docs, and manage PRs.',
+    desc: 'Execute tasks, log time, edit docs, submit expenses, report issues, and open PRs.',
   },
   viewer: {
     id: 'viewer',
     label: 'Client / Viewer',
     badge: 'bg-amber-100 text-amber-700 dark:bg-amber-500/20 dark:text-amber-300 border-amber-200 dark:border-amber-500/30',
-    desc: 'Read-only access to assigned projects & comments. No financial/repo access.',
+    desc: 'Read-only access to assigned projects & comments. No rates, budgets, repo, or internal audit logs.',
   },
 };
 
@@ -81,19 +79,28 @@ export function getPermissions(role: RoleId): Permissions {
     canManageUsers: role === 'admin',
     canViewUsers: role === 'admin' || role === 'pm',
     canCreateProject: role === 'admin' || role === 'pm',
+    canEditProject: role === 'admin' || role === 'pm',
     canDeleteProject: role === 'admin',
     canEditTasks: role !== 'viewer',
+    canDeleteTask: role === 'admin' || role === 'pm',
     canDragTasks: role !== 'viewer',
+    canManageSprints: role === 'admin' || role === 'pm',
     canLogTime: role !== 'viewer',
+    canApproveTimesheets: role === 'admin' || role === 'pm',
     canComment: true,
     canEditDocs: role !== 'viewer',
     canManageIssues: role !== 'viewer',
-    canViewBudget: role !== 'viewer',
+    canResolveSecurityIssues: role === 'admin' || role === 'pm',
+    canViewBudget: role === 'admin' || role === 'pm' || role === 'dev',
     canApproveBudget: role === 'admin' || role === 'pm',
     canAddExpense: role !== 'viewer',
     canViewRepo: role !== 'viewer',
     canManageRepo: role !== 'viewer',
+    canMergePR: role === 'admin' || role === 'pm' || role === 'dev',
     canManageAutomations: role === 'admin' || role === 'pm',
     canConvertActionItems: role !== 'viewer',
+    canManageMeetings: role === 'admin' || role === 'pm',
+    canViewAuditLog: role === 'admin' || role === 'pm',
+    canResetWorkspace: role === 'admin',
   };
 }

@@ -1,13 +1,15 @@
-import { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
+  Briefcase,
   CheckSquare,
   FileText,
   FolderKanban,
-  LayoutDashboard,
   Moon,
   Search,
+  Shield,
   Sun,
+  X,
 } from 'lucide-react';
 import { useWorkspace } from '../../context/WorkspaceContext';
 
@@ -15,9 +17,9 @@ interface CommandItem {
   id: string;
   group: string;
   label: string;
-  sublabel?: string;
+  sub: string;
   icon: React.ComponentType<{ className?: string }>;
-  onSelect: () => void;
+  action: () => void;
 }
 
 interface CommandPaletteProps {
@@ -26,8 +28,14 @@ interface CommandPaletteProps {
 }
 
 export function CommandPalette({ open, onClose }: CommandPaletteProps) {
+  if (!open) return null;
+  return <CommandPaletteDialog onClose={onClose} />;
+}
+
+function CommandPaletteDialog({ onClose }: { onClose: () => void }) {
   const {
     data,
+    perms,
     accessibleProjects,
     setNavMode,
     setActiveProjectId,
@@ -35,90 +43,120 @@ export function CommandPalette({ open, onClose }: CommandPaletteProps) {
     openTaskInProject,
     toggleTheme,
   } = useWorkspace();
+
   const [query, setQuery] = useState('');
-  const [activeIndex, setActiveIndex] = useState(0);
+  const [activeIdx, setActiveIdx] = useState(0);
+  const inputRef = useRef<HTMLInputElement>(null);
+  const itemRefs = useRef<Array<HTMLButtonElement | null>>([]);
+  const listboxId = useId();
 
   useEffect(() => {
-    if (open) {
-      setQuery('');
-      setActiveIndex(0);
-    }
-  }, [open]);
+    const prevFocus = document.activeElement as HTMLElement | null;
+    const focusTimer = setTimeout(() => inputRef.current?.focus(), 0);
+
+    const onWindowKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.stopPropagation();
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', onWindowKey);
+    return () => {
+      clearTimeout(focusTimer);
+      window.removeEventListener('keydown', onWindowKey);
+      prevFocus?.focus?.();
+    };
+  }, [onClose]);
 
   const items = useMemo<CommandItem[]>(() => {
+    const q = query.trim().toLowerCase();
     const list: CommandItem[] = [
       {
         id: 'nav-portfolio',
         group: 'Navigation',
-        label: 'Executive Portfolio Dashboard',
-        icon: LayoutDashboard,
-        onSelect: () => setNavMode('portfolio'),
+        label: 'Portfolio Dashboard',
+        sub: 'Executive KPIs, health & audit logs',
+        icon: Briefcase,
+        action: () => setNavMode('portfolio'),
       },
       {
         id: 'nav-mywork',
         group: 'Navigation',
-        label: 'My Work & Weekly Timesheets',
+        label: 'My Work & Timesheets',
+        sub: 'Assigned tasks and weekly logged hours',
         icon: CheckSquare,
-        onSelect: () => setNavMode('mywork'),
+        action: () => setNavMode('mywork'),
       },
+      ...(perms.canViewUsers
+        ? [
+            {
+              id: 'nav-team',
+              group: 'Navigation',
+              label: 'Team & RBAC Permissions',
+              sub: 'Manage roles, project access, and invitations',
+              icon: Shield,
+              action: () => setNavMode('team'),
+            },
+          ]
+        : []),
       {
         id: 'act-theme',
         group: 'Actions',
-        label: `Switch to ${data.theme === 'dark' ? 'Light' : 'Dark'} Mode`,
+        label: data.theme === 'dark' ? 'Switch to Light Mode' : 'Switch to Dark Mode',
+        sub: 'Toggle workspace appearance',
         icon: data.theme === 'dark' ? Sun : Moon,
-        onSelect: toggleTheme,
+        action: () => {
+          void toggleTheme();
+        },
       },
     ];
 
-    for (const project of accessibleProjects) {
+    for (const p of accessibleProjects) {
       list.push({
-        id: `proj-${project.id}`,
+        id: `proj-${p.id}`,
         group: 'Projects',
-        label: project.name,
-        sublabel: `${project.key} • ${project.tasks.length} tasks`,
+        label: p.name,
+        sub: `${p.key} • ${p.tasks.length} tasks`,
         icon: FolderKanban,
-        onSelect: () => {
-          setActiveProjectId(project.id);
+        action: () => {
+          setActiveProjectId(p.id);
           setNavMode('project');
           setProjectTab('overview');
         },
       });
-
-      for (const task of project.tasks) {
+      for (const t of p.tasks) {
         list.push({
-          id: `task-${task.id}`,
+          id: `task-${t.id}`,
           group: 'Tasks',
-          label: `${task.key}: ${task.title}`,
-          sublabel: project.name,
+          label: `${t.key}: ${t.title}`,
+          sub: `${p.name} • ${t.priority.toUpperCase()}`,
           icon: CheckSquare,
-          onSelect: () => openTaskInProject(project.id, task.id),
+          action: () => openTaskInProject(p.id, t.id),
         });
       }
-
-      for (const issue of project.issues) {
+      for (const i of p.issues) {
         list.push({
-          id: `iss-${issue.id}`,
+          id: `iss-${i.id}`,
           group: 'Issues & Risks',
-          label: `${issue.key}: ${issue.title}`,
-          sublabel: `${project.name} • ${issue.status}`,
+          label: `${i.key}: ${i.title}`,
+          sub: `${p.name} • ${i.type} (${i.severity})`,
           icon: AlertTriangle,
-          onSelect: () => {
-            setActiveProjectId(project.id);
+          action: () => {
+            setActiveProjectId(p.id);
             setNavMode('project');
             setProjectTab('issues');
           },
         });
       }
-
-      for (const doc of project.docs) {
+      for (const d of p.docs) {
         list.push({
-          id: `doc-${doc.id}`,
+          id: `doc-${d.id}`,
           group: 'Docs',
-          label: doc.title,
-          sublabel: `${project.name} • ${doc.category} ${doc.version}`,
+          label: d.title,
+          sub: `${p.name} • ${d.category} (${d.version})`,
           icon: FileText,
-          onSelect: () => {
-            setActiveProjectId(project.id);
+          action: () => {
+            setActiveProjectId(p.id);
             setNavMode('project');
             setProjectTab('docs');
           },
@@ -126,92 +164,134 @@ export function CommandPalette({ open, onClose }: CommandPaletteProps) {
       }
     }
 
-    const q = query.trim().toLowerCase();
-    if (!q) return list.slice(0, 12);
+    if (!q) return list.slice(0, 14);
     return list
       .filter(
         (item) =>
           item.label.toLowerCase().includes(q) ||
-          (item.sublabel && item.sublabel.toLowerCase().includes(q)) ||
+          item.sub.toLowerCase().includes(q) ||
           item.group.toLowerCase().includes(q)
       )
-      .slice(0, 14);
-  }, [accessibleProjects, data.theme, query, setNavMode, setActiveProjectId, setProjectTab, openTaskInProject, toggleTheme]);
+      .slice(0, 20);
+  }, [
+    query,
+    data.theme,
+    perms.canViewUsers,
+    accessibleProjects,
+    setNavMode,
+    setActiveProjectId,
+    setProjectTab,
+    openTaskInProject,
+    toggleTheme,
+  ]);
 
   useEffect(() => {
-    setActiveIndex(0);
-  }, [query]);
+    const el = itemRefs.current[activeIdx];
+    if (el && typeof el.scrollIntoView === 'function') {
+      el.scrollIntoView({ block: 'nearest' });
+    }
+  }, [activeIdx]);
 
-  if (!open) return null;
+  const runItem = (item: CommandItem) => {
+    item.action();
+    onClose();
+  };
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
-    if (e.key === 'Escape') {
-      onClose();
-    } else if (e.key === 'ArrowDown') {
+    if (e.key === 'ArrowDown') {
       e.preventDefault();
-      setActiveIndex((i) => (items.length ? (i + 1) % items.length : 0));
+      setActiveIdx((i) => (items.length ? (i + 1) % items.length : 0));
     } else if (e.key === 'ArrowUp') {
       e.preventDefault();
-      setActiveIndex((i) => (items.length ? (i - 1 + items.length) % items.length : 0));
-    } else if (e.key === 'Enter' && items[activeIndex]) {
+      setActiveIdx((i) => (items.length ? (i - 1 + items.length) % items.length : 0));
+    } else if (e.key === 'Enter' && items[activeIdx]) {
       e.preventDefault();
-      items[activeIndex].onSelect();
-      onClose();
+      runItem(items[activeIdx]);
     }
   };
 
+  const activeItem = items[activeIdx];
+
   return (
-    <div className="fixed inset-0 z-[60] flex items-start justify-center pt-[12vh] px-4" role="dialog" aria-modal="true" aria-label="Command Palette">
-      <div onClick={onClose} className="absolute inset-0 bg-slate-900/50 backdrop-blur-xs" />
+    <div className="fixed inset-0 z-[60] flex items-start justify-center pt-[12vh] px-4">
+      <div className="absolute inset-0 bg-slate-900/50 backdrop-blur-xs" onClick={onClose} aria-hidden="true" />
       <div
+        role="dialog"
+        aria-modal="true"
+        aria-label="Global Command Palette"
         onKeyDown={handleKeyDown}
-        className="relative w-full max-w-xl bg-white dark:bg-slate-900 rounded-2xl shadow-2xl border border-slate-200 dark:border-slate-800 overflow-hidden"
+        className="relative w-full max-w-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-2xl overflow-hidden"
       >
-        <div className="flex items-center gap-3 px-4 py-3 border-b border-slate-200/80 dark:border-slate-800">
-          <Search className="w-4 h-4 text-slate-400 shrink-0" />
+        <div className="flex items-center gap-3 px-4 py-3.5 border-b border-slate-200 dark:border-slate-800">
+          <Search className="w-4 h-4 text-slate-400 shrink-0" aria-hidden="true" />
           <input
-            autoFocus
+            ref={inputRef}
+            type="text"
+            role="combobox"
+            aria-expanded={items.length > 0}
+            aria-controls={listboxId}
+            aria-activedescendant={activeItem ? `cmd-opt-${activeItem.id}` : undefined}
+            aria-label="Search projects, tasks, issues, docs, or actions"
             value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            placeholder="Search tasks, projects, docs, issues, or actions..."
-            className="flex-1 bg-transparent text-sm outline-none placeholder:text-slate-400"
+            onChange={(e) => {
+              setQuery(e.target.value);
+              setActiveIdx(0);
+            }}
+            placeholder="Jump to project, task, issue, doc, or action..."
+            className="flex-1 bg-transparent text-sm text-slate-900 dark:text-white placeholder:text-slate-400 outline-none"
           />
-          <kbd className="px-1.5 py-0.5 text-[10px] font-mono rounded bg-slate-100 dark:bg-slate-800 text-slate-500">ESC</kbd>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close command palette"
+            className="p-1 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-400"
+          >
+            <X className="w-4 h-4" />
+          </button>
         </div>
 
-        <div className="max-h-80 overflow-y-auto py-2">
+        <div id={listboxId} role="listbox" className="max-h-80 overflow-y-auto p-2 space-y-0.5">
           {items.length === 0 ? (
-            <p className="py-8 text-center text-xs text-slate-400">No matching results.</p>
+            <div className="py-10 text-center text-xs text-slate-400">No matching results for &ldquo;{query}&rdquo;.</div>
           ) : (
             items.map((item, idx) => {
               const Icon = item.icon;
-              const selected = idx === activeIndex;
+              const isSelected = idx === activeIdx;
               return (
                 <button
                   key={item.id}
-                  onMouseEnter={() => setActiveIndex(idx)}
-                  onClick={() => {
-                    item.onSelect();
-                    onClose();
+                  id={`cmd-opt-${item.id}`}
+                  ref={(el) => {
+                    itemRefs.current[idx] = el;
                   }}
-                  className={`w-full px-4 py-2.5 flex items-center justify-between gap-3 text-left text-xs transition-colors ${
-                    selected
-                      ? 'bg-indigo-50 text-indigo-700 dark:bg-indigo-500/15 dark:text-indigo-300'
-                      : 'text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800/50'
+                  type="button"
+                  role="option"
+                  aria-selected={isSelected}
+                  onMouseEnter={() => setActiveIdx(idx)}
+                  onClick={() => runItem(item)}
+                  className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-left transition-colors ${
+                    isSelected
+                      ? 'bg-indigo-50 dark:bg-indigo-500/15 text-indigo-700 dark:text-indigo-300'
+                      : 'text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800'
                   }`}
                 >
-                  <div className="flex items-center gap-2.5 min-w-0">
-                    <Icon className="w-4 h-4 shrink-0 opacity-75" />
-                    <div className="min-w-0">
-                      <p className="font-semibold truncate">{item.label}</p>
-                      {item.sublabel && <p className="text-[11px] text-slate-400 truncate">{item.sublabel}</p>}
-                    </div>
+                  <Icon className="w-4 h-4 shrink-0 opacity-75" aria-hidden="true" />
+                  <div className="min-w-0 flex-1">
+                    <div className="text-xs font-semibold truncate">{item.label}</div>
+                    <div className="text-[11px] text-slate-400 truncate">{item.sub}</div>
                   </div>
-                  <span className="text-[10px] uppercase tracking-wider text-slate-400 shrink-0">{item.group}</span>
+                  <span className="text-[10px] font-medium px-2 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-500 shrink-0">
+                    {item.group}
+                  </span>
                 </button>
               );
             })
           )}
+        </div>
+
+        <div className="px-4 py-2 border-t border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/60 flex items-center justify-between text-[11px] text-slate-400">
+          <span>↑↓ Navigate • ↵ Open • Esc Close</span>
+          <span>{items.length} results</span>
         </div>
       </div>
     </div>

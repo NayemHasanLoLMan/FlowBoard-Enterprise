@@ -1,0 +1,31 @@
+services:
+  flowboard:
+    build: .
+    ports:
+      - "4000:4000"
+    environment:
+      NODE_ENV: production
+      PORT: 4000
+      ALLOW_DEMO_LOGIN: "false"
+      DATABASE_PATH: /app/data/flowboard.db
+      UPLOADS_DIR: /app/data/uploads
+    volumes:
+      - flowboard_data:/app/data
+    restart: unless-stopped
+
+  postgres:
+    image: postgres:16-alpine
+    profiles: ["postgres"]
+    environment:
+      POSTGRES_DB: flowboard
+      POSTGRES_USER: flowboard
+      POSTGRES_PASSWORD: change_me_in_prod
+    volumes:
+      - pg_data:/var/lib/postgresql/data
+      - ./server/postgres-schema.sql:/docker-entrypoint-initdb.d/01-schema.sql:ro
+    ports:
+      - "5432:5432"
+
+volumes:
+  flowboard_data:
+  pg_data:

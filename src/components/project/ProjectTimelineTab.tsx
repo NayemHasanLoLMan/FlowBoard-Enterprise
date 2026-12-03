@@ -1,104 +1,329 @@
-import { Flag } from 'lucide-react';
-import type { Project, User } from '../../types';
-import { formatDateShort, relDate } from '../../utils/dates';
+import { useMemo, useState } from 'react';
+import { Calendar, ChevronLeft, ChevronRight, Flame } from 'lucide-react';
+import type { Permissions, Project, Task, User } from '../../types';
+import { diffCalendarDays, formatDateShort, isOverdue, relDate } from '../../utils/dates';
+import { isDoneColumnId } from '../../utils/financials';
+import { computeCriticalPath } from '../../utils/scheduling';
 
 interface ProjectTimelineTabProps {
   project: Project;
   users: User[];
+  perms: Permissions;
   onOpenTask: (taskId: string) => void;
+  onRescheduleTask: (taskId: string, startDate: string, dueDate: string) => void;
 }
 
-export function ProjectTimelineTab({ project, users, onOpenTask }: ProjectTimelineTabProps) {
-  const daysRange = 30;
-  const startBase = new Date();
-  startBase.setDate(startBase.getDate() - 10);
+type ZoomLevel = 'week' | 'month' | 'quarter';
 
-  const getOffsetPct = (dateStr?: string): number => {
-    if (!dateStr) return 30;
-    const d = new Date(dateStr);
-    const diff = (d.getTime() - startBase.getTime()) / (1000 * 60 * 60 * 24);
-    return Math.max(0, Math.min(96, (diff / daysRange) * 100));
+const ZOOM_DAYS: Record<ZoomLevel, number> = {
+  week: 14,
+  month: 35,
+  quarter: 90,
+};
+
+function addDays(dateStr: string, delta: number): string {
+  const parts = dateStr.split('-').map(Number);
+  const d = new Date(parts[0], parts[1] - 1, parts[2] + delta);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
+export function ProjectTimelineTab({
+  project,
+  users,
+  perms,
+  onOpenTask,
+  onRescheduleTask,
+}: ProjectTimelineTabProps) {
+  const [zoom, setZoom] = useState<ZoomLevel>('month');
+  const [panOffsetDays, setPanOffsetDays] = useState(-10);
+  const [showCriticalPath, setShowCriticalPath] = useState(true);
+
+  const userMap = useMemo(() => new Map(users.map((u) => [u.id, u])), [users]);
+  const cpm = useMemo(() => computeCriticalPath(project.tasks), [project.tasks]);
+
+  const totalDays = ZOOM_DAYS[zoom];
+  const windowStart = useMemo(() => relDate(panOffsetDays), [panOffsetDays]);
+  const windowEnd = useMemo(() => relDate(panOffsetDays + totalDays), [panOffsetDays, totalDays]);
+  const todayStr = useMemo(() => relDate(0), []);
+
+  const todayPct = useMemo(() => {
+    const offset = diffCalendarDays(windowStart, todayStr);
+    return (offset / totalDays) * 100;
+  }, [windowStart, todayStr, totalDays]);
+
+  const axisTicks = useMemo(() => {
+    const step = zoom === 'week' ? 2 : zoom === 'month' ? 5 : 15;
+    const ticks: { label: string; pct: number }[] = [];
+    for (let d = 0; d <= totalDays; d += step) {
+      ticks.push({
+        label: formatDateShort(addDays(windowStart, d)),
+        pct: (d / totalDays) * 100,
+      });
+    }
+    return ticks;
+  }, [windowStart, totalDays, zoom]);
+
+  const getBarGeometry = (startDate: string, dueDate: string) => {
+    const s = startDate || todayStr;
+    const e = dueDate && diffCalendarDays(s, dueDate) >= 0 ? dueDate : addDays(s, 3);
+    const startOffset = diffCalendarDays(windowStart, s);
+    const endOffset = diffCalendarDays(windowStart, e) + 1;
+    if (endOffset <= 0 || startOffset >= totalDays) return null; // Outside viewport cleanly
+    const clampedStart = Math.max(0, startOffset);
+    const clampedEnd = Math.min(totalDays, endOffset);
+    const leftPct = (clampedStart / totalDays) * 100;
+    const widthPct = Math.max(2.5, ((clampedEnd - clampedStart) / totalDays) * 100);
+    return {
+      leftPct,
+      widthPct: Math.min(100 - leftPct, widthPct),
+      clippedLeft: startOffset < 0,
+      clippedRight: endOffset > totalDays,
+    };
   };
 
-  const todayPct = getOffsetPct(relDate(0));
-  const axisTicks = [-10, -5, 0, 5, 10, 15, 20].map((offset) => ({
-    label: offset === 0 ? 'Today' : formatDateShort(relDate(offset)),
-    pct: getOffsetPct(relDate(offset)),
-    isToday: offset === 0,
-  }));
+  const shiftTask = (task: Task, deltaDays: number) => {
+    if (!perms.canEditTasks) return;
+    const s = task.startDate || todayStr;
+    const d = task.dueDate || addDays(s, 3);
+    onRescheduleTask(task.id, addDays(s, deltaDays), addDays(d, deltaDays));
+  };
+
+  const resizeTask = (task: Task, deltaDays: number) => {
+    if (!perms.canEditTasks) return;
+    const s = task.startDate || todayStr;
+    const d = task.dueDate || addDays(s, 3);
+    const nextDue = addDays(d, deltaDays);
+    if (diffCalendarDays(s, nextDue) < 0) return;
+    onRescheduleTask(task.id, s, nextDue);
+  };
 
   return (
-    <div className="p-4 lg:p-6 max-w-7xl mx-auto">
-      <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/80 dark:border-slate-800 overflow-hidden">
-        <div className="px-6 py-4 border-b border-slate-200/80 dark:border-slate-800 flex items-center justify-between">
-          <h2 className="text-sm font-bold">Interactive Project Timeline (30-Day Window)</h2>
-          <span className="text-xs text-slate-400">Click any task bar to inspect details</span>
-        </div>
-
-        <div className="p-6 space-y-4 overflow-x-auto">
-          <div className="flex items-center gap-4 pb-2 border-b border-slate-100 dark:border-slate-800">
-            <div className="w-52 shrink-0 text-[10px] font-semibold uppercase tracking-wider text-slate-400">
-              Item
-            </div>
-            <div className="flex-1 h-5 relative min-w-[420px]">
-              {axisTicks.map((tick) => (
-                <span
-                  key={tick.label}
-                  style={{ left: `${tick.pct}%` }}
-                  className={`absolute -translate-x-1/2 text-[10px] font-mono ${
-                    tick.isToday ? 'text-indigo-600 dark:text-indigo-400 font-bold' : 'text-slate-400'
-                  }`}
-                >
-                  {tick.label}
-                </span>
-              ))}
-            </div>
+    <div className="p-4 lg:p-6 max-w-6xl mx-auto">
+      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl overflow-hidden shadow-xs">
+        {/* Header Controls */}
+        <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h3 className="text-sm font-bold flex items-center gap-2">
+              <Calendar className="w-4 h-4 text-indigo-500" aria-hidden="true" />
+              Interactive Gantt Timeline &amp; Critical Path ({formatDateShort(windowStart)} – {formatDateShort(windowEnd)})
+            </h3>
+            <p className="text-xs text-slate-500 mt-0.5">
+              CPM Duration: <strong className="text-slate-700 dark:text-slate-200">{cpm.projectDurationDays} days</strong> •{' '}
+              {cpm.criticalTaskIds.size} critical path task(s)
+            </p>
           </div>
 
-          {project.milestones.map((m) => {
-            const left = getOffsetPct(m.dueDate);
-            return (
-              <div key={m.id} className="flex items-center gap-4">
-                <div className="w-52 shrink-0 text-xs font-semibold truncate flex items-center gap-1.5 text-amber-600 dark:text-amber-400">
-                  <Flag className="w-3.5 h-3.5 shrink-0" /> {m.title}
-                </div>
-                <div className="flex-1 h-7 bg-slate-50 dark:bg-slate-800/40 rounded-lg relative min-w-[420px]">
-                  <div style={{ left: `${todayPct}%` }} className="absolute inset-y-0 w-px bg-indigo-400/50" />
-                  <div
-                    style={{ left: `${left}%` }}
-                    title={`Milestone: ${m.dueDate}`}
-                    className="absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-4 h-4 rotate-45 bg-amber-500 border-2 border-white dark:border-slate-900 shadow-xs"
-                  />
-                </div>
-              </div>
-            );
-          })}
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              aria-pressed={showCriticalPath}
+              onClick={() => setShowCriticalPath((v) => !v)}
+              className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-semibold border ${
+                showCriticalPath
+                  ? 'bg-rose-50 dark:bg-rose-500/15 text-rose-600 dark:text-rose-300 border-rose-200 dark:border-rose-500/30'
+                  : 'border-slate-200 dark:border-slate-700 text-slate-500'
+              }`}
+            >
+              <Flame className="w-3.5 h-3.5" aria-hidden="true" />
+              Critical Path
+            </button>
 
-          {project.tasks.map((t) => {
-            const left = getOffsetPct(t.startDate || relDate(-2));
-            const right = getOffsetPct(t.dueDate || relDate(4));
-            const width = Math.max(8, right - left);
-            const u = users.find((x) => x.id === t.assigneeId) || users[0];
-            return (
-              <div key={t.id} className="flex items-center gap-4">
-                <div className="w-52 shrink-0 text-xs truncate">
-                  <span className="font-mono text-slate-400 mr-1.5">{t.key}</span>
-                  <span className="font-medium">{t.title}</span>
-                </div>
-                <div className="flex-1 h-8 bg-slate-50 dark:bg-slate-800/40 rounded-lg relative min-w-[420px]">
-                  <div style={{ left: `${todayPct}%` }} className="absolute inset-y-0 w-px bg-indigo-400/50" />
-                  <button
-                    onClick={() => onOpenTask(t.id)}
-                    style={{ left: `${left}%`, width: `${width}%`, backgroundColor: project.color }}
-                    className="absolute top-1 bottom-1 rounded-lg px-2 flex items-center justify-between text-[10px] font-semibold text-white shadow-xs hover:brightness-110 transition-all overflow-hidden"
-                  >
-                    <span className="truncate">{t.title}</span>
-                    <span className="ml-1 opacity-80 shrink-0">{u.initials}</span>
-                  </button>
-                </div>
+            <div className="flex items-center rounded-lg border border-slate-200 dark:border-slate-700 overflow-hidden text-xs">
+              {(['week', 'month', 'quarter'] as const).map((z) => (
+                <button
+                  key={z}
+                  type="button"
+                  onClick={() => setZoom(z)}
+                  className={`px-2.5 py-1.5 capitalize font-medium ${
+                    zoom === z
+                      ? 'bg-indigo-600 text-white'
+                      : 'bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+                  }`}
+                >
+                  {z}
+                </button>
+              ))}
+            </div>
+
+            <div className="flex items-center gap-1">
+              <button
+                type="button"
+                aria-label="Pan timeline backward"
+                onClick={() => setPanOffsetDays((d) => d - 7)}
+                className="p-1.5 rounded-lg border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800"
+              >
+                <ChevronLeft className="w-3.5 h-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={() => setPanOffsetDays(-10)}
+                className="px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-medium hover:bg-slate-100 dark:hover:bg-slate-800"
+              >
+                Today
+              </button>
+              <button
+                type="button"
+                aria-label="Pan timeline forward"
+                onClick={() => setPanOffsetDays((d) => d + 7)}
+                className="p-1.5 rounded-lg border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800"
+              >
+                <ChevronRight className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <div className="overflow-x-auto">
+          <div className="min-w-[820px]">
+            {/* Axis Row */}
+            <div className="grid grid-cols-12 border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/40 text-[11px] font-semibold text-slate-500">
+              <div className="col-span-4 px-4 py-2.5 border-r border-slate-200 dark:border-slate-800">
+                Task / Milestone &amp; Dependencies
               </div>
-            );
-          })}
+              <div className="col-span-8 relative h-9">
+                {axisTicks.map((t, idx) => (
+                  <span
+                    key={idx}
+                    className="absolute top-2.5 text-[10px] -translate-x-1/2 whitespace-nowrap"
+                    style={{ left: `${t.pct}%` }}
+                  >
+                    {t.label}
+                  </span>
+                ))}
+              </div>
+            </div>
+
+            {/* Milestones */}
+            {project.milestones.map((m) => {
+              const offsetDays = diffCalendarDays(windowStart, m.dueDate);
+              const inWindow = offsetDays >= 0 && offsetDays <= totalDays;
+              const pct = (offsetDays / totalDays) * 100;
+              const overdue = isOverdue(m.dueDate, m.completed);
+              return (
+                <div key={m.id} className="grid grid-cols-12 border-b border-slate-100 dark:border-slate-800/70 bg-amber-50/30 dark:bg-amber-500/5">
+                  <div className="col-span-4 px-4 py-2.5 border-r border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2 text-xs font-semibold">
+                    <span className={`truncate ${m.completed ? 'line-through text-slate-400' : 'text-amber-700 dark:text-amber-300'}`}>
+                      ◆ {m.title}
+                    </span>
+                    <span className={`text-[10px] shrink-0 ${overdue ? 'text-rose-600' : 'text-slate-400'}`}>
+                      {formatDateShort(m.dueDate)}
+                    </span>
+                  </div>
+                  <div className="col-span-8 relative h-10 overflow-hidden">
+                    {todayPct >= 0 && todayPct <= 100 && (
+                      <div className="absolute inset-y-0 w-px bg-rose-500/70" style={{ left: `${todayPct}%` }} />
+                    )}
+                    {inWindow && (
+                      <div
+                        title={`${m.title} (${formatDateShort(m.dueDate, true)}) — ${m.completed ? 'Completed' : 'Pending'}`}
+                        className={`absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-3.5 h-3.5 rotate-45 shadow-sm ${
+                          m.completed ? 'bg-emerald-500' : overdue ? 'bg-rose-500' : 'bg-amber-500'
+                        }`}
+                        style={{ left: `${pct}%` }}
+                      />
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+
+            {/* Task Bars */}
+            {project.tasks.map((t) => {
+              const geom = getBarGeometry(t.startDate, t.dueDate);
+              const assignee = userMap.get(t.assigneeId);
+              const isDone = isDoneColumnId(project, t.columnId);
+              const isCritical = showCriticalPath && cpm.criticalTaskIds.has(t.id) && !isDone;
+              const slack = cpm.slackByTaskId.get(t.id) ?? 0;
+
+              return (
+                <div
+                  key={t.id}
+                  className="grid grid-cols-12 border-b border-slate-100 dark:border-slate-800 hover:bg-slate-50 dark:hover:bg-slate-800/40"
+                >
+                  <div className="col-span-4 px-4 py-2.5 border-r border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2 min-w-0">
+                    <button
+                      type="button"
+                      onClick={() => onOpenTask(t.id)}
+                      className="text-left min-w-0 flex-1 focus:outline-none focus:underline"
+                    >
+                      <div className="text-xs font-semibold truncate flex items-center gap-1.5">
+                        <span>{t.key}: {t.title}</span>
+                        {isCritical && (
+                          <span className="text-[9px] font-bold px-1 py-0.2 rounded bg-rose-100 text-rose-700 dark:bg-rose-500/20 dark:text-rose-300 shrink-0">
+                            CPM
+                          </span>
+                        )}
+                      </div>
+                      <div className="text-[10px] text-slate-400">
+                        {formatDateShort(t.startDate)} → {formatDateShort(t.dueDate)}
+                        {t.blockedBy.length > 0 && ` • Dep: ${t.blockedBy.join(', ')}`}
+                        {!isCritical && slack > 0 && ` • Slack ${slack}d`}
+                      </div>
+                    </button>
+
+                    {perms.canEditTasks && (
+                      <div className="flex items-center gap-0.5 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => shiftTask(t, -1)}
+                          aria-label={`Shift ${t.key} earlier by 1 day`}
+                          title="Shift -1d"
+                          className="px-1.5 py-0.5 text-[10px] rounded border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800"
+                        >
+                          ←
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => shiftTask(t, 1)}
+                          aria-label={`Shift ${t.key} later by 1 day`}
+                          title="Shift +1d"
+                          className="px-1.5 py-0.5 text-[10px] rounded border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800"
+                        >
+                          →
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => resizeTask(t, 1)}
+                          aria-label={`Extend ${t.key} duration by 1 day`}
+                          title="Extend +1d"
+                          className="px-1.5 py-0.5 text-[10px] rounded border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800"
+                        >
+                          +1d
+                        </button>
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="col-span-8 relative h-12 overflow-hidden">
+                    {todayPct >= 0 && todayPct <= 100 && (
+                      <div className="absolute inset-y-0 w-px bg-rose-500/70" style={{ left: `${todayPct}%` }} />
+                    )}
+                    {geom ? (
+                      <button
+                        type="button"
+                        onClick={() => onOpenTask(t.id)}
+                        className={`absolute top-2.5 h-7 rounded-lg px-2 flex items-center justify-between text-[11px] font-semibold text-white shadow-xs hover:brightness-110 transition-all overflow-hidden ${
+                          isCritical ? 'ring-2 ring-rose-400' : ''
+                        }`}
+                        style={{
+                          left: `${geom.leftPct}%`,
+                          width: `${geom.widthPct}%`,
+                          backgroundColor: isDone ? '#10b981' : isCritical ? '#e11d48' : project.color,
+                        }}
+                      >
+                        <span className="truncate">{t.key}</span>
+                        <span className="text-[10px] opacity-90 shrink-0 ml-1">{assignee?.initials || '?'}</span>
+                      </button>
+                    ) : (
+                      <span className="absolute inset-0 flex items-center justify-center text-[10px] text-slate-400 italic">
+                        Outside current date window ({formatDateShort(t.startDate)} – {formatDateShort(t.dueDate)})
+                      </span>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
         </div>
       </div>
     </div>
