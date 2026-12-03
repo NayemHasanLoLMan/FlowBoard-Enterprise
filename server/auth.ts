@@ -119,10 +119,67 @@ export function sanitizeWorkspaceForUser(
     automationLogs: perms.canManageAutomations ? p.automationLogs : [],
   }));
 
-  const sanitizedUsers: User[] = raw.users.map((u) => ({
-    ...u,
-    hourlyRate: perms.canViewBudget ? u.hourlyRate : null,
-  }));
+  // Collect user IDs referenced in accessible projects so collaborator avatars/names resolve
+  // without leaking the entire workspace directory to restricted roles.
+  const referencedUserIds = new Set<string>([actor.id]);
+  for (const p of accessibleProjects) {
+    for (const t of p.tasks) {
+      if (t.assigneeId) referencedUserIds.add(t.assigneeId);
+      for (const c of t.comments || []) referencedUserIds.add(c.authorId);
+      for (const a of t.attachments || []) referencedUserIds.add(a.uploadedBy);
+    }
+    for (const r of p.requirements || []) {
+      if (r.ownerId) referencedUserIds.add(r.ownerId);
+      if (r.approvedBy) referencedUserIds.add(r.approvedBy);
+    }
+    for (const d of p.docs || []) referencedUserIds.add(d.authorId);
+    for (const f of p.files || []) {
+      referencedUserIds.add(f.uploadedBy);
+      if (f.approvedBy) referencedUserIds.add(f.approvedBy);
+    }
+    for (const m of p.meetings || []) {
+      referencedUserIds.add(m.hostId);
+      for (const uid of m.attendees || []) referencedUserIds.add(uid);
+    }
+    for (const i of p.issues || []) referencedUserIds.add(i.assigneeId);
+    for (const del of p.deliverables || []) referencedUserIds.add(del.ownerId);
+  }
+
+  const visibleUsers =
+    actor.role === 'admin'
+      ? raw.users
+      : raw.users.filter(
+          (u) =>
+            u.id === actor.id ||
+            referencedUserIds.has(u.id) ||
+            (u.projectIds || []).some((pid) => accessibleProjectIds.has(pid))
+        );
+
+  const sanitizedUsers: User[] = visibleUsers.map((u) => {
+    const isSelf = u.id === actor.id;
+    const scopedProjectIds =
+      actor.role === 'admin'
+        ? u.projectIds
+        : (u.projectIds || []).filter((pid) => accessibleProjectIds.has(pid));
+
+    if (actor.role === 'viewer' && !isSelf) {
+      return {
+        ...u,
+        email: '',
+        department: '',
+        hourlyRate: null,
+        weeklyCapacity: 0,
+        ptoDates: [],
+        projectIds: scopedProjectIds,
+      };
+    }
+
+    return {
+      ...u,
+      hourlyRate: perms.canViewBudget ? u.hourlyRate : null,
+      projectIds: scopedProjectIds,
+    };
+  });
 
   const sanitizedAuditLog: AuditEntry[] = perms.canViewAuditLog
     ? raw.auditLog.filter((a) => !a.projectId || accessibleProjectIds.has(a.projectId))

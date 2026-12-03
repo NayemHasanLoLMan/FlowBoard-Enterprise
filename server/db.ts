@@ -16,7 +16,11 @@ import type {
 } from '../src/types';
 import { generateSessionToken, hashPassword, hashSessionToken, SESSION_TTL_MS } from './auth';
 
-export const DEFAULT_SEED_PASSWORD = process.env.SEED_DEFAULT_PASSWORD || 'FlowBoard2026!';
+export const DEFAULT_SEED_PASSWORD =
+  process.env.SEED_DEFAULT_PASSWORD ||
+  (process.env.NODE_ENV === 'production'
+    ? crypto.randomBytes(18).toString('base64url')
+    : 'FlowBoard2026!');
 
 export class OptimisticLockError extends Error {
   public readonly currentRevision: number;

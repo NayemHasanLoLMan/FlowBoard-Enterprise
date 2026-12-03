@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
+  BarChart3,
   Calendar,
   ClipboardList,
   DollarSign,
@@ -11,6 +12,7 @@ import {
   LayoutDashboard,
   Loader2,
   Lock,
+  Rocket,
   Users,
   Video,
   Zap,
@@ -21,13 +23,14 @@ import { WorkspaceProvider, useWorkspace } from './context/WorkspaceContext';
 import { api, ApiError } from './services/api';
 import type { BoardSubView, ProjectTabGroup, ProjectTabId } from './types';
 import { getProjectFinancials } from './utils/financials';
+import { relDate } from './utils/dates';
 import { CommandPalette } from './components/common/CommandPalette';
 import { ConfirmDialog } from './components/common/ConfirmDialog';
 import { ErrorBoundary } from './components/common/ErrorBoundary';
 import { ToastStack } from './components/common/ToastStack';
 import { TaskDetailDrawer } from './components/drawer/TaskDetailDrawer';
 import { AuthScreen } from './components/layout/AuthScreen';
-import { Sidebar } from './components/layout/Sidebar';
+import { Sidebar, type QuickActionKind } from './components/layout/Sidebar';
 import { Topbar } from './components/layout/Topbar';
 import {
   NewExpenseModal,
@@ -43,7 +46,9 @@ import { ProjectDocsTab } from './components/project/ProjectDocsTab';
 import { ProjectIssuesTab } from './components/project/ProjectIssuesTab';
 import { ProjectMeetingsTab } from './components/project/ProjectMeetingsTab';
 import { ProjectOverviewTab } from './components/project/ProjectOverviewTab';
+import { ProjectReleasesTab } from './components/project/ProjectReleasesTab';
 import { ProjectRepoTab } from './components/project/ProjectRepoTab';
+import { ProjectReportsTab } from './components/project/ProjectReportsTab';
 import { ProjectRequirementsTab } from './components/project/ProjectRequirementsTab';
 import { ProjectResourcesTab } from './components/project/ProjectResourcesTab';
 import { ProjectSprintsTab } from './components/project/ProjectSprintsTab';
@@ -85,6 +90,7 @@ function WorkspaceApp() {
     activeTaskId,
     setActiveTaskId,
     focusedEntityId,
+    setFocusedEntityId,
     toasts,
     addToast,
     dismissToast,
@@ -170,18 +176,20 @@ function WorkspaceApp() {
   }
 
   const allTabs: TabDef[] = [
-    { id: 'overview', group: 'plan', label: 'Overview', icon: LayoutDashboard },
+    { id: 'overview', group: 'plan', label: 'Summary', icon: LayoutDashboard },
     { id: 'requirements', group: 'plan', label: 'Requirements', icon: ClipboardList },
-    { id: 'sprints', group: 'plan', label: 'Sprints', icon: Layers },
-    { id: 'board', group: 'work', label: 'Board & Tasks', icon: Kanban },
-    { id: 'timeline', group: 'work', label: 'Gantt', icon: Calendar },
+    { id: 'sprints', group: 'plan', label: 'Backlog', icon: Layers },
+    { id: 'board', group: 'work', label: 'Board', icon: Kanban },
+    { id: 'timeline', group: 'work', label: 'Timeline', icon: Calendar },
+    { id: 'releases', group: 'work', label: 'Releases', icon: Rocket },
+    { id: 'reports', group: 'work', label: 'Reports', icon: BarChart3 },
     { id: 'issues', group: 'work', label: 'Issues & Risks', icon: AlertTriangle },
-    { id: 'docs', group: 'knowledge', label: 'Docs & Files', icon: FileText },
+    { id: 'docs', group: 'knowledge', label: 'Pages & Files', icon: FileText },
     { id: 'meetings', group: 'knowledge', label: 'Meetings', icon: Video },
     { id: 'resources', group: 'control', label: 'People', icon: Users },
     { id: 'budget', group: 'control', label: 'Budget', icon: DollarSign, restricted: !perms.canViewBudget },
-    { id: 'repo', group: 'control', label: 'Repository', icon: GitBranch, restricted: !perms.canViewRepo },
-    { id: 'automations', group: 'control', label: 'Automations', icon: Zap, restricted: !perms.canManageAutomations },
+    { id: 'repo', group: 'control', label: 'Code', icon: GitBranch, restricted: !perms.canViewRepo },
+    { id: 'automations', group: 'control', label: 'Automation', icon: Zap, restricted: !perms.canManageAutomations },
   ];
 
   const currentTabDef = allTabs.find((t) => t.id === projectTab) || allTabs[0];
@@ -193,6 +201,26 @@ function WorkspaceApp() {
     const found = activeProject.tasks.find((t) => t.key === taskKey);
     if (found) setActiveTaskId(found.id);
     else addToast(`Task ${taskKey} not found`, 'info');
+  };
+
+  const handleQuickAction = (action: QuickActionKind) => {
+    if (!activeProject) return;
+    if (action === 'task') {
+      setNewTaskDefaultCol(activeProject.columns[1]?.id || activeProject.columns[0]?.id || null);
+      setShowNewTaskModal(true);
+      return;
+    }
+    if (action === 'requirement') {
+      navigateToProjectTab(activeProject.id, 'requirements', '__new__');
+      return;
+    }
+    if (action === 'document') {
+      navigateToProjectTab(activeProject.id, 'docs', '__files__');
+      return;
+    }
+    if (action === 'meeting') {
+      navigateToProjectTab(activeProject.id, 'meetings', '__new__');
+    }
   };
 
   const handleSprintUpdate = async (
@@ -241,22 +269,23 @@ function WorkspaceApp() {
         mobileOpen={mobileMenuOpen}
         setMobileOpen={setMobileMenuOpen}
         onNewProject={() => setShowNewProjectModal(true)}
+        onQuickAction={handleQuickAction}
       />
 
       <div className="flex-1 flex flex-col min-w-0 h-full overflow-hidden">
         <Topbar
           onOpenMobileMenu={() => setMobileMenuOpen(true)}
           onOpenCommandPalette={() => setCmdOpen(true)}
-          onNewTask={() => {
-            if (!activeProject) return;
-            setNewTaskDefaultCol(activeProject.columns[1]?.id || activeProject.columns[0]?.id || null);
-            setShowNewTaskModal(true);
-          }}
+          onNewTask={() => handleQuickAction('task')}
         />
 
-        {/* 4-Group Clean Project Navigation (Plan • Work • Knowledge • Control) */}
+        {/* Compact Project Sub-Nav: shown on mobile or when sidebar is collapsed (Sidebar owns desktop project nav) */}
         {navMode === 'project' && activeProject && (
-          <div className="bg-white dark:bg-slate-900 border-b border-slate-200/80 dark:border-slate-800 px-4 lg:px-6 py-2 flex flex-wrap items-center justify-between gap-2 shrink-0">
+          <div
+            className={`${
+              sidebarCollapsed ? 'flex' : 'flex lg:hidden'
+            } bg-white dark:bg-slate-900 border-b border-slate-200/80 dark:border-slate-800 px-4 lg:px-6 py-2 flex-wrap items-center justify-between gap-2 shrink-0`}
+          >
             <div className="inline-flex rounded-xl bg-slate-100 dark:bg-slate-800 p-0.5">
               {(['plan', 'work', 'knowledge', 'control'] as const).map((grp) => {
                 const isGrp = activeGroup === grp;
@@ -266,7 +295,10 @@ function WorkspaceApp() {
                     type="button"
                     onClick={() => {
                       const firstAvailable = allTabs.find((t) => t.group === grp && !t.restricted);
-                      if (firstAvailable) setProjectTab(firstAvailable.id);
+                      if (firstAvailable) {
+                        setFocusedEntityId(null);
+                        setProjectTab(firstAvailable.id);
+                      }
                     }}
                     className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-colors ${
                       isGrp
@@ -293,6 +325,7 @@ function WorkspaceApp() {
                         addToast(`${tab.label} is restricted for ${ROLES[currentUser.role].label}`, 'error');
                         return;
                       }
+                      setFocusedEntityId(null);
                       setProjectTab(tab.id);
                     }}
                     className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium whitespace-nowrap transition-colors ${
@@ -421,6 +454,8 @@ function WorkspaceApp() {
               {projectTab === 'overview' && (
                 <ProjectOverviewTab
                   project={activeProject}
+                  users={data.users}
+                  auditLog={data.auditLog}
                   financials={activeFinancials}
                   perms={perms}
                   onToggleMilestone={(mId, completed) => {
@@ -460,12 +495,36 @@ function WorkspaceApp() {
                   onUpdateSprintStatus={(sprintId, status) => {
                     void handleSprintUpdate(sprintId, { status });
                   }}
+                  onCreateDeliverable={async (payload) => {
+                    await runAction(async () => {
+                      const res = await api.createDeliverable(activeProject.id, payload);
+                      applyWorkspace(res.workspace);
+                      addToast(`Added deliverable "${res.deliverable.name}"`, 'success');
+                    });
+                  }}
+                  onUpdateDeliverable={async (delId, patch) => {
+                    await runAction(async () => {
+                      const res = await api.updateDeliverable(activeProject.id, delId, patch);
+                      applyWorkspace(res.workspace);
+                      addToast(`Deliverable marked ${res.deliverable.status.replace('_', ' ')}`, 'success');
+                    });
+                  }}
+                  onDeleteDeliverable={(delId) => {
+                    void runAction(async () => {
+                      const res = await api.deleteDeliverable(activeProject.id, delId);
+                      applyWorkspace(res.workspace);
+                      addToast('Deliverable removed', 'info');
+                    });
+                  }}
+                  onNavigateTab={(tab, entityId) => navigateToProjectTab(activeProject.id, tab, entityId)}
+                  onOpenTask={(tId) => setActiveTaskId(tId)}
+                  onQuickAction={handleQuickAction}
                 />
               )}
 
               {projectTab === 'requirements' && (
                 <ProjectRequirementsTab
-                  key={activeProject.id}
+                  key={`${activeProject.id}-${focusedEntityId || ''}`}
                   project={activeProject}
                   users={data.users}
                   perms={perms}
@@ -545,6 +604,7 @@ function WorkspaceApp() {
                   key={activeProject.id}
                   project={activeProject}
                   users={data.users}
+                  currentUserId={currentUser.id}
                   perms={perms}
                   boardSubView={boardSubView}
                   setBoardSubView={setBoardSubView}
@@ -558,6 +618,25 @@ function WorkspaceApp() {
                   onNewTask={(colId) => {
                     setNewTaskDefaultCol(colId);
                     setShowNewTaskModal(true);
+                  }}
+                  onQuickCreateTask={async ({ title, assigneeId, dueDate, columnId, sprintId }) => {
+                    await runAction(async () => {
+                      const startDate = relDate(0) <= dueDate ? relDate(0) : dueDate;
+                      const res = await api.createTask(activeProject.id, {
+                        title,
+                        description: '',
+                        columnId,
+                        sprintId,
+                        priority: 'medium',
+                        assigneeId,
+                        startDate,
+                        dueDate,
+                        storyPoints: 3,
+                        tags: [],
+                      });
+                      applyWorkspace(res.workspace);
+                      addToast(`Created ${res.task.key}`, 'success');
+                    });
                   }}
                   onMoveTask={(taskId, targetColId, position) => {
                     void runAction(async () => {
@@ -595,6 +674,26 @@ function WorkspaceApp() {
                       addToast(`${col.name}: ${!col.wipStrict ? 'Strict WIP enabled' : 'Soft WIP enabled'}`, 'info');
                     });
                   }}
+                  onUpdateTask={async (taskId, patch) => {
+                    await runAction(async () => {
+                      const res = await api.updateTask(activeProject.id, taskId, patch);
+                      applyWorkspace(res.workspace);
+                    });
+                  }}
+                  onCreateColumn={async (payload) => {
+                    await runAction(async () => {
+                      const res = await api.createColumn(activeProject.id, payload);
+                      applyWorkspace(res.workspace);
+                      addToast(`Added column "${payload.name}"`, 'success');
+                    });
+                  }}
+                  onDeleteColumn={(colId) => {
+                    void runAction(async () => {
+                      const res = await api.deleteColumn(activeProject.id, colId);
+                      applyWorkspace(res.workspace);
+                      addToast('Column removed', 'info');
+                    });
+                  }}
                   onSaveView={(view) => {
                     void runAction(async () => {
                       const res = await api.createSavedView(activeProject.id, view);
@@ -623,6 +722,53 @@ function WorkspaceApp() {
                       applyWorkspace(res.workspace);
                     });
                   }}
+                />
+              )}
+
+              {projectTab === 'releases' && (
+                <ProjectReleasesTab
+                  project={activeProject}
+                  users={data.users}
+                  perms={perms}
+                  onCreateRelease={async (payload) => {
+                    await runAction(async () => {
+                      const res = await api.createRelease(activeProject.id, payload);
+                      applyWorkspace(res.workspace);
+                      addToast(`Created release ${res.release.name}`, 'success');
+                    });
+                  }}
+                  onUpdateRelease={async (releaseId, patch) => {
+                    await runAction(async () => {
+                      const res = await api.updateRelease(activeProject.id, releaseId, patch);
+                      applyWorkspace(res.workspace);
+                      addToast(`Updated release ${res.release.name}`, 'success');
+                    });
+                  }}
+                  onDeleteRelease={(releaseId) => {
+                    setConfirmDialog({
+                      title: 'Delete Release Version?',
+                      message: 'Issues linked to this Fix Version will keep their data with Fix Version cleared.',
+                      confirmLabel: 'Delete Release',
+                      variant: 'danger',
+                      onConfirm: () => {
+                        void runAction(async () => {
+                          const res = await api.deleteRelease(activeProject.id, releaseId);
+                          applyWorkspace(res.workspace);
+                          addToast('Release deleted', 'info');
+                        });
+                      },
+                    });
+                  }}
+                  onOpenTask={(tId) => setActiveTaskId(tId)}
+                  onToast={addToast}
+                />
+              )}
+
+              {projectTab === 'reports' && (
+                <ProjectReportsTab
+                  project={activeProject}
+                  users={data.users}
+                  onOpenTask={(tId) => setActiveTaskId(tId)}
                 />
               )}
 
@@ -660,10 +806,11 @@ function WorkspaceApp() {
 
               {projectTab === 'docs' && (
                 <ProjectDocsTab
-                  key={activeProject.id}
+                  key={`${activeProject.id}-${focusedEntityId || ''}`}
                   project={activeProject}
                   users={data.users}
                   perms={perms}
+                  focusedId={focusedEntityId}
                   onCreateDoc={async (payload) => {
                     await runAction(async () => {
                       const res = await api.createDoc(activeProject.id, payload);
@@ -705,6 +852,13 @@ function WorkspaceApp() {
                       const res = await api.uploadProjectFile(activeProject.id, payload);
                       applyWorkspace(res.workspace);
                       addToast(`Uploaded ${res.file.filename} (v${res.file.version})`, 'success');
+                    });
+                  }}
+                  onUpdateProjectFile={async (fileId, patch) => {
+                    await runAction(async () => {
+                      const res = await api.updateProjectFile(activeProject.id, fileId, patch);
+                      applyWorkspace(res.workspace);
+                      addToast(`Document status: ${(res.file.status || 'draft').replace('_', ' ')}`, 'success');
                     });
                   }}
                   onDeleteProjectFile={(fileId) => {
@@ -765,7 +919,7 @@ function WorkspaceApp() {
 
               {projectTab === 'meetings' && (
                 <ProjectMeetingsTab
-                  key={activeProject.id}
+                  key={`${activeProject.id}-${focusedEntityId || ''}`}
                   project={activeProject}
                   users={data.users}
                   perms={perms}
@@ -917,6 +1071,15 @@ function WorkspaceApp() {
               },
             });
           }}
+          onCloneTask={async (taskId) => {
+            await runAction(async () => {
+              const res = await api.cloneTask(activeProject.id, taskId);
+              applyWorkspace(res.workspace);
+              setActiveTaskId(res.task.id);
+              addToast(`Cloned into ${res.task.key}`, 'success');
+            });
+          }}
+          onOpenTaskByKey={openTaskByKey}
           onAddComment={async (taskId, text) => {
             await runAction(async () => {
               const res = await api.addComment(activeProject.id, taskId, text);

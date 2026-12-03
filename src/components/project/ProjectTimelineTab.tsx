@@ -1,9 +1,10 @@
 import { useMemo, useState } from 'react';
-import { Calendar, ChevronLeft, ChevronRight, Flame } from 'lucide-react';
+import { Calendar, ChevronDown, ChevronLeft, ChevronRight, Flame } from 'lucide-react';
 import type { Permissions, Project, Task, User } from '../../types';
 import { diffCalendarDays, formatDateShort, isOverdue, relDate } from '../../utils/dates';
 import { isDoneColumnId } from '../../utils/financials';
 import { computeCriticalPath } from '../../utils/scheduling';
+import { IssueTypeIcon } from '../common/JiraPrimitives';
 
 interface ProjectTimelineTabProps {
   project: Project;
@@ -37,6 +38,34 @@ export function ProjectTimelineTab({
   const [zoom, setZoom] = useState<ZoomLevel>('month');
   const [panOffsetDays, setPanOffsetDays] = useState(-10);
   const [showCriticalPath, setShowCriticalPath] = useState(true);
+  const [groupByEpic, setGroupByEpic] = useState(true);
+  const [collapsedEpics, setCollapsedEpics] = useState<Set<string>>(new Set());
+
+  const toggleEpicCollapse = (key: string) => {
+    setCollapsedEpics((prev) => {
+      const next = new Set(prev);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      return next;
+    });
+  };
+
+  const epicGroups = useMemo(() => {
+    if (!groupByEpic || project.epics.length === 0) {
+      return [{ id: 'all', name: '', color: project.color, tasks: project.tasks }];
+    }
+    const groups: Array<{ id: string; name: string; color: string; tasks: Task[] }> = project.epics.map((ep) => ({
+      id: ep.id,
+      name: ep.name,
+      color: ep.color,
+      tasks: project.tasks.filter((t) => t.epicId === ep.id),
+    }));
+    const orphans = project.tasks.filter((t) => !t.epicId);
+    if (orphans.length > 0) {
+      groups.push({ id: 'no-epic', name: 'Issues without Epic', color: '#626F86', tasks: orphans });
+    }
+    return groups.filter((g) => g.tasks.length > 0);
+  }, [groupByEpic, project.epics, project.tasks, project.color]);
 
   const userMap = useMemo(() => new Map(users.map((u) => [u.id, u])), [users]);
   const cpm = useMemo(() => computeCriticalPath(project.tasks), [project.tasks]);
@@ -114,6 +143,20 @@ export function ProjectTimelineTab({
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
+            {project.epics.length > 0 && (
+              <button
+                type="button"
+                aria-pressed={groupByEpic}
+                onClick={() => setGroupByEpic((v) => !v)}
+                className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-[3px] text-xs font-semibold border ${
+                  groupByEpic
+                    ? 'bg-[#E9F2FF] dark:bg-[#1C2B41] text-[#0055CC] dark:text-[#579DFF] border-[#85B8FF]'
+                    : 'border-slate-200 dark:border-slate-700 text-slate-500'
+                }`}
+              >
+                Group by Epic
+              </button>
+            )}
             <button
               type="button"
               aria-pressed={showCriticalPath}
@@ -227,99 +270,139 @@ export function ProjectTimelineTab({
               );
             })}
 
-            {/* Task Bars */}
-            {project.tasks.map((t) => {
-              const geom = getBarGeometry(t.startDate, t.dueDate);
-              const assignee = userMap.get(t.assigneeId);
-              const isDone = isDoneColumnId(project, t.columnId);
-              const isCritical = showCriticalPath && cpm.criticalTaskIds.has(t.id) && !isDone;
-              const slack = cpm.slackByTaskId.get(t.id) ?? 0;
+            {/* Task Bars (optionally grouped under collapsible Jira Epics) */}
+            {epicGroups.map((grp) => {
+              const isCollapsed = collapsedEpics.has(grp.id);
+              const epicStart = grp.tasks.reduce((min, t) => (!min || (t.startDate && t.startDate < min) ? t.startDate : min), '');
+              const epicEnd = grp.tasks.reduce((max, t) => (!max || (t.dueDate && t.dueDate > max) ? t.dueDate : max), '');
+              const epicGeom = grp.name && epicStart && epicEnd ? getBarGeometry(epicStart, epicEnd) : null;
 
               return (
-                <div
-                  key={t.id}
-                  className="grid grid-cols-12 border-b border-slate-100 dark:border-slate-800 hover:bg-slate-50 dark:hover:bg-slate-800/40"
-                >
-                  <div className="col-span-4 px-4 py-2.5 border-r border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2 min-w-0">
-                    <button
-                      type="button"
-                      onClick={() => onOpenTask(t.id)}
-                      className="text-left min-w-0 flex-1 focus:outline-none focus:underline"
-                    >
-                      <div className="text-xs font-semibold truncate flex items-center gap-1.5">
-                        <span>{t.key}: {t.title}</span>
-                        {isCritical && (
-                          <span className="text-[9px] font-bold px-1 py-0.2 rounded bg-rose-100 text-rose-700 dark:bg-rose-500/20 dark:text-rose-300 shrink-0">
-                            CPM
-                          </span>
-                        )}
-                      </div>
-                      <div className="text-[10px] text-slate-400">
-                        {formatDateShort(t.startDate)} → {formatDateShort(t.dueDate)}
-                        {t.blockedBy.length > 0 && ` • Dep: ${t.blockedBy.join(', ')}`}
-                        {!isCritical && slack > 0 && ` • Slack ${slack}d`}
-                      </div>
-                    </button>
-
-                    {perms.canEditTasks && (
-                      <div className="flex items-center gap-0.5 shrink-0">
-                        <button
-                          type="button"
-                          onClick={() => shiftTask(t, -1)}
-                          aria-label={`Shift ${t.key} earlier by 1 day`}
-                          title="Shift -1d"
-                          className="px-1.5 py-0.5 text-[10px] rounded border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800"
-                        >
-                          ←
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => shiftTask(t, 1)}
-                          aria-label={`Shift ${t.key} later by 1 day`}
-                          title="Shift +1d"
-                          className="px-1.5 py-0.5 text-[10px] rounded border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800"
-                        >
-                          →
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => resizeTask(t, 1)}
-                          aria-label={`Extend ${t.key} duration by 1 day`}
-                          title="Extend +1d"
-                          className="px-1.5 py-0.5 text-[10px] rounded border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800"
-                        >
-                          +1d
-                        </button>
-                      </div>
-                    )}
-                  </div>
-
-                  <div className="col-span-8 relative h-12 overflow-hidden">
-                    {todayPct >= 0 && todayPct <= 100 && (
-                      <div className="absolute inset-y-0 w-px bg-rose-500/70" style={{ left: `${todayPct}%` }} />
-                    )}
-                    {geom ? (
+                <div key={grp.id}>
+                  {grp.name && (
+                    <div className="grid grid-cols-12 border-b border-slate-200 dark:border-slate-700 bg-[#F7F8F9] dark:bg-[#1D2125]">
                       <button
                         type="button"
-                        onClick={() => onOpenTask(t.id)}
-                        className={`absolute top-2.5 h-7 rounded-lg px-2 flex items-center justify-between text-[11px] font-semibold text-white shadow-xs hover:brightness-110 transition-all overflow-hidden ${
-                          isCritical ? 'ring-2 ring-rose-400' : ''
-                        }`}
-                        style={{
-                          left: `${geom.leftPct}%`,
-                          width: `${geom.widthPct}%`,
-                          backgroundColor: isDone ? '#10b981' : isCritical ? '#e11d48' : project.color,
-                        }}
+                        onClick={() => toggleEpicCollapse(grp.id)}
+                        className="col-span-4 px-3 py-2 border-r border-slate-200 dark:border-slate-700 flex items-center gap-2 text-left text-xs font-bold"
                       >
-                        <span className="truncate">{t.key}</span>
-                        <span className="text-[10px] opacity-90 shrink-0 ml-1">{assignee?.initials || '?'}</span>
+                        {isCollapsed ? <ChevronRight className="w-3.5 h-3.5 text-slate-400" /> : <ChevronDown className="w-3.5 h-3.5 text-slate-400" />}
+                        <span className="w-2.5 h-2.5 rounded-[2px] shrink-0" style={{ backgroundColor: grp.color }} />
+                        <span className="truncate">{grp.name}</span>
+                        <span className="text-[10px] font-mono text-slate-400 ml-auto">{grp.tasks.length}</span>
                       </button>
-                    ) : (
-                      <span className="absolute inset-0 flex items-center justify-center text-[10px] text-slate-400 italic">
-                        Outside current date window ({formatDateShort(t.startDate)} – {formatDateShort(t.dueDate)})
-                      </span>
-                    )}
-                  </div>
+                      <div className="col-span-8 relative h-9 overflow-hidden">
+                        {todayPct >= 0 && todayPct <= 100 && (
+                          <div className="absolute inset-y-0 w-px bg-rose-500/70" style={{ left: `${todayPct}%` }} />
+                        )}
+                        {epicGeom && (
+                          <div
+                            className="absolute top-2.5 h-4 rounded-[3px] opacity-80"
+                            style={{ left: `${epicGeom.leftPct}%`, width: `${epicGeom.widthPct}%`, backgroundColor: grp.color }}
+                            title={`${grp.name}: ${formatDateShort(epicStart)} → ${formatDateShort(epicEnd)}`}
+                          />
+                        )}
+                      </div>
+                    </div>
+                  )}
+
+                  {!isCollapsed &&
+                    grp.tasks.map((t) => {
+                      const geom = getBarGeometry(t.startDate, t.dueDate);
+                      const assignee = userMap.get(t.assigneeId);
+                      const isDone = isDoneColumnId(project, t.columnId);
+                      const isCritical = showCriticalPath && cpm.criticalTaskIds.has(t.id) && !isDone;
+                      const slack = cpm.slackByTaskId.get(t.id) ?? 0;
+
+                      return (
+                        <div
+                          key={t.id}
+                          className="grid grid-cols-12 border-b border-slate-100 dark:border-slate-800 hover:bg-slate-50 dark:hover:bg-slate-800/40"
+                        >
+                          <div className="col-span-4 px-4 py-2.5 border-r border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2 min-w-0">
+                            <button
+                              type="button"
+                              onClick={() => onOpenTask(t.id)}
+                              className="text-left min-w-0 flex-1 focus:outline-none focus:underline"
+                            >
+                              <div className="text-xs font-semibold truncate flex items-center gap-1.5">
+                                <IssueTypeIcon type={t.issueType} className="w-3 h-3" />
+                                <span>{t.key}: {t.title}</span>
+                                {isCritical && (
+                                  <span className="text-[9px] font-bold px-1 py-0.2 rounded-[3px] bg-rose-100 text-rose-700 dark:bg-rose-500/20 dark:text-rose-300 shrink-0">
+                                    CPM
+                                  </span>
+                                )}
+                              </div>
+                              <div className="text-[10px] text-slate-400">
+                                {formatDateShort(t.startDate)} → {formatDateShort(t.dueDate)}
+                                {t.blockedBy.length > 0 && ` • Dep: ${t.blockedBy.join(', ')}`}
+                                {!isCritical && slack > 0 && ` • Slack ${slack}d`}
+                              </div>
+                            </button>
+
+                            {perms.canEditTasks && (
+                              <div className="flex items-center gap-0.5 shrink-0">
+                                <button
+                                  type="button"
+                                  onClick={() => shiftTask(t, -1)}
+                                  aria-label={`Shift ${t.key} earlier by 1 day`}
+                                  title="Shift -1d"
+                                  className="px-1.5 py-0.5 text-[10px] rounded-[3px] border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800"
+                                >
+                                  ←
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => shiftTask(t, 1)}
+                                  aria-label={`Shift ${t.key} later by 1 day`}
+                                  title="Shift +1d"
+                                  className="px-1.5 py-0.5 text-[10px] rounded-[3px] border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800"
+                                >
+                                  →
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => resizeTask(t, 1)}
+                                  aria-label={`Extend ${t.key} duration by 1 day`}
+                                  title="Extend +1d"
+                                  className="px-1.5 py-0.5 text-[10px] rounded-[3px] border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800"
+                                >
+                                  +1d
+                                </button>
+                              </div>
+                            )}
+                          </div>
+
+                          <div className="col-span-8 relative h-12 overflow-hidden">
+                            {todayPct >= 0 && todayPct <= 100 && (
+                              <div className="absolute inset-y-0 w-px bg-rose-500/70" style={{ left: `${todayPct}%` }} />
+                            )}
+                            {geom ? (
+                              <button
+                                type="button"
+                                onClick={() => onOpenTask(t.id)}
+                                className={`absolute top-2.5 h-7 rounded-[3px] px-2 flex items-center justify-between text-[11px] font-semibold text-white shadow-xs hover:brightness-110 transition-all overflow-hidden ${
+                                  isCritical ? 'ring-2 ring-rose-400' : ''
+                                }`}
+                                style={{
+                                  left: `${geom.leftPct}%`,
+                                  width: `${geom.widthPct}%`,
+                                  backgroundColor: isDone ? '#22A06B' : isCritical ? '#E2483D' : grp.color,
+                                }}
+                              >
+                                <span className="truncate">{t.key}</span>
+                                <span className="text-[10px] opacity-90 shrink-0 ml-1">{assignee?.initials || '?'}</span>
+                              </button>
+                            ) : (
+                              <span className="absolute inset-0 flex items-center justify-center text-[10px] text-slate-400 italic">
+                                Outside current date window ({formatDateShort(t.startDate)} – {formatDateShort(t.dueDate)})
+                              </span>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })}
                 </div>
               );
             })}

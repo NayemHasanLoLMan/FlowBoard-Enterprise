@@ -10,10 +10,10 @@ import {
   Trash2,
   TrendingDown,
 } from 'lucide-react';
-import { PRIORITY_META } from '../../constants/rbac';
 import type { Permissions, Project, Sprint, User } from '../../types';
-import { diffCalendarDays, formatDateShort, relDate } from '../../utils/dates';
+import { diffCalendarDays, formatDateShort, parseLocalDate, relDate } from '../../utils/dates';
 import { isDoneColumnId } from '../../utils/financials';
+import { IssueTypeIcon, PriorityIcon, StatusLozenge } from '../common/JiraPrimitives';
 
 interface ProjectSprintsTabProps {
   project: Project;
@@ -58,18 +58,24 @@ export function ProjectSprintsTab({
   const [startDate, setStartDate] = useState(() => relDate(0));
   const [endDate, setEndDate] = useState(() => relDate(14));
   const [capacity, setCapacity] = useState('24');
+  const [epicFilter, setEpicFilter] = useState<string>('all');
 
   const userMap = useMemo(() => new Map(users.map((u) => [u.id, u])), [users]);
   const selectedSprint = project.sprints.find((s) => s.id === selectedSprintId) || defaultSprint;
 
+  const matchesEpic = (epicId?: string) =>
+    epicFilter === 'all' ? true : epicFilter === 'none' ? !epicId : epicId === epicFilter;
+
   const backlogTasks = useMemo(
-    () => project.tasks.filter((t) => !t.sprintId && !isDoneColumnId(project, t.columnId)),
-    [project]
+    () => project.tasks.filter((t) => !t.sprintId && !isDoneColumnId(project, t.columnId) && matchesEpic(t.epicId)),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [project, epicFilter]
   );
 
   const sprintTasks = useMemo(
-    () => (selectedSprint ? project.tasks.filter((t) => t.sprintId === selectedSprint.id) : []),
-    [project.tasks, selectedSprint]
+    () => (selectedSprint ? project.tasks.filter((t) => t.sprintId === selectedSprint.id && matchesEpic(t.epicId)) : []),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [project.tasks, selectedSprint, epicFilter]
   );
 
   const committedPoints = sprintTasks.reduce((s, t) => s + (t.storyPoints || 0), 0);
@@ -77,24 +83,40 @@ export function ProjectSprintsTab({
     .filter((t) => isDoneColumnId(project, t.columnId))
     .reduce((s, t) => s + (t.storyPoints || 0), 0);
 
-  // Daily burndown series for selected sprint
+  // Historical daily burndown derived from actual task completion dates (completedAt)
   const burndown = useMemo(() => {
     if (!selectedSprint || committedPoints === 0) return null;
     const totalDays = Math.max(1, diffCalendarDays(selectedSprint.startDate, selectedSprint.endDate));
-    const todayOffset = Math.max(0, Math.min(totalDays, diffCalendarDays(selectedSprint.startDate, relDate(0))));
-    const remainingNow = Math.max(0, committedPoints - donePoints);
+    const sprintStartDate = parseLocalDate(selectedSprint.startDate);
+    if (!sprintStartDate) return null;
+
+    const todayStr = relDate(0);
+    const todayOffset =
+      selectedSprint.status === 'completed'
+        ? totalDays
+        : Math.max(0, Math.min(totalDays, diffCalendarDays(selectedSprint.startDate, todayStr)));
 
     const points: { day: number; ideal: number; actual: number | null }[] = [];
     for (let d = 0; d <= totalDays; d++) {
       const ideal = Math.max(0, committedPoints - (committedPoints * d) / totalDays);
       let actual: number | null = null;
       if (d <= todayOffset) {
-        actual = todayOffset === 0 ? remainingNow : committedPoints - ((committedPoints - remainingNow) * d) / todayOffset;
+        const dayYmd = relDate(d, sprintStartDate);
+        let remainingOnDay = committedPoints;
+        for (const t of sprintTasks) {
+          if (!isDoneColumnId(project, t.columnId)) continue;
+          // Use exact completedAt date when recorded; legacy done tasks without completedAt count on their dueDate (clamped to sprint)
+          const doneDate = t.completedAt || t.dueDate || selectedSprint.startDate;
+          if (diffCalendarDays(doneDate, dayYmd) >= 0) {
+            remainingOnDay -= t.storyPoints || 0;
+          }
+        }
+        actual = Math.max(0, remainingOnDay);
       }
       points.push({ day: d, ideal, actual });
     }
     return { totalDays, points, maxPts: Math.max(committedPoints, selectedSprint.capacityPoints || 1) };
-  }, [selectedSprint, committedPoints, donePoints]);
+  }, [selectedSprint, committedPoints, sprintTasks, project]);
 
   const startEdit = (sp: Sprint) => {
     setEditingId(sp.id);
@@ -228,6 +250,50 @@ export function ProjectSprintsTab({
             </button>
           </div>
         </form>
+      )}
+
+      {/* Jira Epic Filter Rail + Sprint Pills Bar */}
+      {project.epics.length > 0 && (
+        <div className="flex flex-wrap items-center gap-1.5 text-xs">
+          <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400 mr-1">Epics:</span>
+          <button
+            type="button"
+            onClick={() => setEpicFilter('all')}
+            className={`px-2.5 py-1 rounded-[3px] font-semibold border ${
+              epicFilter === 'all'
+                ? 'bg-[#E9F2FF] dark:bg-[#1C2B41] text-[#0055CC] dark:text-[#579DFF] border-[#85B8FF]'
+                : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300'
+            }`}
+          >
+            All Epics
+          </button>
+          {project.epics.map((ep) => (
+            <button
+              key={ep.id}
+              type="button"
+              onClick={() => setEpicFilter((prev) => (prev === ep.id ? 'all' : ep.id))}
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-[3px] font-semibold border ${
+                epicFilter === ep.id
+                  ? 'bg-[#E9F2FF] dark:bg-[#1C2B41] text-[#0055CC] dark:text-[#579DFF] border-[#85B8FF]'
+                  : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300'
+              }`}
+            >
+              <span className="w-2 h-2 rounded-[2px]" style={{ backgroundColor: ep.color }} />
+              {ep.name}
+            </button>
+          ))}
+          <button
+            type="button"
+            onClick={() => setEpicFilter((prev) => (prev === 'none' ? 'all' : 'none'))}
+            className={`px-2.5 py-1 rounded-[3px] font-medium border ${
+              epicFilter === 'none'
+                ? 'bg-[#E9F2FF] dark:bg-[#1C2B41] text-[#0055CC] dark:text-[#579DFF] border-[#85B8FF]'
+                : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-700 text-slate-500'
+            }`}
+          >
+            Issues without Epic
+          </button>
+        </div>
       )}
 
       {/* Sprint Pills Bar */}
@@ -440,34 +506,47 @@ export function ProjectSprintsTab({
               {backlogTasks.length === 0 ? (
                 <div className="text-xs text-slate-400 py-8 text-center">No unassigned open tasks in the backlog.</div>
               ) : (
-                <div className="space-y-2">
-                  {backlogTasks.map((t) => (
-                    <div
-                      key={t.id}
-                      className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200/70 dark:border-slate-800 flex items-center justify-between gap-2 text-xs"
-                    >
-                      <button type="button" onClick={() => onOpenTask(t.id)} className="text-left min-w-0 flex-1 hover:text-indigo-600">
-                        <div className="flex items-center gap-2">
-                          <span className="font-mono text-slate-400">{t.key}</span>
-                          <span className={`text-[10px] font-semibold px-1.5 py-0.2 rounded border ${PRIORITY_META[t.priority].badge}`}>
-                            {t.priority}
-                          </span>
-                          <span className="font-mono text-slate-500">{t.storyPoints}pt</span>
-                        </div>
-                        <div className="font-semibold truncate mt-0.5">{t.title}</div>
-                      </button>
-                      {perms.canEditTasks && (
-                        <button
-                          type="button"
-                          onClick={() => void onAssignTaskSprint(t.id, selectedSprint.id)}
-                          aria-label={`Add ${t.key} to ${selectedSprint.name}`}
-                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-semibold shrink-0"
-                        >
-                          Add <ArrowRight className="w-3 h-3" />
+                <div className="divide-y divide-slate-100 dark:divide-slate-800 border border-[#DCDFE4] dark:border-[#38414A] rounded-[4px] overflow-hidden">
+                  {backlogTasks.map((t) => {
+                    const col = project.columns.find((c) => c.id === t.columnId);
+                    const epic = t.epicId ? project.epics.find((e) => e.id === t.epicId) : undefined;
+                    const assignee = userMap.get(t.assigneeId);
+                    return (
+                      <div
+                        key={t.id}
+                        className="px-3 py-2 bg-white dark:bg-[#22272B] hover:bg-[#F7F8F9] dark:hover:bg-[#282E33] flex items-center justify-between gap-2 text-xs"
+                      >
+                        <button type="button" onClick={() => onOpenTask(t.id)} className="text-left min-w-0 flex-1 flex items-center gap-2 hover:text-[#0C66E4]">
+                          <IssueTypeIcon type={t.issueType} className="w-3 h-3" />
+                          <span className="font-mono text-slate-400 shrink-0">{t.key}</span>
+                          <span className="font-medium truncate">{t.title}</span>
+                          {epic && (
+                            <span className="hidden sm:inline text-[9px] font-bold uppercase px-1.5 py-0.2 rounded-[3px] text-white shrink-0" style={{ backgroundColor: epic.color }}>
+                              {epic.name}
+                            </span>
+                          )}
                         </button>
-                      )}
-                    </div>
-                  ))}
+                        <div className="flex items-center gap-2 shrink-0">
+                          <StatusLozenge category={col?.category || 'todo'} label={col?.name || 'To Do'} />
+                          <PriorityIcon priority={t.priority} />
+                          <span className="text-[10px] font-bold px-1.5 py-0.2 rounded-full bg-[#DFE1E6] dark:bg-[#2C333A]">{t.storyPoints}</span>
+                          <span title={assignee?.name} className={`w-5 h-5 rounded-full ${assignee?.color || 'bg-slate-500'} text-white text-[9px] font-bold flex items-center justify-center`}>
+                            {assignee?.initials || '?'}
+                          </span>
+                          {perms.canEditTasks && (
+                            <button
+                              type="button"
+                              onClick={() => void onAssignTaskSprint(t.id, selectedSprint.id)}
+                              aria-label={`Add ${t.key} to ${selectedSprint.name}`}
+                              className="inline-flex items-center gap-1 px-2 py-1 rounded-[3px] bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-semibold"
+                            >
+                              Add <ArrowRight className="w-3 h-3" />
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
                 </div>
               )}
             </div>
@@ -479,40 +558,41 @@ export function ProjectSprintsTab({
               {sprintTasks.length === 0 ? (
                 <div className="text-xs text-slate-400 py-8 text-center">No tasks committed to this sprint yet.</div>
               ) : (
-                <div className="space-y-2">
+                <div className="divide-y divide-slate-100 dark:divide-slate-800 border border-[#DCDFE4] dark:border-[#38414A] rounded-[4px] overflow-hidden">
                   {sprintTasks.map((t) => {
                     const done = isDoneColumnId(project, t.columnId);
+                    const col = project.columns.find((c) => c.id === t.columnId);
                     const assignee = userMap.get(t.assigneeId);
                     return (
                       <div
                         key={t.id}
-                        className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200/70 dark:border-slate-800 flex items-center justify-between gap-2 text-xs"
+                        className="px-3 py-2 bg-white dark:bg-[#22272B] hover:bg-[#F7F8F9] dark:hover:bg-[#282E33] flex items-center justify-between gap-2 text-xs"
                       >
-                        <button type="button" onClick={() => onOpenTask(t.id)} className="text-left min-w-0 flex-1 hover:text-indigo-600">
-                          <div className="flex items-center gap-2">
-                            <span className="font-mono text-slate-400">{t.key}</span>
-                            {done && (
-                              <span className="text-[10px] font-semibold px-1.5 py-0.2 rounded bg-emerald-100 text-emerald-700 dark:bg-emerald-500/20 dark:text-emerald-300">
-                                Done
-                              </span>
-                            )}
-                            <span className="font-mono text-slate-500">{t.storyPoints}pt</span>
-                            <span className="text-slate-400">{assignee?.name.split(' ')[0]}</span>
-                          </div>
-                          <div className={`font-semibold truncate mt-0.5 ${done ? 'line-through text-slate-400' : ''}`}>
+                        <button type="button" onClick={() => onOpenTask(t.id)} className="text-left min-w-0 flex-1 flex items-center gap-2 hover:text-[#0C66E4]">
+                          <IssueTypeIcon type={t.issueType} className="w-3 h-3" />
+                          <span className="font-mono text-slate-400 shrink-0">{t.key}</span>
+                          <span className={`font-medium truncate ${done ? 'line-through text-slate-400' : ''}`}>
                             {t.title}
-                          </div>
+                          </span>
                         </button>
-                        {perms.canEditTasks && !done && (
-                          <button
-                            type="button"
-                            onClick={() => void onAssignTaskSprint(t.id, null)}
-                            aria-label={`Remove ${t.key} back to Backlog`}
-                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-[11px] font-medium shrink-0"
-                          >
-                            <ArrowLeft className="w-3 h-3" /> Backlog
-                          </button>
-                        )}
+                        <div className="flex items-center gap-2 shrink-0">
+                          <StatusLozenge category={col?.category || 'todo'} label={col?.name || 'To Do'} />
+                          <PriorityIcon priority={t.priority} />
+                          <span className="text-[10px] font-bold px-1.5 py-0.2 rounded-full bg-[#DFE1E6] dark:bg-[#2C333A]">{t.storyPoints}</span>
+                          <span title={assignee?.name} className={`w-5 h-5 rounded-full ${assignee?.color || 'bg-slate-500'} text-white text-[9px] font-bold flex items-center justify-center`}>
+                            {assignee?.initials || '?'}
+                          </span>
+                          {perms.canEditTasks && !done && (
+                            <button
+                              type="button"
+                              onClick={() => void onAssignTaskSprint(t.id, null)}
+                              aria-label={`Remove ${t.key} back to Backlog`}
+                              className="inline-flex items-center gap-1 px-2 py-1 rounded-[3px] border border-[#DCDFE4] dark:border-[#38414A] hover:bg-slate-100 dark:hover:bg-slate-800 text-[11px] font-medium"
+                            >
+                              <ArrowLeft className="w-3 h-3" /> Backlog
+                            </button>
+                          )}
+                        </div>
                       </div>
                     );
                   })}

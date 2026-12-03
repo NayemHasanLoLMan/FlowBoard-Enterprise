@@ -1,6 +1,9 @@
 import type {
   AutomationCondition,
   AutomationRule,
+  Deliverable,
+  DeliverableStatus,
+  DocumentApprovalStatus,
   Expense,
   FileFolder,
   HealthStatus,
@@ -8,6 +11,8 @@ import type {
   NotificationPreferences,
   PriorityId,
   ProjectFile,
+  Release,
+  ReleaseStatus,
   Requirement,
   RequirementStatus,
   RequirementType,
@@ -107,7 +112,8 @@ export interface SessionInfo {
 }
 
 export const api = {
-  getAuthConfig: () => request<{ allowDemoLogin: boolean; demoUsers: DemoUserPreview[] }>('/api/v1/auth/config'),
+  getAuthConfig: () =>
+    request<{ allowDemoLogin: boolean; allowPublicRegistration: boolean; demoUsers: DemoUserPreview[] }>('/api/v1/auth/config'),
   me: () => request<AuthResponse>('/api/v1/auth/me'),
   login: (email: string, password: string) =>
     request<AuthResponse>('/api/v1/auth/login', { method: 'POST', body: JSON.stringify({ email, password }) }),
@@ -207,6 +213,52 @@ export const api = {
       projectId
     ),
 
+  createColumn: (
+    projectId: string,
+    payload: { name: string; category?: 'backlog' | 'todo' | 'in_progress' | 'review' | 'done'; color?: string; wipLimit?: number }
+  ) =>
+    request<{ workspace: WorkspaceData }>(
+      `/api/v1/projects/${encodeURIComponent(projectId)}/columns`,
+      { method: 'POST', body: JSON.stringify(payload) },
+      projectId
+    ),
+
+  deleteColumn: (projectId: string, colId: string) =>
+    request<{ workspace: WorkspaceData }>(
+      `/api/v1/projects/${encodeURIComponent(projectId)}/columns/${encodeURIComponent(colId)}`,
+      { method: 'DELETE' },
+      projectId
+    ),
+
+  // Releases / Fix Versions
+  createRelease: (
+    projectId: string,
+    payload: { name: string; description?: string; startDate?: string; releaseDate: string }
+  ) =>
+    request<{ release: Release; workspace: WorkspaceData }>(
+      `/api/v1/projects/${encodeURIComponent(projectId)}/releases`,
+      { method: 'POST', body: JSON.stringify(payload) },
+      projectId
+    ),
+
+  updateRelease: (
+    projectId: string,
+    releaseId: string,
+    patch: Partial<{ name: string; description: string; startDate: string; releaseDate: string; status: ReleaseStatus }>
+  ) =>
+    request<{ release: Release; workspace: WorkspaceData }>(
+      `/api/v1/projects/${encodeURIComponent(projectId)}/releases/${encodeURIComponent(releaseId)}`,
+      { method: 'PATCH', body: JSON.stringify(patch) },
+      projectId
+    ),
+
+  deleteRelease: (projectId: string, releaseId: string) =>
+    request<{ workspace: WorkspaceData }>(
+      `/api/v1/projects/${encodeURIComponent(projectId)}/releases/${encodeURIComponent(releaseId)}`,
+      { method: 'DELETE' },
+      projectId
+    ),
+
   createSprint: (
     projectId: string,
     payload: { name: string; goal: string; startDate: string; endDate: string; capacityPoints?: number; status?: 'planned' | 'active' }
@@ -261,6 +313,54 @@ export const api = {
   deleteMilestone: (projectId: string, milestoneId: string) =>
     request<{ workspace: WorkspaceData }>(
       `/api/v1/projects/${encodeURIComponent(projectId)}/milestones/${encodeURIComponent(milestoneId)}`,
+      { method: 'DELETE' },
+      projectId
+    ),
+
+  // Deliverables
+  createDeliverable: (
+    projectId: string,
+    payload: {
+      name: string;
+      description?: string;
+      ownerId?: string;
+      dueDate: string;
+      requirementId?: string;
+      taskId?: string;
+      fileId?: string;
+      evidence?: string;
+    }
+  ) =>
+    request<{ deliverable: Deliverable; workspace: WorkspaceData }>(
+      `/api/v1/projects/${encodeURIComponent(projectId)}/deliverables`,
+      { method: 'POST', body: JSON.stringify(payload) },
+      projectId
+    ),
+
+  updateDeliverable: (
+    projectId: string,
+    delId: string,
+    patch: Partial<{
+      name: string;
+      description: string;
+      ownerId: string;
+      dueDate: string;
+      status: DeliverableStatus;
+      requirementId: string | null;
+      taskId: string | null;
+      fileId: string | null;
+      evidence: string;
+    }>
+  ) =>
+    request<{ deliverable: Deliverable; workspace: WorkspaceData }>(
+      `/api/v1/projects/${encodeURIComponent(projectId)}/deliverables/${encodeURIComponent(delId)}`,
+      { method: 'PATCH', body: JSON.stringify(patch) },
+      projectId
+    ),
+
+  deleteDeliverable: (projectId: string, delId: string) =>
+    request<{ workspace: WorkspaceData }>(
+      `/api/v1/projects/${encodeURIComponent(projectId)}/deliverables/${encodeURIComponent(delId)}`,
       { method: 'DELETE' },
       projectId
     ),
@@ -339,6 +439,17 @@ export const api = {
     );
   },
 
+  updateProjectFile: (
+    projectId: string,
+    fileId: string,
+    patch: Partial<{ status: DocumentApprovalStatus; description: string; folder: FileFolder }>
+  ) =>
+    request<{ file: ProjectFile; workspace: WorkspaceData }>(
+      `/api/v1/projects/${encodeURIComponent(projectId)}/files/${encodeURIComponent(fileId)}`,
+      { method: 'PATCH', body: JSON.stringify(patch) },
+      projectId
+    ),
+
   deleteProjectFile: (projectId: string, fileId: string) =>
     request<{ workspace: WorkspaceData }>(
       `/api/v1/projects/${encodeURIComponent(projectId)}/files/${encodeURIComponent(fileId)}`,
@@ -399,6 +510,13 @@ export const api = {
     request<{ workspace: WorkspaceData }>(
       `/api/v1/projects/${encodeURIComponent(projectId)}/tasks/${encodeURIComponent(taskId)}`,
       { method: 'DELETE' },
+      projectId
+    ),
+
+  cloneTask: (projectId: string, taskId: string) =>
+    request<{ task: Task; workspace: WorkspaceData }>(
+      `/api/v1/projects/${encodeURIComponent(projectId)}/tasks/${encodeURIComponent(taskId)}/clone`,
+      { method: 'POST' },
       projectId
     ),
 

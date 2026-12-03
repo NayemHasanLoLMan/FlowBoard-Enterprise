@@ -77,7 +77,7 @@ export function ProjectRequirementsTab({
   const [typeFilter, setTypeFilter] = useState<'all' | RequirementType>('all');
   const [statusFilter, setStatusFilter] = useState<'all' | RequirementStatus>('all');
   const [search, setSearch] = useState('');
-  const [showCreate, setShowCreate] = useState(false);
+  const [showCreate, setShowCreate] = useState(focusedId === '__new__' && perms.canManageRequirements);
 
   const [title, setTitle] = useState('');
   const [statement, setStatement] = useState('');

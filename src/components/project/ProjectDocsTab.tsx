@@ -3,6 +3,7 @@ import {
   Columns2,
   Download,
   Edit3,
+  Eye,
   FileText,
   FolderOpen,
   History,
@@ -12,11 +13,31 @@ import {
   Search,
   Trash2,
   Upload,
+  X,
 } from 'lucide-react';
-import type { FileFolder, Permissions, Project, ProjectDoc, User } from '../../types';
+import type { DocumentApprovalStatus, FileFolder, Permissions, Project, ProjectDoc, ProjectFile, User } from '../../types';
 import { formatRelativeTime } from '../../utils/dates';
 
 const FOLDERS: FileFolder[] = ['Requirements', 'Design', 'Contracts', 'Meeting Packs', 'Other'];
+
+const DOC_STATUS_BADGE: Record<DocumentApprovalStatus, string> = {
+  draft: 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300',
+  in_review: 'bg-amber-100 text-amber-700 dark:bg-amber-500/20 dark:text-amber-300',
+  approved: 'bg-emerald-100 text-emerald-700 dark:bg-emerald-500/20 dark:text-emerald-300',
+  rejected: 'bg-rose-100 text-rose-700 dark:bg-rose-500/20 dark:text-rose-300',
+};
+
+function canInlinePreview(mime: string): boolean {
+  const m = (mime || '').toLowerCase();
+  return (
+    m === 'application/pdf' ||
+    m.startsWith('image/') ||
+    m.startsWith('audio/') ||
+    m.startsWith('video/') ||
+    m.startsWith('text/') ||
+    m === 'application/json'
+  );
+}
 
 function renderInlineMarkdown(text: string): React.ReactNode {
   const tokenRe = /(\*\*[^*]+\*\*|\*[^*]+\*|`[^`]+`|\[[^\]]+\]\([^)]+\))/g;
@@ -134,6 +155,7 @@ interface ProjectDocsTabProps {
   project: Project;
   users: User[];
   perms: Permissions;
+  focusedId?: string | null;
   onCreateDoc: (payload: { title: string; category: string; content: string }) => Promise<void>;
   onUpdateDoc: (docId: string, payload: { title: string; category: string; content: string }) => Promise<void>;
   onRestoreVersion: (docId: string, version: string) => Promise<void>;
@@ -145,6 +167,7 @@ interface ProjectDocsTabProps {
     linkedRequirementId?: string;
     linkedMeetingId?: string;
   }) => Promise<void>;
+  onUpdateProjectFile?: (fileId: string, patch: { status?: DocumentApprovalStatus }) => Promise<void>;
   onDeleteProjectFile?: (fileId: string) => void;
 }
 
@@ -152,14 +175,16 @@ export function ProjectDocsTab({
   project,
   users,
   perms,
+  focusedId,
   onCreateDoc,
   onUpdateDoc,
   onRestoreVersion,
   onDeleteDoc,
   onUploadProjectFile,
+  onUpdateProjectFile,
   onDeleteProjectFile,
 }: ProjectDocsTabProps) {
-  const [section, setSection] = useState<'wiki' | 'files'>('wiki');
+  const [section, setSection] = useState<'wiki' | 'files'>(focusedId === '__files__' ? 'files' : 'wiki');
   const [selectedId, setSelectedId] = useState<string | null>(project.docs[0]?.id || null);
   const [editing, setEditing] = useState(false);
   const [creating, setCreating] = useState(false);
@@ -172,6 +197,8 @@ export function ProjectDocsTab({
 
   // File Vault State
   const [activeFolder, setActiveFolder] = useState<'All' | FileFolder>('All');
+  const [fileSearch, setFileSearch] = useState('');
+  const [previewFile, setPreviewFile] = useState<ProjectFile | null>(null);
   const [uploadFolder, setUploadFolder] = useState<FileFolder>('Requirements');
   const [uploadDesc, setUploadDesc] = useState('');
   const [uploadReqId, setUploadReqId] = useState('');
@@ -195,9 +222,19 @@ export function ProjectDocsTab({
 
   const filteredFiles = useMemo(() => {
     const files = project.files || [];
-    if (activeFolder === 'All') return files;
-    return files.filter((f) => f.folder === activeFolder);
-  }, [project.files, activeFolder]);
+    const q = fileSearch.trim().toLowerCase();
+    return files.filter((f) => {
+      if (activeFolder !== 'All' && f.folder !== activeFolder) return false;
+      if (q) {
+        return (
+          f.filename.toLowerCase().includes(q) ||
+          f.description.toLowerCase().includes(q) ||
+          f.folder.toLowerCase().includes(q)
+        );
+      }
+      return true;
+    });
+  }, [project.files, activeFolder, fileSearch]);
 
   const activeDoc: ProjectDoc | undefined = project.docs.find((d) => d.id === selectedId) || project.docs[0];
   const author = activeDoc ? userMap.get(activeDoc.authorId) : undefined;
@@ -331,23 +368,35 @@ export function ProjectDocsTab({
             </div>
           )}
 
-          {/* Folder Filter Pills */}
-          <div className="flex flex-wrap gap-1.5">
-            {(['All', ...FOLDERS] as const).map((f) => (
-              <button
-                key={f}
-                type="button"
-                aria-pressed={activeFolder === f}
-                onClick={() => setActiveFolder(f)}
-                className={`px-3 py-1.5 rounded-lg text-xs font-medium border ${
-                  activeFolder === f
-                    ? 'bg-indigo-600 text-white border-indigo-600'
-                    : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300'
-                }`}
-              >
-                {f}
-              </button>
-            ))}
+          {/* Folder Filter Pills + Vault Search */}
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap gap-1.5">
+              {(['All', ...FOLDERS] as const).map((f) => (
+                <button
+                  key={f}
+                  type="button"
+                  aria-pressed={activeFolder === f}
+                  onClick={() => setActiveFolder(f)}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-medium border ${
+                    activeFolder === f
+                      ? 'bg-indigo-600 text-white border-indigo-600'
+                      : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300'
+                  }`}
+                >
+                  {f}
+                </button>
+              ))}
+            </div>
+            <div className="relative">
+              <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" aria-hidden="true" />
+              <input
+                aria-label="Search uploaded files"
+                value={fileSearch}
+                onChange={(e) => setFileSearch(e.target.value)}
+                placeholder="Search files..."
+                className="pl-8 pr-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs w-48"
+              />
+            </div>
           </div>
 
           {/* File List */}
@@ -361,6 +410,8 @@ export function ProjectDocsTab({
                 {filteredFiles.map((f) => {
                   const uploader = userMap.get(f.uploadedBy);
                   const linkedReq = f.linkedRequirementId ? reqMap.get(f.linkedRequirementId) : undefined;
+                  const status: DocumentApprovalStatus = f.status || 'draft';
+                  const approver = f.approvedBy ? userMap.get(f.approvedBy) : undefined;
                   return (
                     <div key={f.id} className="p-4 flex flex-wrap items-center justify-between gap-3 text-xs">
                       <div className="min-w-0 flex-1 space-y-1">
@@ -368,6 +419,9 @@ export function ProjectDocsTab({
                           <span className="font-semibold text-sm text-slate-900 dark:text-white truncate">{f.filename}</span>
                           <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-indigo-50 dark:bg-indigo-500/15 text-indigo-600 dark:text-indigo-300 font-bold">
                             v{f.version}
+                          </span>
+                          <span className={`text-[10px] font-semibold px-2 py-0.5 rounded-full uppercase ${DOC_STATUS_BADGE[status]}`}>
+                            {status.replace('_', ' ')}
                           </span>
                           <span className="text-[10px] px-2 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300">
                             {f.folder}
@@ -381,17 +435,54 @@ export function ProjectDocsTab({
                         {f.description && <div className="text-slate-500">{f.description}</div>}
                         <div className="text-[11px] text-slate-400">
                           {(f.size / 1024).toFixed(1)} KB • Uploaded by {uploader?.name || 'Unknown'} {formatRelativeTime(f.uploadedAt)}
+                          {approver && f.approvedAt ? ` • ${status === 'approved' ? 'Approved' : 'Reviewed'} by ${approver.name}` : ''}
                         </div>
                       </div>
-                      <div className="flex items-center gap-2 shrink-0">
+                      <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                        {canInlinePreview(f.mimeType) && (
+                          <button
+                            type="button"
+                            onClick={() => setPreviewFile(f)}
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 font-semibold"
+                          >
+                            <Eye className="w-3.5 h-3.5" /> Preview
+                          </button>
+                        )}
                         <a
-                          href={f.url}
+                          href={`${f.url}?download=1`}
                           target="_blank"
                           rel="noopener noreferrer"
-                          className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 font-semibold"
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 font-semibold"
                         >
-                          <Download className="w-3.5 h-3.5" /> Open / Download
+                          <Download className="w-3.5 h-3.5" /> Download
                         </a>
+                        {perms.canEditDocs && onUpdateProjectFile && status === 'draft' && (
+                          <button
+                            type="button"
+                            onClick={() => void onUpdateProjectFile(f.id, { status: 'in_review' })}
+                            className="px-2.5 py-1.5 rounded-lg bg-amber-50 dark:bg-amber-500/15 text-amber-700 dark:text-amber-300 font-semibold"
+                          >
+                            Submit Review
+                          </button>
+                        )}
+                        {perms.canApproveRequirements && onUpdateProjectFile && status !== 'approved' && (
+                          <button
+                            type="button"
+                            onClick={() => void onUpdateProjectFile(f.id, { status: 'approved' })}
+                            className="px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-semibold"
+                          >
+                            Approve
+                          </button>
+                        )}
+                        {perms.canApproveRequirements && onUpdateProjectFile && status === 'in_review' && (
+                          <button
+                            type="button"
+                            onClick={() => void onUpdateProjectFile(f.id, { status: 'rejected' })}
+                            className="px-2.5 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white font-semibold"
+                          >
+                            Reject
+                          </button>
+                        )}
                         {perms.canEditDocs && onDeleteProjectFile && (
                           <button
                             type="button"
@@ -409,6 +500,64 @@ export function ProjectDocsTab({
               </div>
             )}
           </div>
+
+          {/* Inline File Preview Modal */}
+          {previewFile && (
+            <div
+              role="dialog"
+              aria-modal="true"
+              aria-label={`Preview ${previewFile.filename}`}
+              className="fixed inset-0 z-50 bg-slate-950/70 backdrop-blur-xs flex items-center justify-center p-4"
+              onClick={() => setPreviewFile(null)}
+            >
+              <div
+                className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl max-w-4xl w-full p-4 space-y-3 shadow-2xl"
+                onClick={(e) => e.stopPropagation()}
+              >
+                <div className="flex items-center justify-between gap-2 pb-2 border-b border-slate-200 dark:border-slate-800">
+                  <div className="min-w-0">
+                    <div className="text-sm font-bold truncate">{previewFile.filename}</div>
+                    <div className="text-[11px] text-slate-400">
+                      v{previewFile.version} • {previewFile.folder} • {previewFile.mimeType}
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <a
+                      href={`${previewFile.url}?download=1`}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-semibold"
+                    >
+                      <Download className="w-3.5 h-3.5" /> Download
+                    </a>
+                    <button
+                      type="button"
+                      aria-label="Close preview"
+                      onClick={() => setPreviewFile(null)}
+                      className="p-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800"
+                    >
+                      <X className="w-4 h-4" />
+                    </button>
+                  </div>
+                </div>
+                <div className="max-h-[75vh] overflow-auto">
+                  {previewFile.mimeType.startsWith('image/') ? (
+                    <img src={previewFile.url} alt={previewFile.filename} className="max-h-[70vh] mx-auto rounded-lg" />
+                  ) : previewFile.mimeType.startsWith('audio/') ? (
+                    <audio controls src={previewFile.url} className="w-full my-6" />
+                  ) : previewFile.mimeType.startsWith('video/') ? (
+                    <video controls src={previewFile.url} className="w-full max-h-[70vh] rounded-lg" />
+                  ) : (
+                    <iframe
+                      src={previewFile.url}
+                      title={previewFile.filename}
+                      className="w-full h-[70vh] rounded-lg border border-slate-200 dark:border-slate-700 bg-white"
+                    />
+                  )}
+                </div>
+              </div>
+            </div>
+          )}
         </div>
       ) : (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">

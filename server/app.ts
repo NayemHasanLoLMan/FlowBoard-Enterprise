@@ -13,6 +13,7 @@ import { createDefaultColumns } from '../src/data/seed';
 import type {
   AutomationCondition,
   AutomationRule,
+  Deliverable,
   DoraMetrics,
   Expense,
   FileFolder,
@@ -23,6 +24,7 @@ import type {
   ProjectDoc,
   ProjectFile,
   PullRequest,
+  Release,
   Repository,
   Requirement,
   Task,
@@ -36,6 +38,7 @@ import {
   evaluateAutomations,
 } from '../src/utils/automations';
 import { diffCalendarDays, relDate } from '../src/utils/dates';
+import { isDoneColumnId } from '../src/utils/financials';
 import { hasDependencyCycle } from '../src/utils/scheduling';
 import {
   clearSessionCookie,
@@ -51,7 +54,7 @@ import { FlowBoardDB, OptimisticLockError } from './db';
 import { createEmailTransport } from './email';
 import { buildMeetingIcs, buildWorkspaceIcs } from './ics';
 import { runReminderSweep } from './reminders';
-import { LocalDiskStorage } from './storage';
+import { LocalDiskStorage, validateUploadedFile } from './storage';
 
 interface AuthenticatedRequest extends Request {
   user?: User;
@@ -63,6 +66,7 @@ export interface ServerOptions {
   dbPath?: string;
   uploadsDir?: string;
   allowDemoLogin?: boolean;
+  allowPublicRegistration?: boolean;
   serveStaticDir?: string;
   enableReminderTimer?: boolean;
 }
@@ -158,7 +162,11 @@ function computeRealDora(repo: Repository): DoraMetrics | null {
 export function createServerApp(options: ServerOptions = {}) {
   const dbPath = options.dbPath ?? path.resolve(process.cwd(), 'data', 'flowboard.db');
   const uploadsDir = options.uploadsDir ?? path.resolve(process.cwd(), 'data', 'uploads');
-  const allowDemoLogin = options.allowDemoLogin ?? process.env.ALLOW_DEMO_LOGIN !== 'false';
+  const isProd = process.env.NODE_ENV === 'production';
+  const allowDemoLogin =
+    options.allowDemoLogin ?? (isProd ? process.env.ALLOW_DEMO_LOGIN === 'true' : process.env.ALLOW_DEMO_LOGIN !== 'false');
+  const allowPublicRegistration =
+    options.allowPublicRegistration ?? process.env.ALLOW_PUBLIC_REGISTRATION === 'true';
 
   const storage = new LocalDiskStorage(uploadsDir);
   const emailTransport = createEmailTransport();
@@ -254,8 +262,9 @@ export function createServerApp(options: ServerOptions = {}) {
           imgSrc: ["'self'", 'data:', 'blob:'],
           mediaSrc: ["'self'", 'blob:', 'data:'],
           connectSrc: ["'self'", 'ws:', 'wss:'],
+          frameSrc: ["'self'"],
           objectSrc: ["'none'"],
-          frameAncestors: ["'none'"],
+          frameAncestors: ["'self'"],
         },
       },
       crossOriginEmbedderPolicy: false,
@@ -434,7 +443,7 @@ export function createServerApp(options: ServerOptions = {}) {
           color: u.color,
         }))
       : [];
-    res.json({ allowDemoLogin, demoUsers });
+    res.json({ allowDemoLogin, allowPublicRegistration, demoUsers });
   });
 
   // --- Auth Routes ---
@@ -466,6 +475,10 @@ export function createServerApp(options: ServerOptions = {}) {
   });
 
   app.post('/api/v1/auth/register', authRateLimiter, (req, res) => {
+    if (!allowPublicRegistration) {
+      res.status(403).json({ error: 'Registration is invitation-only. Ask a workspace admin for an invite token.' });
+      return;
+    }
     const parsed = z.object({
       name: z.string().trim().min(2).max(80),
       email: z.string().email(),
@@ -480,14 +493,13 @@ export function createServerApp(options: ServerOptions = {}) {
       res.status(409).json({ error: 'An account with this email already exists' });
       return;
     }
-    const projects = db.getProjects();
     const { user: created } = db.createUser({
       name: parsed.data.name,
       email: parsed.data.email,
       password: parsed.data.password,
       role: 'dev',
       title: parsed.data.title || 'Team Member',
-      projectIds: projects.slice(0, 1).map((p) => p.id),
+      projectIds: [],
     });
     const { token } = db.createSession(created.id, getClientIp(req), req.headers['user-agent'] || '');
     setSessionCookie(res, token);
@@ -973,6 +985,145 @@ export function createServerApp(options: ServerOptions = {}) {
     res.json({ workspace: buildSanitizedWorkspace(req.user!) });
   });
 
+  app.post('/api/v1/projects/:projectId/columns', requireAuth, requirePerm('canEditProject'), (req: AuthenticatedRequest, res) => {
+    const project = getAuthorizedProject(req, res);
+    if (!project) return;
+    const parsed = z.object({
+      name: z.string().trim().min(1).max(40),
+      category: z.enum(['backlog', 'todo', 'in_progress', 'review', 'done']).default('in_progress'),
+      color: z.string().regex(/^#[0-9a-fA-F]{6}$/).default('#0C66E4'),
+      wipLimit: z.number().int().min(0).max(50).default(0),
+    }).safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Column name is required' });
+      return;
+    }
+    const newCol = {
+      id: `${project.id}-col-${Date.now()}`,
+      name: parsed.data.name,
+      category: parsed.data.category,
+      color: parsed.data.color,
+      position: project.columns.length,
+      wipLimit: parsed.data.wipLimit,
+    };
+    const saved = saveProjectWithLock(req, res, { ...project, columns: [...project.columns, newCol] });
+    if (!saved) return;
+    notifyWorkspaceUpdated(req.user!.id, 'column_created', project.id);
+    res.status(201).json({ column: newCol, workspace: buildSanitizedWorkspace(req.user!) });
+  });
+
+  app.delete('/api/v1/projects/:projectId/columns/:colId', requireAuth, requirePerm('canEditProject'), (req: AuthenticatedRequest, res) => {
+    const project = getAuthorizedProject(req, res);
+    if (!project) return;
+    const colId = String(req.params.colId);
+    if (project.columns.length <= 2) {
+      res.status(400).json({ error: 'A board must keep at least 2 columns' });
+      return;
+    }
+    if (project.tasks.some((t) => t.columnId === colId)) {
+      res.status(400).json({ error: 'Move tasks out of this column before deleting it' });
+      return;
+    }
+    const saved = saveProjectWithLock(req, res, {
+      ...project,
+      columns: project.columns.filter((c) => c.id !== colId).map((c, idx) => ({ ...c, position: idx })),
+    });
+    if (!saved) return;
+    notifyWorkspaceUpdated(req.user!.id, 'column_deleted', project.id);
+    res.json({ workspace: buildSanitizedWorkspace(req.user!) });
+  });
+
+  // --- Releases / Fix Versions CRUD (Jira Releases) ---
+  app.post('/api/v1/projects/:projectId/releases', requireAuth, requirePerm('canManageSprints'), (req: AuthenticatedRequest, res) => {
+    const project = getAuthorizedProject(req, res);
+    if (!project) return;
+    const parsed = z.object({
+      name: z.string().trim().min(1).max(60),
+      description: z.string().trim().max(500).default(''),
+      startDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+      releaseDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+    }).safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Release version name and valid YYYY-MM-DD release date are required' });
+      return;
+    }
+    const release: Release = {
+      id: `rel-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+      name: parsed.data.name,
+      description: parsed.data.description,
+      startDate: parsed.data.startDate,
+      releaseDate: parsed.data.releaseDate,
+      status: 'unreleased',
+      createdAt: new Date().toISOString(),
+    };
+    const saved = saveProjectWithLock(req, res, { ...project, releases: [release, ...(project.releases || [])] });
+    if (!saved) return;
+    db.appendAudit({
+      userId: req.user!.id,
+      action: 'created release version',
+      target: release.name,
+      project: project.name,
+      projectId: project.id,
+      category: 'project',
+    });
+    notifyWorkspaceUpdated(req.user!.id, 'release_created', project.id);
+    res.status(201).json({ release, workspace: buildSanitizedWorkspace(req.user!) });
+  });
+
+  app.patch('/api/v1/projects/:projectId/releases/:releaseId', requireAuth, requirePerm('canManageSprints'), (req: AuthenticatedRequest, res) => {
+    const project = getAuthorizedProject(req, res);
+    if (!project) return;
+    const releaseId = String(req.params.releaseId);
+    const existing = (project.releases || []).find((r) => r.id === releaseId);
+    if (!existing) {
+      res.status(404).json({ error: 'Release not found' });
+      return;
+    }
+    const parsed = z.object({
+      name: z.string().trim().min(1).max(60).optional(),
+      description: z.string().trim().max(500).optional(),
+      startDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+      releaseDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+      status: z.enum(['unreleased', 'released', 'archived']).optional(),
+    }).safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Invalid release update' });
+      return;
+    }
+    const updated: Release = { ...existing, ...parsed.data };
+    const saved = saveProjectWithLock(req, res, {
+      ...project,
+      releases: (project.releases || []).map((r) => (r.id === releaseId ? updated : r)),
+    });
+    if (!saved) return;
+    if (parsed.data.status && parsed.data.status !== existing.status) {
+      db.appendAudit({
+        userId: req.user!.id,
+        action: `marked release ${parsed.data.status}`,
+        target: updated.name,
+        project: project.name,
+        projectId: project.id,
+        category: 'project',
+      });
+    }
+    notifyWorkspaceUpdated(req.user!.id, 'release_updated', project.id);
+    res.json({ release: updated, workspace: buildSanitizedWorkspace(req.user!) });
+  });
+
+  app.delete('/api/v1/projects/:projectId/releases/:releaseId', requireAuth, requirePerm('canEditProject'), (req: AuthenticatedRequest, res) => {
+    const project = getAuthorizedProject(req, res);
+    if (!project) return;
+    const releaseId = String(req.params.releaseId);
+    const saved = saveProjectWithLock(req, res, {
+      ...project,
+      releases: (project.releases || []).filter((r) => r.id !== releaseId),
+      tasks: project.tasks.map((t) => (t.fixVersionId === releaseId ? { ...t, fixVersionId: undefined } : t)),
+    });
+    if (!saved) return;
+    notifyWorkspaceUpdated(req.user!.id, 'release_deleted', project.id);
+    res.json({ workspace: buildSanitizedWorkspace(req.user!) });
+  });
+
   app.post('/api/v1/projects/:projectId/sprints', requireAuth, requirePerm('canManageSprints'), (req: AuthenticatedRequest, res) => {
     const project = getAuthorizedProject(req, res);
     if (!project) return;
@@ -1139,6 +1290,125 @@ export function createServerApp(options: ServerOptions = {}) {
     });
     if (!saved) return;
     notifyWorkspaceUpdated(req.user!.id, 'milestone_deleted', project.id);
+    res.json({ workspace: buildSanitizedWorkspace(req.user!) });
+  });
+
+  // --- Deliverables CRUD & Approval Workflow ---
+  app.post('/api/v1/projects/:projectId/deliverables', requireAuth, requirePerm('canEditTasks'), (req: AuthenticatedRequest, res) => {
+    const project = getAuthorizedProject(req, res);
+    if (!project) return;
+    const parsed = z.object({
+      name: z.string().trim().min(2).max(160),
+      description: z.string().trim().max(1500).default(''),
+      ownerId: z.string().min(1).optional(),
+      dueDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+      requirementId: z.string().optional(),
+      taskId: z.string().optional(),
+      fileId: z.string().optional(),
+      evidence: z.string().trim().max(1000).optional(),
+    }).safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Deliverable name and valid YYYY-MM-DD due date are required' });
+      return;
+    }
+    const deliverable: Deliverable = {
+      id: `del-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+      name: parsed.data.name,
+      description: parsed.data.description,
+      ownerId: parsed.data.ownerId || req.user!.id,
+      dueDate: parsed.data.dueDate,
+      status: 'pending',
+      requirementId: parsed.data.requirementId || undefined,
+      taskId: parsed.data.taskId || undefined,
+      fileId: parsed.data.fileId || undefined,
+      evidence: parsed.data.evidence || undefined,
+      createdAt: new Date().toISOString(),
+    };
+    const saved = saveProjectWithLock(req, res, {
+      ...project,
+      deliverables: [deliverable, ...(project.deliverables || [])],
+    });
+    if (!saved) return;
+    db.appendAudit({
+      userId: req.user!.id,
+      action: 'created deliverable',
+      target: deliverable.name,
+      project: project.name,
+      projectId: project.id,
+      category: 'project',
+    });
+    notifyWorkspaceUpdated(req.user!.id, 'deliverable_created', project.id);
+    res.status(201).json({ deliverable, workspace: buildSanitizedWorkspace(req.user!) });
+  });
+
+  app.patch('/api/v1/projects/:projectId/deliverables/:delId', requireAuth, requirePerm('canEditTasks'), (req: AuthenticatedRequest, res) => {
+    const project = getAuthorizedProject(req, res);
+    if (!project) return;
+    const delId = String(req.params.delId);
+    const existing = (project.deliverables || []).find((d) => d.id === delId);
+    if (!existing) {
+      res.status(404).json({ error: 'Deliverable not found' });
+      return;
+    }
+    const parsed = z.object({
+      name: z.string().trim().min(2).max(160).optional(),
+      description: z.string().trim().max(1500).optional(),
+      ownerId: z.string().min(1).optional(),
+      dueDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+      status: z.enum(['pending', 'in_review', 'approved', 'rejected']).optional(),
+      requirementId: z.string().nullable().optional(),
+      taskId: z.string().nullable().optional(),
+      fileId: z.string().nullable().optional(),
+      evidence: z.string().trim().max(1000).optional(),
+    }).safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Invalid deliverable update' });
+      return;
+    }
+    if ((parsed.data.status === 'approved' || parsed.data.status === 'rejected') && !req.perms!.canApproveRequirements) {
+      res.status(403).json({ error: 'Only Admin or PM can approve or reject deliverables' });
+      return;
+    }
+    const nowIso = new Date().toISOString();
+    const updatedDel: Deliverable = {
+      ...existing,
+      ...parsed.data,
+      requirementId: parsed.data.requirementId === null ? undefined : (parsed.data.requirementId ?? existing.requirementId),
+      taskId: parsed.data.taskId === null ? undefined : (parsed.data.taskId ?? existing.taskId),
+      fileId: parsed.data.fileId === null ? undefined : (parsed.data.fileId ?? existing.fileId),
+      ...(parsed.data.status === 'approved' || parsed.data.status === 'rejected'
+        ? { approvedBy: req.user!.id, approvedAt: nowIso }
+        : {}),
+    };
+    const saved = saveProjectWithLock(req, res, {
+      ...project,
+      deliverables: (project.deliverables || []).map((d) => (d.id === delId ? updatedDel : d)),
+    });
+    if (!saved) return;
+    if (parsed.data.status && parsed.data.status !== existing.status) {
+      db.appendAudit({
+        userId: req.user!.id,
+        action: `marked deliverable ${parsed.data.status}`,
+        target: existing.name,
+        project: project.name,
+        projectId: project.id,
+        category: 'project',
+      });
+    }
+    notifyWorkspaceUpdated(req.user!.id, 'deliverable_updated', project.id);
+    res.json({ deliverable: updatedDel, workspace: buildSanitizedWorkspace(req.user!) });
+  });
+
+  app.delete('/api/v1/projects/:projectId/deliverables/:delId', requireAuth, requirePerm('canEditProject'), (req: AuthenticatedRequest, res) => {
+    const project = getAuthorizedProject(req, res);
+    if (!project) return;
+    const delId = String(req.params.delId);
+    const saved = saveProjectWithLock(req, res, {
+      ...project,
+      deliverables: (project.deliverables || []).filter((d) => d.id !== delId),
+    });
+    if (!saved) return;
+    notifyWorkspaceUpdated(req.user!.id, 'deliverable_deleted', project.id);
     res.json({ workspace: buildSanitizedWorkspace(req.user!) });
   });
 
@@ -1364,9 +1634,18 @@ export function createServerApp(options: ServerOptions = {}) {
     vaultUpload.single('file'),
     (req: AuthenticatedRequest, res) => {
       const project = getAuthorizedProject(req, res);
-      if (!project) return;
+      if (!project) {
+        if (req.file) storage.remove(req.file.path);
+        return;
+      }
       if (!req.file) {
         res.status(400).json({ error: 'File upload is required' });
+        return;
+      }
+      const checked = validateUploadedFile(req.file.path, req.file.originalname, 'any');
+      if (!checked.ok) {
+        storage.remove(req.file.path);
+        res.status(400).json({ error: checked.error });
         return;
       }
       const allowedFolders = new Set<FileFolder>(['Requirements', 'Design', 'Contracts', 'Meeting Packs', 'Other']);
@@ -1387,13 +1666,14 @@ export function createServerApp(options: ServerOptions = {}) {
         id,
         folder,
         filename: req.file.originalname,
-        mimeType: req.file.mimetype,
+        mimeType: checked.detectedMime,
         size: req.file.size,
         version: nextVersion,
         description,
         url: `/api/v1/files/${id}`,
         uploadedBy: req.user!.id,
         uploadedAt: nowIso,
+        status: 'draft',
         linkedRequirementId,
         linkedMeetingId,
       };
@@ -1405,7 +1685,7 @@ export function createServerApp(options: ServerOptions = {}) {
         entityId: folder,
         filename: req.file.originalname,
         storedPath: req.file.path,
-        mimeType: req.file.mimetype,
+        mimeType: checked.detectedMime,
         size: req.file.size,
         uploadedBy: req.user!.id,
         uploadedAt: nowIso,
@@ -1433,6 +1713,66 @@ export function createServerApp(options: ServerOptions = {}) {
       res.status(201).json({ file: projectFile, workspace: buildSanitizedWorkspace(req.user!) });
     }
   );
+
+  app.patch('/api/v1/projects/:projectId/files/:fileId', requireAuth, requirePerm('canEditDocs'), (req: AuthenticatedRequest, res) => {
+    const project = getAuthorizedProject(req, res);
+    if (!project) return;
+    const fileId = String(req.params.fileId);
+    const existing = (project.files || []).find((f) => f.id === fileId);
+    if (!existing) {
+      res.status(404).json({ error: 'Project file not found' });
+      return;
+    }
+    const parsed = z.object({
+      status: z.enum(['draft', 'in_review', 'approved', 'rejected']).optional(),
+      description: z.string().trim().max(300).optional(),
+      folder: z.enum(['Requirements', 'Design', 'Contracts', 'Meeting Packs', 'Other']).optional(),
+    }).safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Invalid file update' });
+      return;
+    }
+    if ((parsed.data.status === 'approved' || parsed.data.status === 'rejected') && !req.perms!.canApproveRequirements) {
+      res.status(403).json({ error: 'Only Admin or PM can approve or reject documents' });
+      return;
+    }
+    const nowIso = new Date().toISOString();
+    const updatedFile: ProjectFile = {
+      ...existing,
+      ...parsed.data,
+      ...(parsed.data.status === 'approved' || parsed.data.status === 'rejected'
+        ? { approvedBy: req.user!.id, approvedAt: nowIso }
+        : {}),
+    };
+    const saved = saveProjectWithLock(req, res, {
+      ...project,
+      files: (project.files || []).map((f) => (f.id === fileId ? updatedFile : f)),
+    });
+    if (!saved) return;
+    if (parsed.data.status && parsed.data.status !== existing.status) {
+      if (existing.uploadedBy !== req.user!.id) {
+        db.addNotification({
+          userId: existing.uploadedBy,
+          type: 'approval',
+          title: `Document ${parsed.data.status}: ${existing.filename}`,
+          body: `${req.user!.name} marked "${existing.filename}" as ${parsed.data.status} in ${project.name}.`,
+          projectId: project.id,
+          targetTab: 'docs',
+          targetEntityId: existing.id,
+        });
+      }
+      db.appendAudit({
+        userId: req.user!.id,
+        action: `marked document ${parsed.data.status}`,
+        target: `${existing.filename} (v${existing.version})`,
+        project: project.name,
+        projectId: project.id,
+        category: 'doc',
+      });
+    }
+    notifyWorkspaceUpdated(req.user!.id, 'file_updated', project.id);
+    res.json({ file: updatedFile, workspace: buildSanitizedWorkspace(req.user!) });
+  });
 
   app.delete('/api/v1/projects/:projectId/files/:fileId', requireAuth, requirePerm('canEditDocs'), (req: AuthenticatedRequest, res) => {
     const project = getAuthorizedProject(req, res);
@@ -1464,10 +1804,16 @@ export function createServerApp(options: ServerOptions = {}) {
       res.status(403).json({ error: 'Forbidden' });
       return;
     }
-    storage.streamToResponse(res, rec.storedPath, rec.filename, rec.mimeType);
+    const forceDownload = req.query.download === '1' || req.query.download === 'true';
+    storage.streamToResponse(res, rec.storedPath, rec.filename, rec.mimeType, forceDownload);
   };
   app.get('/api/v1/files/:fileId', requireAuth, serveStoredFile);
   app.get('/api/v1/attachments/:attId', requireAuth, serveStoredFile);
+
+  const issueLinkSchema = z.object({
+    type: z.enum(['blocks', 'is_blocked_by', 'relates_to', 'duplicates']),
+    taskKey: z.string().trim().min(1).max(30),
+  });
 
   // --- Tasks (Strict Zod Allowlist on PATCH!) ---
   const createTaskSchema = z.object({
@@ -1478,6 +1824,8 @@ export function createServerApp(options: ServerOptions = {}) {
     epicId: z.string().optional(),
     sprintId: z.string().optional(),
     requirementId: z.string().optional(),
+    fixVersionId: z.string().optional(),
+    reporterId: z.string().optional(),
     priority: z.enum(['urgent', 'high', 'medium', 'low']).default('medium'),
     assigneeId: z.string().min(1),
     startDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
@@ -1485,6 +1833,7 @@ export function createServerApp(options: ServerOptions = {}) {
     storyPoints: z.number().int().min(0).max(100).default(3),
     estimateHours: z.number().min(0).max(1000).optional(),
     tags: z.array(z.string().trim().min(1).max(30)).default([]),
+    linkedIssues: z.array(issueLinkSchema).default([]),
   });
 
   const patchTaskSchema = z
@@ -1496,6 +1845,8 @@ export function createServerApp(options: ServerOptions = {}) {
       epicId: z.string().nullable().optional(),
       sprintId: z.string().nullable().optional(),
       requirementId: z.string().nullable().optional(),
+      fixVersionId: z.string().nullable().optional(),
+      reporterId: z.string().nullable().optional(),
       priority: z.enum(['urgent', 'high', 'medium', 'low']).optional(),
       assigneeId: z.string().min(1).optional(),
       startDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
@@ -1504,6 +1855,7 @@ export function createServerApp(options: ServerOptions = {}) {
       estimateHours: z.number().min(0).max(1000).optional(),
       tags: z.array(z.string().trim().min(1).max(30)).optional(),
       blockedBy: z.array(z.string().trim().min(1)).optional(),
+      linkedIssues: z.array(issueLinkSchema).optional(),
       subtasks: z.array(z.object({ id: z.string(), text: z.string().min(1), done: z.boolean() })).optional(),
       watchers: z.array(z.string()).optional(),
       customFields: z.record(z.string(), z.string()).optional(),
@@ -1535,6 +1887,8 @@ export function createServerApp(options: ServerOptions = {}) {
       key,
       position: 0,
       ...parsed.data,
+      reporterId: parsed.data.reporterId || req.user!.id,
+      completedAt: isDoneColumnId(project, parsed.data.columnId) ? relDate(0) : undefined,
       blockedBy: [],
       watchers: [req.user!.id, parsed.data.assigneeId].filter((v, i, a) => a.indexOf(v) === i),
       customFields: {},
@@ -1619,12 +1973,18 @@ export function createServerApp(options: ServerOptions = {}) {
       }
     }
 
+    const nextColId = patch.columnId ?? existing.columnId;
+    const wasDone = isDoneColumnId(project, existing.columnId);
+    const isNowDone = isDoneColumnId(project, nextColId);
     const merged: Task = {
       ...existing,
       ...patch,
+      completedAt: isNowDone ? (existing.completedAt || relDate(0)) : wasDone ? undefined : existing.completedAt,
       epicId: patch.epicId === null ? undefined : (patch.epicId ?? existing.epicId),
       sprintId: patch.sprintId === null ? undefined : (patch.sprintId ?? existing.sprintId),
       requirementId: patch.requirementId === null ? undefined : (patch.requirementId ?? existing.requirementId),
+      fixVersionId: patch.fixVersionId === null ? undefined : (patch.fixVersionId ?? existing.fixVersionId),
+      reporterId: patch.reporterId === null ? undefined : (patch.reporterId ?? existing.reporterId),
       id: existing.id,
       key: existing.key,
     };
@@ -1681,9 +2041,11 @@ export function createServerApp(options: ServerOptions = {}) {
 
     const colTasks = project.tasks.filter((t) => t.columnId === targetCol.id && t.id !== taskId).sort((a, b) => a.position - b.position);
     const insertAt = Math.min(parsed.data.position ?? colTasks.length, colTasks.length);
+    const movedToDone = targetCol.category === 'done';
     const movedTask: Task = {
       ...task,
       columnId: targetCol.id,
+      completedAt: movedToDone ? (task.completedAt || relDate(0)) : undefined,
       activity: [
         {
           id: `act-${Date.now()}`,
@@ -1751,7 +2113,14 @@ export function createServerApp(options: ServerOptions = {}) {
         nextTasks = project.tasks.filter((t) => !idSet.has(t.id));
         break;
       case 'move':
-        if (parsed.data.value) nextTasks = project.tasks.map((t) => (idSet.has(t.id) ? { ...t, columnId: parsed.data.value! } : t));
+        if (parsed.data.value) {
+          const movingToDone = isDoneColumnId(project, parsed.data.value);
+          nextTasks = project.tasks.map((t) =>
+            idSet.has(t.id)
+              ? { ...t, columnId: parsed.data.value!, completedAt: movingToDone ? (t.completedAt || relDate(0)) : undefined }
+              : t
+          );
+        }
         break;
       case 'priority':
         if (parsed.data.value) nextTasks = project.tasks.map((t) => (idSet.has(t.id) ? { ...t, priority: parsed.data.value as Task['priority'] } : t));
@@ -1804,6 +2173,52 @@ export function createServerApp(options: ServerOptions = {}) {
     res.json({ ok: true, workspace: buildSanitizedWorkspace(req.user!) });
   });
 
+  app.post('/api/v1/projects/:projectId/tasks/:taskId/clone', requireAuth, requirePerm('canEditTasks'), (req: AuthenticatedRequest, res) => {
+    const project = getAuthorizedProject(req, res);
+    if (!project) return;
+    const taskId = String(req.params.taskId);
+    const source = project.tasks.find((t) => t.id === taskId);
+    if (!source) {
+      res.status(404).json({ error: 'Task not found' });
+      return;
+    }
+    const key = `${project.key}-${project.nextSeq}`;
+    const todoCol = project.columns.find((c) => c.category === 'todo') ?? project.columns[0];
+    const nowIso = new Date().toISOString();
+    const cloned: Task = {
+      ...source,
+      id: `t-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+      key,
+      columnId: todoCol.id,
+      position: 0,
+      title: `CLONE - ${source.title}`,
+      reporterId: req.user!.id,
+      completedAt: undefined,
+      subtasks: source.subtasks.map((s, idx) => ({ id: `sub-${Date.now()}-${idx}`, text: s.text, done: false })),
+      timeLogs: [],
+      comments: [],
+      attachments: [],
+      linkedIssues: [{ type: 'relates_to', taskKey: source.key }],
+      activity: [{ id: `act-${Date.now()}`, userId: req.user!.id, text: `Cloned from ${source.key}`, createdAt: nowIso }],
+    };
+    const saved = saveProjectWithLock(req, res, {
+      ...project,
+      nextSeq: project.nextSeq + 1,
+      tasks: [cloned, ...project.tasks.map((t) => (t.columnId === cloned.columnId ? { ...t, position: t.position + 1 } : t))],
+    });
+    if (!saved) return;
+    db.appendAudit({
+      userId: req.user!.id,
+      action: 'cloned task',
+      target: `${source.key} → ${cloned.key}`,
+      project: project.name,
+      projectId: project.id,
+      category: 'task',
+    });
+    notifyWorkspaceUpdated(req.user!.id, 'task_cloned', project.id);
+    res.status(201).json({ task: cloned, workspace: buildSanitizedWorkspace(req.user!) });
+  });
+
   // --- Comments, Time Logs, Task Attachments ---
   app.post('/api/v1/projects/:projectId/tasks/:taskId/comments', requireAuth, requirePerm('canComment'), (req: AuthenticatedRequest, res) => {
     const project = getAuthorizedProject(req, res);
@@ -1828,6 +2243,7 @@ export function createServerApp(options: ServerOptions = {}) {
 
     const allUsers = db.getUsers();
     for (const u of allUsers) {
+      if (u.status !== 'active' || !userCanAccessProject(u, project.id)) continue;
       const firstName = u.name.split(' ')[0].toLowerCase();
       if (text.toLowerCase().includes(`@${firstName}`) && u.id !== req.user!.id) {
         db.addNotification({
@@ -1910,11 +2326,21 @@ export function createServerApp(options: ServerOptions = {}) {
     taskUpload.single('file'),
     (req: AuthenticatedRequest, res) => {
       const project = getAuthorizedProject(req, res);
-      if (!project) return;
+      if (!project) {
+        if (req.file) storage.remove(req.file.path);
+        return;
+      }
       const taskId = String(req.params.taskId);
       const task = project.tasks.find((t) => t.id === taskId);
       if (!task || !req.file) {
+        if (req.file) storage.remove(req.file.path);
         res.status(400).json({ error: 'Task and file upload are required' });
+        return;
+      }
+      const checked = validateUploadedFile(req.file.path, req.file.originalname, 'any');
+      if (!checked.ok) {
+        storage.remove(req.file.path);
+        res.status(400).json({ error: checked.error });
         return;
       }
       const id = `att-${Date.now()}-${crypto.randomBytes(4).toString('hex')}`;
@@ -1922,7 +2348,7 @@ export function createServerApp(options: ServerOptions = {}) {
       const attachment = {
         id,
         filename: req.file.originalname,
-        mimeType: req.file.mimetype,
+        mimeType: checked.detectedMime,
         size: req.file.size,
         url: `/api/v1/attachments/${id}`,
         uploadedBy: req.user!.id,
@@ -1935,7 +2361,7 @@ export function createServerApp(options: ServerOptions = {}) {
         entityId: task.id,
         filename: req.file.originalname,
         storedPath: req.file.path,
-        mimeType: req.file.mimetype,
+        mimeType: checked.detectedMime,
         size: req.file.size,
         uploadedBy: req.user!.id,
         uploadedAt: nowIso,
@@ -2160,7 +2586,15 @@ export function createServerApp(options: ServerOptions = {}) {
     const saved = saveProjectWithLock(req, res, { ...project, expenses: [newExp, ...project.expenses] });
     if (!saved) return;
 
-    const approvers = db.getUsers().filter((u) => (u.role === 'admin' || u.role === 'pm') && u.id !== req.user!.id);
+    const approvers = db
+      .getUsers()
+      .filter(
+        (u) =>
+          u.status === 'active' &&
+          (u.role === 'admin' || u.role === 'pm') &&
+          u.id !== req.user!.id &&
+          userCanAccessProject(u, project.id)
+      );
     for (const appr of approvers) {
       db.addNotification({
         userId: appr.id,
@@ -2191,7 +2625,15 @@ export function createServerApp(options: ServerOptions = {}) {
       res.status(400).json({ error: 'Invalid expense decision' });
       return;
     }
-    const otherApprovers = db.getUsers().filter((u) => (u.role === 'admin' || u.role === 'pm') && u.id !== exp.submittedBy && u.status === 'active');
+    const otherApprovers = db
+      .getUsers()
+      .filter(
+        (u) =>
+          u.status === 'active' &&
+          (u.role === 'admin' || u.role === 'pm') &&
+          u.id !== exp.submittedBy &&
+          userCanAccessProject(u, project.id)
+      );
     if (exp.submittedBy === req.user!.id && otherApprovers.length > 0 && parsed.data.status === 'Approved') {
       res.status(403).json({ error: 'Separation of duties: another Admin or PM must approve an expense you submitted.' });
       return;
@@ -2255,8 +2697,11 @@ export function createServerApp(options: ServerOptions = {}) {
     const saved = saveProjectWithLock(req, res, { ...project, meetings: [meeting, ...project.meetings] });
     if (!saved) return;
 
+    const usersById = new Map(db.getUsers().map((u) => [u.id, u]));
     for (const uid of attendeeIds) {
       if (uid === req.user!.id) continue;
+      const member = usersById.get(uid);
+      if (!member || member.status !== 'active' || !userCanAccessProject(member, project.id)) continue;
       db.addNotification({
         userId: uid,
         type: 'meeting',
@@ -2320,16 +2765,21 @@ export function createServerApp(options: ServerOptions = {}) {
     vaultUpload.single('recording'),
     (req: AuthenticatedRequest, res) => {
       const project = getAuthorizedProject(req, res);
-      if (!project) return;
+      if (!project) {
+        if (req.file) storage.remove(req.file.path);
+        return;
+      }
       const meetingId = String(req.params.meetingId);
       const meeting = project.meetings.find((m) => m.id === meetingId);
       if (!meeting || !req.file) {
+        if (req.file) storage.remove(req.file.path);
         res.status(400).json({ error: 'Meeting and audio/video recording file are required' });
         return;
       }
-      if (!req.file.mimetype.startsWith('audio/') && !req.file.mimetype.startsWith('video/')) {
+      const checked = validateUploadedFile(req.file.path, req.file.originalname, 'media');
+      if (!checked.ok) {
         storage.remove(req.file.path);
-        res.status(400).json({ error: 'Only audio/* or video/* recording files are accepted' });
+        res.status(400).json({ error: checked.error });
         return;
       }
       const id = `rec-${Date.now()}-${crypto.randomBytes(4).toString('hex')}`;
@@ -2341,7 +2791,7 @@ export function createServerApp(options: ServerOptions = {}) {
         entityId: meetingId,
         filename: req.file.originalname,
         storedPath: req.file.path,
-        mimeType: req.file.mimetype,
+        mimeType: checked.detectedMime,
         size: req.file.size,
         uploadedBy: req.user!.id,
         uploadedAt: nowIso,
@@ -2351,7 +2801,7 @@ export function createServerApp(options: ServerOptions = {}) {
         ...project,
         meetings: project.meetings.map((m) =>
           m.id === meetingId
-            ? { ...m, status: 'Recorded' as const, audioUrl: `/api/v1/files/${id}`, mediaMimeType: req.file!.mimetype }
+            ? { ...m, status: 'Recorded' as const, audioUrl: `/api/v1/files/${id}`, mediaMimeType: checked.detectedMime }
             : m
         ),
       });
@@ -2652,8 +3102,8 @@ export function createServerApp(options: ServerOptions = {}) {
       const userObj = (prObj.user || {}) as { login?: string; email?: string };
       const resolved = resolveAuthor(userObj.email, userObj.login);
       const merged = Boolean(prObj.merged);
-      const state = String(prObj.state || 'open');
-      const status: PullRequest['status'] = merged ? 'Merged' : state === 'closed' ? 'Open' : 'Open';
+      const state = String(prObj.state || 'open').toLowerCase();
+      const status: PullRequest['status'] = merged ? 'Merged' : state === 'closed' ? 'Closed' : 'Open';
       const linkedTask = extractTaskKey(`${title} ${branch}`, project.key);
 
       const exists = nextProject.repo.prs.some((p) => p.number === num);

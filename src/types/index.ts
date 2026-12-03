@@ -16,6 +16,8 @@ export type ProjectTabId =
   | 'sprints'
   | 'board'
   | 'timeline'
+  | 'releases'
+  | 'reports'
   | 'issues'
   | 'docs'
   | 'resources'
@@ -28,7 +30,9 @@ export type IssueType = 'Bug' | 'Risk' | 'Security' | 'Blocker';
 export type IssueSeverity = 'critical' | 'high' | 'medium' | 'low';
 export type IssueStatus = 'Open' | 'Investigating' | 'Mitigated' | 'Resolved';
 export type ExpenseStatus = 'Pending' | 'Approved' | 'Rejected';
-export type PRStatus = 'Open' | 'Review Needed' | 'Merged';
+export type PRStatus = 'Open' | 'Review Needed' | 'Merged' | 'Closed';
+export type DocumentApprovalStatus = 'draft' | 'in_review' | 'approved' | 'rejected';
+export type DeliverableStatus = 'pending' | 'in_review' | 'approved' | 'rejected';
 export type TimeLogStatus = 'submitted' | 'approved' | 'rejected';
 
 export type RequirementType = 'functional' | 'non_functional' | 'constraint';
@@ -169,6 +173,25 @@ export interface Sprint {
   status: 'planned' | 'active' | 'completed';
 }
 
+export type ReleaseStatus = 'unreleased' | 'released' | 'archived';
+
+export interface Release {
+  id: string;
+  name: string;
+  description: string;
+  startDate?: string;
+  releaseDate: string;
+  status: ReleaseStatus;
+  createdAt: string;
+}
+
+export type IssueLinkType = 'blocks' | 'is_blocked_by' | 'relates_to' | 'duplicates';
+
+export interface IssueLink {
+  type: IssueLinkType;
+  taskKey: string;
+}
+
 export interface Epic {
   id: string;
   name: string;
@@ -215,8 +238,27 @@ export interface ProjectFile {
   url: string;
   uploadedBy: string;
   uploadedAt: string;
+  status?: DocumentApprovalStatus;
+  approvedBy?: string;
+  approvedAt?: string;
   linkedRequirementId?: string;
   linkedMeetingId?: string;
+}
+
+export interface Deliverable {
+  id: string;
+  name: string;
+  description: string;
+  ownerId: string;
+  dueDate: string;
+  status: DeliverableStatus;
+  requirementId?: string;
+  taskId?: string;
+  fileId?: string;
+  evidence?: string;
+  approvedBy?: string;
+  approvedAt?: string;
+  createdAt: string;
 }
 
 export interface Milestone {
@@ -277,16 +319,21 @@ export interface Task {
   epicId?: string;
   sprintId?: string;
   requirementId?: string;
+  fixVersionId?: string;
+  reporterId?: string;
   title: string;
   description: string;
   priority: PriorityId;
   assigneeId: string;
   startDate: string;
   dueDate: string;
+  /** YYYY-MM-DD date the task entered a Done column (used for historical sprint burndown) */
+  completedAt?: string;
   storyPoints: number;
   estimateHours?: number;
   tags: string[];
   blockedBy: string[];
+  linkedIssues?: IssueLink[];
   watchers: string[];
   customFields: Record<string, string>;
   subtasks: Subtask[];
@@ -516,9 +563,11 @@ export interface Project {
   savedViews: SavedBoardView[];
   epics: Epic[];
   sprints: Sprint[];
+  releases?: Release[];
   requirements: Requirement[];
   files: ProjectFile[];
   milestones: Milestone[];
+  deliverables?: Deliverable[];
   tasks: Task[];
   issues: Issue[];
   docs: ProjectDoc[];

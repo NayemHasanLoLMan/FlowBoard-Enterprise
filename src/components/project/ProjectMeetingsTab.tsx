@@ -49,11 +49,13 @@ export function ProjectMeetingsTab({
   onConvertActionItem,
   onOpenTask,
 }: ProjectMeetingsTabProps) {
-  const [selectedId, setSelectedId] = useState<string | null>(focusedId || project.meetings[0]?.id || null);
+  const [selectedId, setSelectedId] = useState<string | null>(
+    focusedId && focusedId !== '__new__' ? focusedId : project.meetings[0]?.id || null
+  );
   const [playbackRate, setPlaybackRate] = useState(1);
   const [uploadingMedia, setUploadingMedia] = useState(false);
 
-  const [showCreate, setShowCreate] = useState(false);
+  const [showCreate, setShowCreate] = useState(focusedId === '__new__' && perms.canManageMeetings);
   const [newTitle, setNewTitle] = useState('');
   const [newDate, setNewDate] = useState(() => relDate(1));
   const [newTime, setNewTime] = useState('14:00');

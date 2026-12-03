@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import fs from 'node:fs';
 import http from 'node:http';
 import { Socket } from 'node:net';
 import os from 'node:os';
@@ -7,7 +8,8 @@ import type { Express } from 'express';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createServerApp } from './app';
 import { DEFAULT_SEED_PASSWORD } from './db';
-import { buildSafeContentDisposition } from './storage';
+import { formatIcsDateTime } from './ics';
+import { buildSafeContentDisposition, LocalDiskStorage, validateUploadedFile } from './storage';
 
 interface InjectResponse {
   status: number;
@@ -415,5 +417,208 @@ describe('FlowBoard Enterprise Backend API & RBAC Integration Suite', () => {
     const icsRes = await injectRequest(app, { method: 'GET', url: '/api/v1/calendar.ics', headers: { Cookie: admin.cookie } });
     expect(icsRes.status).toBe(200);
     expect(String(icsRes.body.raw || '')).toContain('BEGIN:VCALENDAR');
+  });
+
+  it('enforces invite-only registration, viewer user-directory masking, ICS timezones, magic-byte validation, closed PRs, completedAt, and deliverables', async () => {
+    const admin = await loginAs('alex@flowboard.io');
+    const dev = await loginAs('marcus@flowboard.io');
+    const viewer = await loginAs('elena@clientcorp.com');
+
+    // 1. Public registration is disabled by default (403)
+    const regBlocked = await injectRequest(app, {
+      method: 'POST',
+      url: '/api/v1/auth/register',
+      body: { name: 'Random User', email: 'random@example.com', password: 'StrongPassword!1' },
+    });
+    expect(regBlocked.status).toBe(403);
+
+    // 2. Client Viewer cannot see other users' emails, departments, or unauthorized project IDs
+    const viewerWsRes = await injectRequest(app, {
+      method: 'GET',
+      url: '/api/v1/workspace',
+      headers: { Cookie: viewer.cookie },
+    });
+    expect(viewerWsRes.status).toBe(200);
+    const viewerUsers = viewerWsRes.body.users as Array<{ id: string; email: string; department: string; projectIds: string[] }>;
+    const otherUsers = viewerUsers.filter((u) => u.email !== 'elena@clientcorp.com');
+    expect(otherUsers.length).toBeGreaterThan(0);
+    expect(otherUsers.every((u) => u.email === '' && u.department === '' && !u.projectIds.includes('p2'))).toBe(true);
+
+    // 3. ICS timezone conversion: 10:00 Asia/Dhaka (UTC+6) -> 04:00 UTC
+    expect(formatIcsDateTime('2026-06-15', '10:00', 0, 'Asia/Dhaka')).toBe('20260615T040000Z');
+    expect(formatIcsDateTime('2026-06-15', '10:00', 3600, 'Asia/Dhaka')).toBe('20260615T050000Z');
+
+    // 4. Upload magic-byte validation & strict directory containment
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'fb-sec-'));
+    try {
+      const pdfFile = path.join(tmpDir, 'spec.pdf');
+      fs.writeFileSync(pdfFile, Buffer.from('%PDF-1.7\n%valid'));
+      const pdfCheck = validateUploadedFile(pdfFile, 'spec.pdf', 'any');
+      expect(pdfCheck.ok).toBe(true);
+      if (pdfCheck.ok) expect(pdfCheck.detectedMime).toBe('application/pdf');
+
+      const xssFile = path.join(tmpDir, 'notes.txt');
+      fs.writeFileSync(xssFile, '<html><script>alert(1)</script></html>');
+      expect(validateUploadedFile(xssFile, 'notes.txt', 'any').ok).toBe(false);
+
+      const exeFile = path.join(tmpDir, 'fake.pdf');
+      fs.writeFileSync(exeFile, Buffer.from([0x4d, 0x5a, 0x90, 0x00]));
+      expect(validateUploadedFile(exeFile, 'fake.pdf', 'any').ok).toBe(false);
+
+      const storage = new LocalDiskStorage(tmpDir);
+      const siblingDir = `${tmpDir}_evil`;
+      fs.mkdirSync(siblingDir, { recursive: true });
+      const siblingFile = path.join(siblingDir, 'secret.txt');
+      fs.writeFileSync(siblingFile, 'nope');
+      expect(storage.exists(siblingFile)).toBe(false);
+      fs.rmSync(siblingDir, { recursive: true, force: true });
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+
+    // 5. GitHub webhook closed-but-unmerged PR maps to "Closed" (not "Open")
+    const secret = 'super-secret-gh-token-2026';
+    const closedPrPayload = {
+      action: 'closed',
+      pull_request: {
+        number: 777,
+        title: 'Abandoned spike PR',
+        state: 'closed',
+        merged: false,
+        head: { ref: 'spike/test' },
+        user: { login: 'marcus' },
+      },
+    };
+    const sig = `sha256=${crypto.createHmac('sha256', secret).update(JSON.stringify(closedPrPayload)).digest('hex')}`;
+    const whRes = await injectRequest(app, {
+      method: 'POST',
+      url: '/api/v1/webhooks/git/p1',
+      headers: { 'X-GitHub-Event': 'pull_request', 'X-Hub-Signature-256': sig },
+      body: closedPrPayload,
+    });
+    expect(whRes.status).toBe(200);
+    const wsAfterPr = await injectRequest(app, { method: 'GET', url: '/api/v1/workspace', headers: { Cookie: admin.cookie } });
+    const p1Prs = (wsAfterPr.body.projects as Array<{ id: string; repo: { prs: Array<{ number: number; status: string }> } }>).find(
+      (p) => p.id === 'p1'
+    )!.repo.prs;
+    expect(p1Prs.find((pr) => pr.number === 777)?.status).toBe('Closed');
+
+    // 6. Task completedAt recorded when moved to Done and cleared when reopened
+    const moveDone = await injectRequest(app, {
+      method: 'POST',
+      url: '/api/v1/projects/p1/tasks/t1/move',
+      headers: { Cookie: dev.cookie },
+      body: { targetColId: 'p1-done' },
+    });
+    expect(moveDone.status).toBe(200);
+    const p1AfterDone = (moveDone.body.workspace as { projects: Array<{ id: string; tasks: Array<{ id: string; completedAt?: string }> }> }).projects.find(
+      (p) => p.id === 'p1'
+    )!;
+    expect(p1AfterDone.tasks.find((t) => t.id === 't1')?.completedAt).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+
+    const moveBack = await injectRequest(app, {
+      method: 'POST',
+      url: '/api/v1/projects/p1/tasks/t1/move',
+      headers: { Cookie: dev.cookie },
+      body: { targetColId: 'p1-todo' },
+    });
+    expect(moveBack.status).toBe(200);
+    const p1Reopened = (moveBack.body.workspace as { projects: Array<{ id: string; tasks: Array<{ id: string; completedAt?: string }> }> }).projects.find(
+      (p) => p.id === 'p1'
+    )!;
+    expect(p1Reopened.tasks.find((t) => t.id === 't1')?.completedAt).toBeUndefined();
+
+    // 7. Deliverables lifecycle: Dev creates, Dev blocked from approving (403), Admin approves (200)
+    const delCreate = await injectRequest(app, {
+      method: 'POST',
+      url: '/api/v1/projects/p1/deliverables',
+      headers: { Cookie: dev.cookie },
+      body: { name: 'Production Runbook v1', dueDate: '2026-07-01', evidence: 'Verified in staging' },
+    });
+    expect(delCreate.status).toBe(201);
+    const delId = (delCreate.body.deliverable as { id: string }).id;
+
+    const devApproveDel = await injectRequest(app, {
+      method: 'PATCH',
+      url: `/api/v1/projects/p1/deliverables/${delId}`,
+      headers: { Cookie: dev.cookie },
+      body: { status: 'approved' },
+    });
+    expect(devApproveDel.status).toBe(403);
+
+    const adminApproveDel = await injectRequest(app, {
+      method: 'PATCH',
+      url: `/api/v1/projects/p1/deliverables/${delId}`,
+      headers: { Cookie: admin.cookie },
+      body: { status: 'approved' },
+    });
+    expect(adminApproveDel.status).toBe(200);
+    expect((adminApproveDel.body.deliverable as { status: string }).status).toBe('approved');
+  });
+
+  it('supports Jira Releases, inline board column CRUD, Fix Versions, typed issue links, and Clone Issue', async () => {
+    const admin = await loginAs('alex@flowboard.io');
+    const dev = await loginAs('marcus@flowboard.io');
+
+    // 1. Create Release version + link task to fixVersionId + mark Released
+    const relRes = await injectRequest(app, {
+      method: 'POST',
+      url: '/api/v1/projects/p1/releases',
+      headers: { Cookie: admin.cookie },
+      body: { name: 'v2.1.0', description: 'Jira parity release', releaseDate: '2026-07-15' },
+    });
+    expect(relRes.status).toBe(201);
+    const releaseId = (relRes.body.release as { id: string }).id;
+
+    const patchTask = await injectRequest(app, {
+      method: 'PATCH',
+      url: '/api/v1/projects/p1/tasks/t1',
+      headers: { Cookie: dev.cookie },
+      body: {
+        fixVersionId: releaseId,
+        linkedIssues: [{ type: 'relates_to', taskKey: 'FLW-102' }],
+      },
+    });
+    expect(patchTask.status).toBe(200);
+    const patchedTask = patchTask.body.task as { fixVersionId?: string; linkedIssues?: Array<{ taskKey: string }> };
+    expect(patchedTask.fixVersionId).toBe(releaseId);
+    expect(patchedTask.linkedIssues?.[0]?.taskKey).toBe('FLW-102');
+
+    const releaseShip = await injectRequest(app, {
+      method: 'PATCH',
+      url: `/api/v1/projects/p1/releases/${releaseId}`,
+      headers: { Cookie: admin.cookie },
+      body: { status: 'released' },
+    });
+    expect(releaseShip.status).toBe(200);
+    expect((releaseShip.body.release as { status: string }).status).toBe('released');
+
+    // 2. Clone Issue generates new key and relates_to link
+    const cloneRes = await injectRequest(app, {
+      method: 'POST',
+      url: '/api/v1/projects/p1/tasks/t1/clone',
+      headers: { Cookie: dev.cookie },
+    });
+    expect(cloneRes.status).toBe(201);
+    const cloned = cloneRes.body.task as { title: string; linkedIssues?: Array<{ type: string; taskKey: string }> };
+    expect(cloned.title.startsWith('CLONE - ')).toBe(true);
+    expect(cloned.linkedIssues?.[0]?.type).toBe('relates_to');
+
+    // 3. Inline add & delete empty board column
+    const colCreate = await injectRequest(app, {
+      method: 'POST',
+      url: '/api/v1/projects/p1/columns',
+      headers: { Cookie: admin.cookie },
+      body: { name: 'QA Verification', category: 'review' },
+    });
+    expect(colCreate.status).toBe(201);
+    const colId = (colCreate.body.column as { id: string }).id;
+
+    const colDelete = await injectRequest(app, {
+      method: 'DELETE',
+      url: `/api/v1/projects/p1/columns/${colId}`,
+      headers: { Cookie: admin.cookie },
+    });
+    expect(colDelete.status).toBe(200);
   });
 });

@@ -345,6 +345,8 @@ export function ProjectRepoTab({
                 const prBadge =
                   pr.status === 'Merged'
                     ? 'bg-purple-100 text-purple-700 dark:bg-purple-500/20 dark:text-purple-300'
+                    : pr.status === 'Closed'
+                    ? 'bg-rose-100 text-rose-700 dark:bg-rose-500/20 dark:text-rose-300'
                     : pr.status === 'Review Needed'
                     ? 'bg-amber-100 text-amber-700 dark:bg-amber-500/20 dark:text-amber-300'
                     : 'bg-emerald-100 text-emerald-700 dark:bg-emerald-500/20 dark:text-emerald-300';
@@ -375,7 +377,7 @@ export function ProjectRepoTab({
                       <span className={`text-[10px] font-semibold px-2 py-0.5 rounded-full ${prBadge}`}>
                         {pr.status}
                       </span>
-                      {pr.status !== 'Merged' && perms.canMergePR && (
+                      {pr.status !== 'Merged' && pr.status !== 'Closed' && perms.canMergePR && (
                         <button
                           type="button"
                           onClick={() => void onMergePR(pr.id)}

@@ -32,10 +32,12 @@ import {
   X,
 } from 'lucide-react';
 import { PRIORITY_META } from '../../constants/rbac';
-import type { BoardColumn, BoardSubView, Permissions, Project, SwimlaneMode, Task, User } from '../../types';
-import { formatDateShort, isOverdue } from '../../utils/dates';
+import type { BoardColumn, BoardSubView, ColumnCategory, Permissions, PriorityId, Project, SwimlaneMode, Task, User } from '../../types';
+import { formatDateShort, isOverdue, relDate } from '../../utils/dates';
 import { isDoneColumnId } from '../../utils/financials';
+import { matchesJql, parseJql } from '../../utils/jql';
 import { isTaskActivelyBlocked } from '../../utils/scheduling';
+import { IssueTypeIcon, PriorityIcon, StatusLozenge } from '../common/JiraPrimitives';
 
 interface SortableCardProps {
   task: Task;
@@ -73,25 +75,33 @@ function SortableTaskCard({
   const activeBlocked = isTaskActivelyBlocked(project, task);
   const doneSubs = task.subtasks.filter((s) => s.done).length;
   const epic = task.epicId ? project.epics.find((e) => e.id === task.epicId) : undefined;
+  const release = task.fixVersionId ? (project.releases || []).find((r) => r.id === task.fixVersionId) : undefined;
 
   return (
     <div
       ref={setNodeRef}
       style={style}
-      className={`group bg-white dark:bg-slate-900 border rounded-xl p-3 shadow-xs hover:shadow-md transition-all ${
+      className={`group bg-white dark:bg-[#22272B] border rounded-[3px] p-2.5 shadow-2xs hover:bg-slate-50/70 dark:hover:bg-[#282E33] transition-all ${
         selected
-          ? 'border-indigo-500 ring-2 ring-indigo-500/20'
-          : 'border-slate-200/80 dark:border-slate-800 hover:border-indigo-400'
+          ? 'border-[#0C66E4] ring-2 ring-[#0C66E4]/25'
+          : 'border-[#DCDFE4] dark:border-[#38414A] hover:border-[#85B8FF]'
       }`}
     >
-      <div className="flex items-center justify-between gap-2 mb-1.5">
-        <div className="flex items-center gap-1.5">
+      <div className="flex items-start justify-between gap-1.5 mb-2">
+        <button
+          type="button"
+          onClick={() => onOpen(task.id)}
+          className="flex-1 text-left text-[13px] font-medium text-[#172B4D] dark:text-[#B6C2CF] leading-snug hover:text-[#0C66E4] dark:hover:text-[#579DFF] focus:outline-none focus:underline"
+        >
+          {task.title}
+        </button>
+        <div className="flex items-center gap-0.5 shrink-0">
           <input
             type="checkbox"
             checked={selected}
             onChange={() => onToggleSelect(task.id)}
             aria-label={`Select ${task.key}`}
-            className="w-3.5 h-3.5 rounded accent-indigo-600 cursor-pointer"
+            className="w-3.5 h-3.5 rounded-[2px] accent-[#0C66E4] cursor-pointer opacity-60 group-hover:opacity-100"
           />
           {canDrag && (
             <button
@@ -104,73 +114,69 @@ function SortableTaskCard({
               <GripVertical className="w-3.5 h-3.5" aria-hidden="true" />
             </button>
           )}
-          <span className="text-[11px] font-mono text-slate-400">{task.key}</span>
         </div>
-        <span className={`text-[10px] font-semibold px-1.5 py-0.5 rounded border ${PRIORITY_META[task.priority].badge}`}>
-          {PRIORITY_META[task.priority].label}
-        </span>
       </div>
 
-      <button
-        type="button"
-        onClick={() => onOpen(task.id)}
-        className="w-full text-left text-xs font-semibold text-slate-900 dark:text-slate-100 leading-snug mb-2 hover:text-indigo-600 dark:hover:text-indigo-400 focus:outline-none focus:underline"
-      >
-        {task.title}
-      </button>
-
-      {epic && (
-        <div className="mb-2">
-          <span
-            className="inline-flex items-center gap-1 text-[10px] font-semibold px-1.5 py-0.5 rounded-md text-white"
-            style={{ backgroundColor: epic.color }}
-          >
-            {epic.name}
-          </span>
-        </div>
-      )}
-
-      {(task.tags.length > 0 || activeBlocked) && (
+      {(epic || release || activeBlocked || task.tags.length > 0) && (
         <div className="flex flex-wrap gap-1 mb-2.5">
+          {epic && (
+            <span
+              className="inline-flex items-center text-[10px] font-bold uppercase tracking-wide px-1.5 py-0.5 rounded-[3px] text-white"
+              style={{ backgroundColor: epic.color }}
+            >
+              {epic.name}
+            </span>
+          )}
+          {release && (
+            <span className="inline-flex items-center text-[10px] font-mono font-semibold px-1.5 py-0.5 rounded-[3px] bg-[#E9F2FF] dark:bg-[#1C2B41] text-[#0055CC] dark:text-[#579DFF]">
+              {release.name}
+            </span>
+          )}
           {activeBlocked && (
-            <span className="inline-flex items-center gap-1 text-[10px] font-semibold px-1.5 py-0.5 rounded bg-rose-50 dark:bg-rose-500/15 text-rose-600 dark:text-rose-300 border border-rose-200 dark:border-rose-500/30">
+            <span className="inline-flex items-center gap-1 text-[10px] font-bold uppercase px-1.5 py-0.5 rounded-[3px] bg-rose-50 dark:bg-rose-500/15 text-rose-700 dark:text-rose-300 border border-rose-200 dark:border-rose-500/30">
               <AlertTriangle className="w-2.5 h-2.5" aria-hidden="true" />
               Blocked
             </span>
           )}
-          {task.tags.map((tag) => (
-            <span key={tag} className="text-[10px] px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300">
+          {task.tags.slice(0, 2).map((tag) => (
+            <span key={tag} className="text-[10px] font-medium px-1.5 py-0.5 rounded-[3px] bg-[#F1F2F4] dark:bg-[#2C333A] text-[#44546F] dark:text-[#9FADBC]">
               {tag}
             </span>
           ))}
         </div>
       )}
 
-      <div className="flex items-center justify-between pt-2 border-t border-slate-100 dark:border-slate-800 text-[11px] text-slate-400">
-        <div className="flex items-center gap-2">
-          <span className={overdue ? 'text-rose-500 font-semibold' : ''}>{formatDateShort(task.dueDate)}</span>
+      {/* Classic Jira Card Footer */}
+      <div className="flex items-center justify-between pt-1.5 text-[11px] text-slate-400">
+        <div className="flex items-center gap-1.5 min-w-0">
+          <IssueTypeIcon type={task.issueType} className="w-3 h-3" />
+          <span className="font-mono font-semibold text-[11px] text-[#44546F] dark:text-[#8C9BAB]">{task.key}</span>
+          {overdue && (
+            <span className="text-[10px] font-semibold text-rose-600 dark:text-rose-400">{formatDateShort(task.dueDate)}</span>
+          )}
           {task.subtasks.length > 0 && (
-            <span className="flex items-center gap-0.5">
+            <span className="flex items-center gap-0.5" title="Subtasks">
               <CheckSquare className="w-3 h-3" aria-hidden="true" />
               {doneSubs}/{task.subtasks.length}
             </span>
           )}
           {task.comments.length > 0 && (
-            <span className="flex items-center gap-0.5">
+            <span className="flex items-center gap-0.5" title="Comments">
               <MessageSquare className="w-3 h-3" aria-hidden="true" />
               {task.comments.length}
             </span>
           )}
           {task.attachments?.length > 0 && (
-            <span className="flex items-center gap-0.5">
+            <span className="flex items-center gap-0.5" title="Attachments">
               <Paperclip className="w-3 h-3" aria-hidden="true" />
               {task.attachments.length}
             </span>
           )}
         </div>
-        <div className="flex items-center gap-1.5">
-          <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-500">
-            {task.storyPoints}pt
+        <div className="flex items-center gap-1.5 shrink-0">
+          <PriorityIcon priority={task.priority} />
+          <span className="text-[10px] font-bold px-1.5 py-0.2 rounded-full bg-[#DFE1E6] dark:bg-[#2C333A] text-[#172B4D] dark:text-[#B6C2CF]">
+            {task.storyPoints}
           </span>
           <span
             title={assignee?.name || 'Unassigned'}
@@ -196,6 +202,7 @@ interface DroppableColumnProps {
   onOpenTask: (id: string) => void;
   onNewTask: (colId: string) => void;
   onToggleStrictWip?: (col: BoardColumn) => void;
+  onDeleteColumn?: (colId: string) => void;
 }
 
 function DroppableColumn({
@@ -210,6 +217,7 @@ function DroppableColumn({
   onOpenTask,
   onNewTask,
   onToggleStrictWip,
+  onDeleteColumn,
 }: DroppableColumnProps) {
   const { setNodeRef, isOver } = useDroppable({ id: column.id, data: { type: 'column', columnId: column.id } });
   const wipExceeded = column.wipLimit > 0 && totalInColumn > column.wipLimit;
@@ -217,34 +225,35 @@ function DroppableColumn({
   return (
     <div
       ref={setNodeRef}
-      className={`w-76 shrink-0 flex flex-col rounded-2xl border transition-colors ${
+      className={`w-72 shrink-0 flex flex-col rounded-[4px] border transition-colors ${
         isOver
-          ? 'bg-indigo-50/70 dark:bg-indigo-500/10 border-indigo-400'
-          : 'bg-slate-100/70 dark:bg-slate-900/60 border-slate-200/70 dark:border-slate-800'
+          ? 'bg-[#E9F2FF] dark:bg-[#1C2B41] border-[#388BFF]'
+          : 'bg-[#F7F8F9] dark:bg-[#161A1D] border-[#EBECF0] dark:border-[#2C333A]'
       }`}
     >
-      <div className="px-3.5 py-3 flex items-center justify-between border-b border-slate-200/60 dark:border-slate-800">
-        <div className="flex items-center gap-2 min-w-0">
-          <span className="w-2.5 h-2.5 rounded-full shrink-0" style={{ backgroundColor: column.color }} aria-hidden="true" />
-          <span className="text-xs font-bold truncate">{column.name}</span>
+      <div className="px-3 py-2.5 flex items-center justify-between">
+        <div className="flex items-center gap-1.5 min-w-0">
+          <span className="text-[11px] font-bold uppercase tracking-wider text-[#44546F] dark:text-[#9FADBC] truncate">
+            {column.name}
+          </span>
           <span
-            className={`text-[11px] font-mono px-1.5 py-0.5 rounded-md ${
+            className={`text-[11px] font-semibold px-1.5 py-0.2 rounded-full ${
               wipExceeded
                 ? 'bg-rose-100 text-rose-700 dark:bg-rose-500/20 dark:text-rose-300 font-bold'
-                : 'bg-white dark:bg-slate-800 text-slate-500'
+                : 'bg-[#DFE1E6] dark:bg-[#2C333A] text-[#44546F] dark:text-[#9FADBC]'
             }`}
           >
             {tasks.length}
-            {column.wipLimit > 0 ? `/${column.wipLimit}` : ''}
+            {column.wipLimit > 0 ? ` / ${column.wipLimit}` : ''}
           </span>
         </div>
-        <div className="flex items-center gap-1">
+        <div className="flex items-center gap-0.5">
           {perms.canEditProject && column.wipLimit > 0 && onToggleStrictWip && (
             <button
               type="button"
               onClick={() => onToggleStrictWip(column)}
               title={column.wipStrict ? 'Strict WIP enabled (blocks drops)' : 'Soft WIP (warning only)'}
-              className={`text-[10px] font-semibold px-1.5 py-0.5 rounded ${
+              className={`text-[10px] font-semibold px-1.5 py-0.5 rounded-[3px] ${
                 column.wipStrict
                   ? 'bg-rose-100 text-rose-700 dark:bg-rose-500/20 dark:text-rose-300'
                   : 'text-slate-400 hover:bg-white dark:hover:bg-slate-800'
@@ -253,12 +262,23 @@ function DroppableColumn({
               {column.wipStrict ? 'Strict' : 'Soft'}
             </button>
           )}
+          {perms.canEditProject && onDeleteColumn && totalInColumn === 0 && project.columns.length > 2 && (
+            <button
+              type="button"
+              onClick={() => onDeleteColumn(column.id)}
+              aria-label={`Delete empty column ${column.name}`}
+              title="Delete empty column"
+              className="p-1 rounded-[3px] text-slate-400 hover:text-rose-600"
+            >
+              <Trash2 className="w-3 h-3" aria-hidden="true" />
+            </button>
+          )}
           {perms.canEditTasks && (
             <button
               type="button"
               onClick={() => onNewTask(column.id)}
               aria-label={`Add task to ${column.name}`}
-              className="p-1 rounded-lg hover:bg-white dark:hover:bg-slate-800 text-slate-500"
+              className="p-1 rounded-[3px] hover:bg-[#DFE1E6] dark:hover:bg-slate-800 text-slate-500"
             >
               <Plus className="w-3.5 h-3.5" aria-hidden="true" />
             </button>
@@ -289,6 +309,7 @@ function DroppableColumn({
 interface ProjectBoardTabProps {
   project: Project;
   users: User[];
+  currentUserId?: string;
   perms: Permissions;
   boardSubView: BoardSubView;
   setBoardSubView: React.Dispatch<React.SetStateAction<BoardSubView>>;
@@ -300,9 +321,19 @@ interface ProjectBoardTabProps {
   setAssigneeFilter: React.Dispatch<React.SetStateAction<string>>;
   onOpenTask: (taskId: string) => void;
   onNewTask: (colId: string) => void;
+  onQuickCreateTask?: (payload: {
+    title: string;
+    assigneeId: string;
+    dueDate: string;
+    columnId: string;
+    sprintId?: string;
+  }) => Promise<void>;
+  onUpdateTask?: (taskId: string, patch: Record<string, unknown>) => Promise<void>;
   onMoveTask: (taskId: string, targetColId: string, position?: number) => void;
   onBulkAction: (taskIds: string[], action: 'move' | 'priority' | 'assignee' | 'sprint' | 'delete', value?: string) => void;
   onToggleStrictWip: (col: BoardColumn) => void;
+  onCreateColumn?: (payload: { name: string; category: ColumnCategory }) => Promise<void>;
+  onDeleteColumn?: (colId: string) => void;
   onSaveView?: (view: { name: string; sprintFilter: string; priorityFilter: string; assigneeFilter: string; swimlane: SwimlaneMode; searchQuery: string }) => void;
   onDeleteView?: (viewId: string) => void;
 }
@@ -310,6 +341,7 @@ interface ProjectBoardTabProps {
 export function ProjectBoardTab({
   project,
   users,
+  currentUserId,
   perms,
   boardSubView,
   setBoardSubView,
@@ -321,9 +353,13 @@ export function ProjectBoardTab({
   setAssigneeFilter,
   onOpenTask,
   onNewTask,
+  onQuickCreateTask,
+  onUpdateTask,
   onMoveTask,
   onBulkAction,
   onToggleStrictWip,
+  onCreateColumn,
+  onDeleteColumn,
   onSaveView,
   onDeleteView,
 }: ProjectBoardTabProps) {
@@ -335,6 +371,45 @@ export function ProjectBoardTab({
   const [savingViewName, setSavingViewName] = useState('');
   const [showSaveView, setShowSaveView] = useState(false);
 
+  const nonViewers = useMemo(() => users.filter((u) => u.role !== 'viewer'), [users]);
+  const [quickTitle, setQuickTitle] = useState('');
+  const [quickAssignee, setQuickAssignee] = useState(() => nonViewers[0]?.id || '');
+  const [quickDue, setQuickDue] = useState(() => relDate(7));
+  const [quickSaving, setQuickSaving] = useState(false);
+
+  const [showAddCol, setShowAddCol] = useState(false);
+  const [newColName, setNewColName] = useState('');
+  const [newColCategory, setNewColCategory] = useState<ColumnCategory>('in_progress');
+  const parsedJql = useMemo(() => parseJql(searchQuery), [searchQuery]);
+
+  const handleQuickAdd = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!onQuickCreateTask || !quickTitle.trim() || quickSaving) return;
+    const targetAssignee = quickAssignee || nonViewers[0]?.id;
+    if (!targetAssignee) return;
+    const todoCol = project.columns.find((c) => c.category === 'todo') ?? project.columns[0];
+    if (!todoCol) return;
+    const targetSprint =
+      sprintFilter !== 'all' && sprintFilter !== 'backlog'
+        ? sprintFilter
+        : sprintFilter === 'backlog'
+        ? undefined
+        : activeSprint?.id;
+    setQuickSaving(true);
+    try {
+      await onQuickCreateTask({
+        title: quickTitle.trim(),
+        assigneeId: targetAssignee,
+        dueDate: quickDue || relDate(7),
+        columnId: todoCol.id,
+        sprintId: targetSprint,
+      });
+      setQuickTitle('');
+    } finally {
+      setQuickSaving(false);
+    }
+  };
+
   const userMap = useMemo(() => new Map(users.map((u) => [u.id, u])), [users]);
   const sensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 6 } }),
@@ -342,24 +417,17 @@ export function ProjectBoardTab({
   );
 
   const filteredTasks = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
     return project.tasks
       .filter((t) => {
         if (priorityFilter !== 'all' && t.priority !== priorityFilter) return false;
         if (assigneeFilter !== 'all' && t.assigneeId !== assigneeFilter) return false;
         if (sprintFilter === 'backlog' && t.sprintId) return false;
         if (sprintFilter !== 'all' && sprintFilter !== 'backlog' && t.sprintId !== sprintFilter) return false;
-        if (q) {
-          return (
-            t.title.toLowerCase().includes(q) ||
-            t.key.toLowerCase().includes(q) ||
-            (t.tags || []).some((tag) => tag.toLowerCase().includes(q))
-          );
-        }
+        if (!matchesJql(t, parsedJql, project, userMap)) return false;
         return true;
       })
       .sort((a, b) => (a.position ?? 0) - (b.position ?? 0));
-  }, [project.tasks, searchQuery, priorityFilter, assigneeFilter, sprintFilter]);
+  }, [project, userMap, priorityFilter, assigneeFilter, sprintFilter, parsedJql]);
 
   const tasksByColumn = useMemo(() => {
     const map = new Map<string, Task[]>();
@@ -537,19 +605,66 @@ export function ProjectBoardTab({
         )}
       </div>
 
-      {/* Toolbar */}
-      <div className="px-4 lg:px-6 py-3 bg-white dark:bg-slate-900 border-b border-slate-200/80 dark:border-slate-800 flex flex-wrap items-center justify-between gap-3 shrink-0">
+      {/* Jira Board Toolbar: JQL Search + Avatar Facepile + Only My Issues + Filters */}
+      <div className="px-4 lg:px-6 py-2.5 bg-white dark:bg-slate-900 border-b border-slate-200 dark:border-slate-700 flex flex-wrap items-center justify-between gap-2.5 shrink-0">
         <div className="flex flex-wrap items-center gap-2">
           <div className="relative">
             <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" aria-hidden="true" />
             <input
-              aria-label="Filter tasks by title, key, or tag"
+              aria-label="Filter tasks or run JQL query"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Filter tasks..."
-              className="pl-8 pr-3 py-1.5 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 w-44 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+              placeholder='Search or JQL (e.g. type = bug AND priority = high)...'
+              className={`pl-8 pr-3 py-1.5 text-xs rounded-[3px] border bg-white dark:bg-[#1D2125] w-60 sm:w-72 focus:outline-none focus:ring-2 ${
+                parsedJql.error
+                  ? 'border-rose-400 focus:ring-rose-400'
+                  : parsedJql.isQuery
+                  ? 'border-[#0C66E4] focus:ring-[#0C66E4] font-mono'
+                  : 'border-slate-200 dark:border-slate-700 focus:ring-[#0C66E4]'
+              }`}
             />
+            {parsedJql.error && (
+              <div className="absolute left-0 top-full mt-1 z-30 px-2 py-1 rounded-[3px] bg-rose-600 text-white text-[10px] shadow-md whitespace-nowrap">
+                {parsedJql.error}
+              </div>
+            )}
           </div>
+
+          {/* Jira Avatar Facepile Quick-Filter */}
+          <div className="flex items-center -space-x-1.5 pl-1" aria-label="Filter by assignee avatar">
+            {nonViewers.slice(0, 6).map((u) => {
+              const active = assigneeFilter === u.id;
+              return (
+                <button
+                  key={u.id}
+                  type="button"
+                  title={`Filter by ${u.name}`}
+                  aria-pressed={active}
+                  onClick={() => setAssigneeFilter((prev) => (prev === u.id ? 'all' : u.id))}
+                  className={`w-7 h-7 rounded-full ${u.color} text-white text-[10px] font-bold flex items-center justify-center border-2 transition-transform hover:z-10 hover:scale-105 ${
+                    active ? 'border-[#0C66E4] ring-2 ring-[#0C66E4]/40 z-10 scale-105' : 'border-white dark:border-slate-900'
+                  }`}
+                >
+                  {u.initials}
+                </button>
+              );
+            })}
+          </div>
+
+          {currentUserId && (
+            <button
+              type="button"
+              aria-pressed={assigneeFilter === currentUserId}
+              onClick={() => setAssigneeFilter((prev) => (prev === currentUserId ? 'all' : currentUserId))}
+              className={`px-2.5 py-1.5 rounded-[3px] text-xs font-semibold border transition-colors ${
+                assigneeFilter === currentUserId
+                  ? 'bg-[#E9F2FF] dark:bg-[#1C2B41] text-[#0055CC] dark:text-[#579DFF] border-[#85B8FF]'
+                  : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800'
+              }`}
+            >
+              Only My Issues
+            </button>
+          )}
 
           <select
             aria-label="Filter by sprint"
@@ -637,6 +752,47 @@ export function ProjectBoardTab({
           </button>
         </div>
       </div>
+
+      {/* Inline Quick Task Creation Bar (Title -> Assignee -> Deadline -> Save) */}
+      {perms.canEditTasks && onQuickCreateTask && nonViewers.length > 0 && (
+        <form
+          onSubmit={(e) => void handleQuickAdd(e)}
+          className="px-4 lg:px-6 py-2 bg-slate-50/80 dark:bg-slate-900/50 border-b border-slate-200/70 dark:border-slate-800 flex flex-wrap items-center gap-2 text-xs shrink-0"
+        >
+          <Plus className="w-3.5 h-3.5 text-indigo-500 shrink-0" aria-hidden="true" />
+          <input
+            aria-label="Quick add task title"
+            value={quickTitle}
+            onChange={(e) => setQuickTitle(e.target.value)}
+            placeholder="Quick add task — type title and press Enter..."
+            className="flex-1 min-w-[200px] px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs focus:outline-none focus:ring-2 focus:ring-indigo-500"
+          />
+          <select
+            aria-label="Quick task assignee"
+            value={quickAssignee || nonViewers[0]?.id || ''}
+            onChange={(e) => setQuickAssignee(e.target.value)}
+            className="px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs"
+          >
+            {nonViewers.map((u) => (
+              <option key={u.id} value={u.id}>{u.name}</option>
+            ))}
+          </select>
+          <input
+            type="date"
+            aria-label="Quick task due date"
+            value={quickDue}
+            onChange={(e) => setQuickDue(e.target.value)}
+            className="px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs"
+          />
+          <button
+            type="submit"
+            disabled={!quickTitle.trim() || quickSaving}
+            className="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white font-semibold"
+          >
+            {quickSaving ? 'Adding...' : 'Quick Add'}
+          </button>
+        </form>
+      )}
 
       {/* Bulk Action Bar */}
       {selectedIds.size > 0 && perms.canEditTasks && (
@@ -732,9 +888,66 @@ export function ProjectBoardTab({
                         onOpenTask={onOpenTask}
                         onNewTask={onNewTask}
                         onToggleStrictWip={onToggleStrictWip}
+                        onDeleteColumn={onDeleteColumn}
                       />
                     );
                   })}
+
+                  {/* Jira Inline Add Column (+) */}
+                  {swimlane === 'none' && perms.canEditProject && onCreateColumn && (
+                    showAddCol ? (
+                      <form
+                        onSubmit={(e) => {
+                          e.preventDefault();
+                          if (!newColName.trim()) return;
+                          void onCreateColumn({ name: newColName.trim(), category: newColCategory }).then(() => {
+                            setNewColName('');
+                            setShowAddCol(false);
+                          });
+                        }}
+                        className="w-64 shrink-0 p-3 rounded-[4px] bg-[#F7F8F9] dark:bg-[#161A1D] border border-slate-200 dark:border-slate-700 space-y-2 text-xs"
+                      >
+                        <input
+                          required
+                          autoFocus
+                          aria-label="New column name"
+                          value={newColName}
+                          onChange={(e) => setNewColName(e.target.value)}
+                          placeholder="Column name (e.g. QA)..."
+                          className="w-full px-2.5 py-1.5 rounded-[3px] border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
+                        />
+                        <select
+                          aria-label="Column workflow category"
+                          value={newColCategory}
+                          onChange={(e) => setNewColCategory(e.target.value as ColumnCategory)}
+                          className="w-full px-2.5 py-1.5 rounded-[3px] border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
+                        >
+                          <option value="todo">Category: TO DO</option>
+                          <option value="in_progress">Category: IN PROGRESS</option>
+                          <option value="review">Category: IN REVIEW</option>
+                          <option value="done">Category: DONE</option>
+                        </select>
+                        <div className="flex justify-end gap-1.5">
+                          <button type="button" onClick={() => setShowAddCol(false)} className="px-2 py-1 rounded-[3px] text-slate-500">
+                            Cancel
+                          </button>
+                          <button type="submit" className="px-2.5 py-1 rounded-[3px] bg-indigo-600 text-white font-semibold">
+                            Add
+                          </button>
+                        </div>
+                      </form>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => setShowAddCol(true)}
+                        aria-label="Add board column"
+                        className="w-10 h-10 shrink-0 rounded-[4px] bg-[#F7F8F9] dark:bg-[#161A1D] border border-dashed border-slate-300 dark:border-slate-700 hover:border-[#0C66E4] text-slate-500 hover:text-[#0C66E4] flex items-center justify-center"
+                        title="Add Column"
+                      >
+                        <Plus className="w-4 h-4" />
+                      </button>
+                    )
+                  )}
                 </div>
               </div>
             ))}
@@ -793,8 +1006,13 @@ export function ProjectBoardTab({
                             className="rounded accent-indigo-600"
                           />
                         </td>
-                        <td className="py-3 px-3 font-mono text-slate-400">{t.key}</td>
-                        <td className="py-3 px-3">
+                        <td className="py-2.5 px-3">
+                          <div className="flex items-center gap-1.5 font-mono text-[#44546F] dark:text-[#8C9BAB]">
+                            <IssueTypeIcon type={t.issueType} className="w-3 h-3" />
+                            <span>{t.key}</span>
+                          </div>
+                        </td>
+                        <td className="py-2.5 px-3">
                           <button
                             type="button"
                             onClick={() => onOpenTask(t.id)}
@@ -804,27 +1022,98 @@ export function ProjectBoardTab({
                           </button>
                           <div className="flex flex-wrap gap-1 mt-1">
                             {activeBlocked && (
-                              <span className="text-[10px] px-1.5 py-0.2 rounded bg-rose-100 text-rose-700 dark:bg-rose-500/20 dark:text-rose-300 font-semibold">
+                              <span className="text-[10px] px-1.5 py-0.2 rounded-[3px] bg-rose-100 text-rose-700 dark:bg-rose-500/20 dark:text-rose-300 font-semibold">
                                 Blocked
                               </span>
                             )}
                             {t.tags.map((tag) => (
-                              <span key={tag} className="text-[10px] px-1.5 py-0.2 rounded bg-slate-100 dark:bg-slate-800 text-slate-500">
+                              <span key={tag} className="text-[10px] px-1.5 py-0.2 rounded-[3px] bg-slate-100 dark:bg-slate-800 text-slate-500">
                                 {tag}
                               </span>
                             ))}
                           </div>
                         </td>
-                        <td className="py-3 px-3">{col?.name || '—'}</td>
-                        <td className="py-3 px-3">
-                          <span className={`text-[10px] font-semibold px-2 py-0.5 rounded border ${PRIORITY_META[t.priority].badge}`}>
-                            {PRIORITY_META[t.priority].label}
-                          </span>
+                        <td className="py-2.5 px-3">
+                          {perms.canDragTasks ? (
+                            <select
+                              aria-label={`Status for ${t.key}`}
+                              value={t.columnId}
+                              onChange={(e) => onMoveTask(t.id, e.target.value)}
+                              className="px-2 py-1 rounded-[3px] border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-[11px] font-bold uppercase"
+                            >
+                              {project.columns.map((c) => (
+                                <option key={c.id} value={c.id}>{c.name}</option>
+                              ))}
+                            </select>
+                          ) : (
+                            <StatusLozenge category={col?.category || 'todo'} label={col?.name || '—'} />
+                          )}
                         </td>
-                        <td className="py-3 px-3">{assignee?.name || 'Unassigned'}</td>
-                        <td className="py-3 px-3 font-mono">{t.storyPoints}</td>
-                        <td className={`py-3 px-3 ${overdue ? 'text-rose-600 font-semibold' : 'text-slate-500'}`}>
-                          {formatDateShort(t.dueDate)}
+                        <td className="py-2.5 px-3">
+                          {perms.canEditTasks && onUpdateTask ? (
+                            <select
+                              aria-label={`Priority for ${t.key}`}
+                              value={t.priority}
+                              onChange={(e) => void onUpdateTask(t.id, { priority: e.target.value as PriorityId })}
+                              className="px-2 py-1 rounded-[3px] border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-[11px] font-semibold"
+                            >
+                              <option value="urgent">Urgent</option>
+                              <option value="high">High</option>
+                              <option value="medium">Medium</option>
+                              <option value="low">Low</option>
+                            </select>
+                          ) : (
+                            <PriorityIcon priority={t.priority} showLabel />
+                          )}
+                        </td>
+                        <td className="py-2.5 px-3">
+                          {perms.canEditTasks && onUpdateTask ? (
+                            <select
+                              aria-label={`Assignee for ${t.key}`}
+                              value={t.assigneeId}
+                              onChange={(e) => void onUpdateTask(t.id, { assigneeId: e.target.value })}
+                              className="px-2 py-1 rounded-[3px] border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-[11px]"
+                            >
+                              {nonViewers.map((u) => (
+                                <option key={u.id} value={u.id}>{u.name}</option>
+                              ))}
+                            </select>
+                          ) : (
+                            <span>{assignee?.name || 'Unassigned'}</span>
+                          )}
+                        </td>
+                        <td className="py-2.5 px-3 font-mono">
+                          {perms.canEditTasks && onUpdateTask ? (
+                            <input
+                              type="number"
+                              min={0}
+                              max={100}
+                              aria-label={`Story points for ${t.key}`}
+                              defaultValue={t.storyPoints}
+                              onBlur={(e) => {
+                                const pts = Math.max(0, Math.min(100, parseInt(e.target.value, 10) || 0));
+                                if (pts !== t.storyPoints) void onUpdateTask(t.id, { storyPoints: pts });
+                              }}
+                              className="w-12 px-1.5 py-0.5 rounded-[3px] border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-mono text-center"
+                            />
+                          ) : (
+                            t.storyPoints
+                          )}
+                        </td>
+                        <td className={`py-2.5 px-3 ${overdue ? 'text-rose-600 font-semibold' : 'text-slate-500'}`}>
+                          {perms.canEditTasks && onUpdateTask ? (
+                            <input
+                              type="date"
+                              aria-label={`Due date for ${t.key}`}
+                              value={t.dueDate}
+                              onChange={(e) => {
+                                if (e.target.value) void onUpdateTask(t.id, { dueDate: e.target.value });
+                              }}
+                              className="px-1.5 py-0.5 rounded-[3px] border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-[11px]"
+                            />
+                          ) : (
+                            formatDateShort(t.dueDate)
+                          )}
                         </td>
                       </tr>
                     );

@@ -30,6 +30,8 @@ const VALID_TABS = new Set<ProjectTabId>([
   'sprints',
   'board',
   'timeline',
+  'releases',
+  'reports',
   'issues',
   'docs',
   'resources',
@@ -78,6 +80,7 @@ interface WorkspaceContextValue {
   accessibleProjects: Project[];
   activeProject: Project | undefined;
   allowDemoLogin: boolean;
+  allowPublicRegistration: boolean;
   demoUsers: DemoUserPreview[];
   navMode: NavMode;
   setNavMode: React.Dispatch<React.SetStateAction<NavMode>>;
@@ -99,6 +102,7 @@ interface WorkspaceContextValue {
   toggleTheme: () => Promise<void>;
   login: (email: string, password: string) => Promise<boolean>;
   register: (payload: { name: string; email: string; password: string; title?: string }) => Promise<boolean>;
+  acceptInvite: (token: string, password: string) => Promise<boolean>;
   demoLogin: (userId: string) => Promise<void>;
   logout: () => Promise<void>;
   resetDemoData: () => void;
@@ -115,6 +119,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
   const [loading, setLoading] = useState(true);
   const [wsConnected, setWsConnected] = useState(false);
   const [allowDemoLogin, setAllowDemoLogin] = useState(false);
+  const [allowPublicRegistration, setAllowPublicRegistration] = useState(false);
   const [demoUsers, setDemoUsers] = useState<DemoUserPreview[]>([]);
 
   const [navMode, setNavMode] = useState<NavMode>(initialRoute.navMode);
@@ -179,6 +184,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
         if (!active) return;
         if (configRes.status === 'fulfilled') {
           setAllowDemoLogin(configRes.value.allowDemoLogin);
+          setAllowPublicRegistration(Boolean(configRes.value.allowPublicRegistration));
           setDemoUsers(configRes.value.demoUsers);
         }
         if (meRes.status === 'fulfilled') {
@@ -337,6 +343,23 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
     [addToast]
   );
 
+  const acceptInvite = useCallback(
+    async (token: string, password: string): Promise<boolean> => {
+      try {
+        const res = await api.acceptInvite(token, password);
+        setCurrentUser(res.user);
+        setData(res.workspace);
+        setNavMode('today');
+        addToast(`Invitation accepted. Welcome, ${res.user.name}!`, 'success');
+        return true;
+      } catch (err) {
+        addToast(err instanceof Error ? err.message : 'Invite activation failed', 'error');
+        return false;
+      }
+    },
+    [addToast]
+  );
+
   const demoLogin = useCallback(
     async (userId: string) => {
       try {
@@ -417,6 +440,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       accessibleProjects,
       activeProject,
       allowDemoLogin,
+      allowPublicRegistration,
       demoUsers,
       navMode: safeNavMode,
       setNavMode,
@@ -438,6 +462,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       toggleTheme,
       login,
       register,
+      acceptInvite,
       demoLogin,
       logout,
       resetDemoData,
@@ -454,6 +479,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       accessibleProjects,
       activeProject,
       allowDemoLogin,
+      allowPublicRegistration,
       demoUsers,
       safeNavMode,
       activeProjectId,
@@ -469,6 +495,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       toggleTheme,
       login,
       register,
+      acceptInvite,
       demoLogin,
       logout,
       resetDemoData,

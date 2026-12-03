@@ -12,19 +12,133 @@ const SAFE_INLINE_MIMES = new Set([
   'text/plain',
 ]);
 
+const TEXT_EXTENSIONS = new Set(['.txt', '.md', '.csv', '.json', '.log']);
+const OFFICE_ZIP_EXTENSIONS: Record<string, string> = {
+  '.docx': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  '.xlsx': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  '.pptx': 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+  '.zip': 'application/zip',
+};
+
+export interface ValidatedUpload {
+  ok: true;
+  detectedMime: string;
+}
+
+export interface RejectedUpload {
+  ok: false;
+  error: string;
+}
+
+/**
+ * Inspects actual file magic bytes (never trusting client-supplied MIME headers alone)
+ * and blocks active content (HTML, SVG, XML, scripts, binaries).
+ */
+export function validateUploadedFile(
+  filePath: string,
+  filename: string,
+  mode: 'any' | 'media' = 'any'
+): ValidatedUpload | RejectedUpload {
+  let buf: Buffer;
+  try {
+    const fd = fs.openSync(filePath, 'r');
+    try {
+      const slice = Buffer.alloc(512);
+      const bytesRead = fs.readSync(fd, slice, 0, 512, 0);
+      buf = slice.subarray(0, bytesRead);
+    } finally {
+      fs.closeSync(fd);
+    }
+  } catch {
+    return { ok: false, error: 'Unable to read uploaded file' };
+  }
+
+  if (buf.length === 0) {
+    return { ok: false, error: 'Empty files are not allowed' };
+  }
+
+  const ext = path.extname(filename || '').toLowerCase();
+
+  // Reject executable binaries (PE/MZ, ELF, Mach-O, shell shebang)
+  if (
+    (buf.length >= 2 && buf[0] === 0x4d && buf[1] === 0x5a) ||
+    (buf.length >= 4 && buf[0] === 0x7f && buf[1] === 0x45 && buf[2] === 0x4c && buf[3] === 0x46) ||
+    (buf.length >= 2 && buf[0] === 0x23 && buf[1] === 0x21)
+  ) {
+    return { ok: false, error: 'Executable and script files are not allowed' };
+  }
+
+  // Detect known binary signatures
+  let detected: string | null = null;
+  if (buf.length >= 5 && buf.subarray(0, 5).toString('ascii') === '%PDF-') {
+    detected = 'application/pdf';
+  } else if (buf.length >= 8 && buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47) {
+    detected = 'image/png';
+  } else if (buf.length >= 3 && buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) {
+    detected = 'image/jpeg';
+  } else if (buf.length >= 6 && (buf.subarray(0, 6).toString('ascii') === 'GIF87a' || buf.subarray(0, 6).toString('ascii') === 'GIF89a')) {
+    detected = 'image/gif';
+  } else if (buf.length >= 12 && buf.subarray(0, 4).toString('ascii') === 'RIFF' && buf.subarray(8, 12).toString('ascii') === 'WEBP') {
+    detected = 'image/webp';
+  } else if (buf.length >= 12 && buf.subarray(0, 4).toString('ascii') === 'RIFF' && buf.subarray(8, 12).toString('ascii') === 'WAVE') {
+    detected = 'audio/wav';
+  } else if (buf.length >= 4 && buf.subarray(0, 4).toString('ascii') === 'OggS') {
+    detected = 'audio/ogg';
+  } else if (buf.length >= 3 && buf.subarray(0, 3).toString('ascii') === 'ID3') {
+    detected = 'audio/mpeg';
+  } else if (buf.length >= 2 && buf[0] === 0xff && (buf[1] & 0xe0) === 0xe0) {
+    detected = 'audio/mpeg';
+  } else if (buf.length >= 4 && buf[0] === 0x1a && buf[1] === 0x45 && buf[2] === 0xdf && buf[3] === 0xa3) {
+    detected = ext === '.weba' ? 'audio/webm' : 'video/webm';
+  } else if (buf.length >= 12 && buf.subarray(4, 8).toString('ascii') === 'ftyp') {
+    const brand = buf.subarray(8, 12).toString('ascii').toLowerCase();
+    detected = brand.startsWith('m4a') || ext === '.m4a' ? 'audio/mp4' : 'video/mp4';
+  } else if (buf.length >= 4 && buf[0] === 0x50 && buf[1] === 0x4b && (buf[2] === 0x03 || buf[2] === 0x05)) {
+    detected = OFFICE_ZIP_EXTENSIONS[ext] || 'application/zip';
+  }
+
+  if (mode === 'media') {
+    if (!detected || (!detected.startsWith('audio/') && !detected.startsWith('video/'))) {
+      return { ok: false, error: 'Invalid media content. Only verified audio/video recordings (MP3, WAV, OGG, WebM, MP4) are accepted.' };
+    }
+    return { ok: true, detectedMime: detected };
+  }
+
+  if (detected) {
+    return { ok: true, detectedMime: detected };
+  }
+
+  // Plain UTF-8 text formats (block HTML/SVG/XML/script payloads)
+  const hasNull = buf.includes(0x00);
+  if (!hasNull && TEXT_EXTENSIONS.has(ext)) {
+    const headText = buf.toString('utf8').trimStart().toLowerCase();
+    if (/^<(!doctype|html|svg|xml|script|iframe)\b/.test(headText)) {
+      return { ok: false, error: 'HTML, SVG, and script markup files are blocked for security' };
+    }
+    const textMime = ext === '.csv' ? 'text/csv' : ext === '.json' ? 'application/json' : 'text/plain';
+    return { ok: true, detectedMime: textMime };
+  }
+
+  return {
+    ok: false,
+    error: 'Unsupported or unverified file type. Allowed: PDF, PNG, JPG, GIF, WebP, DOCX, XLSX, PPTX, ZIP, MP3, WAV, OGG, MP4, WebM, TXT, MD, CSV, JSON.',
+  };
+}
+
 /**
  * Strips CR/LF and unsafe header characters and produces an RFC 5987 Content-Disposition header.
  * Untrusted HTML/SVG/XML/JS files are ALWAYS forced to `attachment` to prevent stored XSS.
  */
-export function buildSafeContentDisposition(filename: string, mimeType: string): string {
+export function buildSafeContentDisposition(filename: string, mimeType: string, forceDownload = false): string {
   const cleaned = filename.replace(/[\r\n]/g, '').replace(/[\\/]/g, '_').trim() || 'download';
   const asciiFallback = cleaned.replace(/[^\x20-\x7E]/g, '_').replace(/["\\;]/g, '_');
   const encoded = encodeURIComponent(cleaned).replace(/['()*]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`);
 
   const lowerMime = (mimeType || '').toLowerCase().split(';')[0].trim();
   const canInline =
-    SAFE_INLINE_MIMES.has(lowerMime) ||
-    SAFE_INLINE_MIME_PREFIXES.some((prefix) => lowerMime.startsWith(prefix));
+    !forceDownload &&
+    (SAFE_INLINE_MIMES.has(lowerMime) ||
+      SAFE_INLINE_MIME_PREFIXES.some((prefix) => lowerMime.startsWith(prefix)));
 
   const dispositionType = canInline ? 'inline' : 'attachment';
   return `${dispositionType}; filename="${asciiFallback}"; filename*=UTF-8''${encoded}`;
@@ -33,7 +147,7 @@ export function buildSafeContentDisposition(filename: string, mimeType: string):
 export interface StorageProvider {
   exists(storedPath: string): boolean;
   remove(storedPath: string): void;
-  streamToResponse(res: Response, storedPath: string, filename: string, mimeType: string): void;
+  streamToResponse(res: Response, storedPath: string, filename: string, mimeType: string, forceDownload?: boolean): void;
 }
 
 export class LocalDiskStorage implements StorageProvider {
@@ -44,27 +158,38 @@ export class LocalDiskStorage implements StorageProvider {
     fs.mkdirSync(this.baseDir, { recursive: true });
   }
 
-  exists(storedPath: string): boolean {
+  private isInsideBaseDir(storedPath: string): boolean {
     const resolved = path.resolve(storedPath);
-    if (!resolved.startsWith(this.baseDir)) return false;
-    return fs.existsSync(resolved);
+    const rel = path.relative(this.baseDir, resolved);
+    return rel !== '' && !rel.startsWith('..') && !path.isAbsolute(rel);
+  }
+
+  exists(storedPath: string): boolean {
+    if (!this.isInsideBaseDir(storedPath)) return false;
+    return fs.existsSync(path.resolve(storedPath));
   }
 
   remove(storedPath: string): void {
-    const resolved = path.resolve(storedPath);
-    if (resolved.startsWith(this.baseDir) && fs.existsSync(resolved)) {
-      fs.unlinkSync(resolved);
+    if (this.isInsideBaseDir(storedPath)) {
+      const resolved = path.resolve(storedPath);
+      if (fs.existsSync(resolved)) fs.unlinkSync(resolved);
     }
   }
 
-  streamToResponse(res: Response, storedPath: string, filename: string, mimeType: string): void {
+  streamToResponse(
+    res: Response,
+    storedPath: string,
+    filename: string,
+    mimeType: string,
+    forceDownload = false
+  ): void {
     const resolved = path.resolve(storedPath);
-    if (!resolved.startsWith(this.baseDir) || !fs.existsSync(resolved)) {
+    if (!this.isInsideBaseDir(storedPath) || !fs.existsSync(resolved)) {
       res.status(404).json({ error: 'File not found in storage' });
       return;
     }
     res.setHeader('X-Content-Type-Options', 'nosniff');
-    res.setHeader('Content-Disposition', buildSafeContentDisposition(filename, mimeType));
+    res.setHeader('Content-Disposition', buildSafeContentDisposition(filename, mimeType, forceDownload));
     res.type(mimeType || 'application/octet-stream');
     fs.createReadStream(resolved).pipe(res);
   }

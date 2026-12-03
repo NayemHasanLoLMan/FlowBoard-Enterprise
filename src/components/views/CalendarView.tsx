@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Calendar as CalendarIcon, ChevronLeft, ChevronRight, Download } from 'lucide-react';
 import type { Project, ProjectTabId, User } from '../../types';
 import { relDate } from '../../utils/dates';
@@ -30,6 +30,7 @@ export function CalendarView({ projects, users, onOpenTask, onNavigateProjectTab
     const now = new Date();
     return new Date(now.getFullYear(), now.getMonth(), now.getDate());
   });
+  const [projectFilter, setProjectFilter] = useState<string>('all');
   const [layers, setLayers] = useState({
     tasks: true,
     sprints: true,
@@ -38,7 +39,20 @@ export function CalendarView({ projects, users, onOpenTask, onNavigateProjectTab
     pto: true,
   });
 
-  const todayStr = useMemo(() => relDate(0), []);
+  // Refresh todayStr automatically if the tab stays open past local midnight
+  const [todayStr, setTodayStr] = useState(() => relDate(0));
+  useEffect(() => {
+    const id = setInterval(() => {
+      const next = relDate(0);
+      setTodayStr((prev) => (prev === next ? prev : next));
+    }, 60_000);
+    return () => clearInterval(id);
+  }, []);
+
+  const visibleProjects = useMemo(
+    () => (projectFilter === 'all' ? projects : projects.filter((p) => p.id === projectFilter)),
+    [projects, projectFilter]
+  );
 
   const eventsByDate = useMemo(() => {
     const map = new Map<string, CalendarEvent[]>();
@@ -49,7 +63,7 @@ export function CalendarView({ projects, users, onOpenTask, onNavigateProjectTab
       map.set(ev.date, list);
     };
 
-    for (const p of projects) {
+    for (const p of visibleProjects) {
       if (layers.tasks) {
         for (const t of p.tasks) {
           if (!t.dueDate) continue;
@@ -130,20 +144,21 @@ export function CalendarView({ projects, users, onOpenTask, onNavigateProjectTab
     }
 
     return map;
-  }, [projects, users, layers, onOpenTask, onNavigateProjectTab]);
+  }, [visibleProjects, users, layers, onOpenTask, onNavigateProjectTab]);
 
+  // Align weeks to Monday–Sunday (matching getWeekBounds in src/utils/dates.ts)
   const gridDays = useMemo(() => {
     const days: { date: Date; ymd: string; inMonth: boolean }[] = [];
     if (viewMode === 'month') {
       const first = new Date(anchorDate.getFullYear(), anchorDate.getMonth(), 1);
-      const startDow = first.getDay(); // 0=Sun
+      const startDow = (first.getDay() + 6) % 7; // 0=Mon..6=Sun
       const gridStart = new Date(first.getFullYear(), first.getMonth(), 1 - startDow);
       for (let i = 0; i < 42; i++) {
         const d = new Date(gridStart.getFullYear(), gridStart.getMonth(), gridStart.getDate() + i);
         days.push({ date: d, ymd: fmtYMD(d), inMonth: d.getMonth() === anchorDate.getMonth() });
       }
     } else {
-      const dow = anchorDate.getDay();
+      const dow = (anchorDate.getDay() + 6) % 7; // 0=Mon..6=Sun
       const weekStart = new Date(anchorDate.getFullYear(), anchorDate.getMonth(), anchorDate.getDate() - dow);
       for (let i = 0; i < 7; i++) {
         const d = new Date(weekStart.getFullYear(), weekStart.getMonth(), weekStart.getDate() + i);
@@ -197,6 +212,17 @@ export function CalendarView({ projects, users, onOpenTask, onNavigateProjectTab
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          <select
+            aria-label="Filter calendar by project"
+            value={projectFilter}
+            onChange={(e) => setProjectFilter(e.target.value)}
+            className="px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs"
+          >
+            <option value="all">All Projects</option>
+            {projects.map((p) => (
+              <option key={p.id} value={p.id}>{p.key} — {p.name}</option>
+            ))}
+          </select>
           <div className="flex rounded-lg border border-slate-200 dark:border-slate-700 overflow-hidden text-xs">
             <button
               type="button"
@@ -255,7 +281,7 @@ export function CalendarView({ projects, users, onOpenTask, onNavigateProjectTab
       {/* Calendar Grid */}
       <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl overflow-hidden">
         <div className="grid grid-cols-7 border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/50 text-[11px] font-bold uppercase text-slate-500">
-          {['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].map((d) => (
+          {['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].map((d) => (
             <div key={d} className="px-3 py-2 text-center">
               {d}
             </div>

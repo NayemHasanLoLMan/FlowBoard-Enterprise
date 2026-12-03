@@ -17,6 +17,7 @@ import {
   relDate,
 } from './dates';
 import { sanitizeCSVCell, toCSV } from './export';
+import { matchesJql, parseJql } from './jql';
 import { getProjectFinancials } from './financials';
 import { computeCriticalPath, hasDependencyCycle, isTaskActivelyBlocked } from './scheduling';
 
@@ -223,5 +224,25 @@ describe('Security & Date Utilities', () => {
     expect(isOverdue(relDate(-2), false)).toBe(true);
     expect(isOverdue(relDate(-2), true)).toBe(false);
     expect(isOverdue(relDate(0), false)).toBe(false);
+  });
+
+  it('parses and evaluates Jira-style JQL queries cleanly', () => {
+    const data = getInitialData();
+    const p1 = data.projects[0];
+    const userMap = new Map(data.users.map((u) => [u.id, u]));
+
+    const parsed = parseJql('priority = urgent AND assignee = marcus');
+    expect(parsed.isQuery).toBe(true);
+    expect(parsed.error).toBeUndefined();
+    const hits = p1.tasks.filter((t) => matchesJql(t, parsed, p1, userMap));
+    expect(hits.length).toBeGreaterThan(0);
+    expect(hits.every((t) => t.priority === 'urgent')).toBe(true);
+
+    const invalid = parseJql('nonexistent = foo');
+    expect(invalid.error).toBeTruthy();
+
+    const plain = parseJql('FLW-101');
+    expect(plain.isQuery).toBe(false);
+    expect(p1.tasks.filter((t) => matchesJql(t, plain, p1, userMap)).map((t) => t.key)).toEqual(['FLW-101']);
   });
 });

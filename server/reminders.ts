@@ -1,5 +1,6 @@
 import { diffCalendarDays, relDate } from '../src/utils/dates';
 import { isDoneColumnId } from '../src/utils/financials';
+import { userCanAccessProject } from './auth';
 import type { FlowBoardDB } from './db';
 import type { EmailTransport } from './email';
 
@@ -22,7 +23,14 @@ export async function runReminderSweep(db: FlowBoardDB, emailTransport: EmailTra
       if (!t.dueDate || isDoneColumnId(p, t.columnId)) continue;
       const daysUntilDue = diffCalendarDays(today, t.dueDate);
       const assignee = userMap.get(t.assigneeId);
-      if (!assignee || assignee.status !== 'active' || !assignee.notificationPrefs?.events?.dueSoon) continue;
+      if (
+        !assignee ||
+        assignee.status !== 'active' ||
+        !userCanAccessProject(assignee, p.id) ||
+        !assignee.notificationPrefs?.events?.dueSoon
+      ) {
+        continue;
+      }
 
       if (daysUntilDue === 0 || daysUntilDue === 1) {
         const dedupeKey = `task-due:${t.id}:${today}`;
@@ -69,7 +77,13 @@ export async function runReminderSweep(db: FlowBoardDB, emailTransport: EmailTra
       if (sp.status !== 'active') continue;
       const daysLeft = diffCalendarDays(today, sp.endDate);
       if (daysLeft === 0 || daysLeft === 1) {
-        const leads = users.filter((u) => (u.role === 'admin' || u.role === 'pm') && u.notificationPrefs?.events?.sprint);
+        const leads = users.filter(
+          (u) =>
+            u.status === 'active' &&
+            (u.role === 'admin' || u.role === 'pm') &&
+            userCanAccessProject(u, p.id) &&
+            u.notificationPrefs?.events?.sprint
+        );
         for (const lead of leads) {
           const dedupeKey = `sprint-end:${sp.id}:${lead.id}:${today}`;
           if (!db.hasSentReminder(dedupeKey)) {
@@ -94,7 +108,14 @@ export async function runReminderSweep(db: FlowBoardDB, emailTransport: EmailTra
       if (mt.status !== 'Upcoming' || mt.date !== today) continue;
       for (const uid of mt.attendees || []) {
         const member = userMap.get(uid);
-        if (!member || !member.notificationPrefs?.events?.meeting) continue;
+        if (
+          !member ||
+          member.status !== 'active' ||
+          !userCanAccessProject(member, p.id) ||
+          !member.notificationPrefs?.events?.meeting
+        ) {
+          continue;
+        }
         const dedupeKey = `meeting-today:${mt.id}:${uid}:${today}`;
         if (!db.hasSentReminder(dedupeKey)) {
           db.addNotification({

@@ -190,7 +190,7 @@ export function evaluateAutomations(
               nextProject = {
                 ...nextProject,
                 tasks: nextProject.tasks.map((t) =>
-                  t.id === linkedTask.id ? { ...t, columnId: doneCol.id } : t
+                  t.id === linkedTask.id ? { ...t, columnId: doneCol.id, completedAt: t.completedAt || relDate(0) } : t
                 ),
               };
               didAct = true;
@@ -277,7 +277,11 @@ export function evaluateAutomations(
           break;
         }
         case 'notify_leads': {
-          const leads = users.filter((u) => u.role === 'admin' || u.role === 'pm');
+          const leads = users.filter(
+            (u) =>
+              u.status === 'active' &&
+              (u.role === 'admin' || (u.role === 'pm' && (u.projectIds || []).includes(nextProject.id)))
+          );
           for (const lead of leads) {
             notifications.push({
               userId: lead.id,

@@ -4,16 +4,18 @@ import { ROLES } from '../../constants/rbac';
 import { useWorkspace } from '../../context/WorkspaceContext';
 
 export function AuthScreen() {
-  const { allowDemoLogin, demoUsers, login, register, demoLogin } = useWorkspace();
-  const [mode, setMode] = useState<'login' | 'register'>('login');
+  const { allowDemoLogin, allowPublicRegistration, demoUsers, login, register, acceptInvite, demoLogin } = useWorkspace();
+  const [mode, setMode] = useState<'login' | 'invite' | 'register'>('login');
   const [name, setName] = useState('');
   const [title, setTitle] = useState('');
+  const [inviteToken, setInviteToken] = useState('');
   const [email, setEmail] = useState('alex@flowboard.io');
   const [password, setPassword] = useState('');
   const [submitting, setSubmitting] = useState(false);
 
   const nameId = useId();
   const titleId = useId();
+  const inviteId = useId();
   const emailId = useId();
   const passwordId = useId();
 
@@ -24,6 +26,8 @@ export function AuthScreen() {
     try {
       if (mode === 'login') {
         await login(email, password);
+      } else if (mode === 'invite') {
+        await acceptInvite(inviteToken.trim(), password);
       } else {
         await register({ name, email, password, title });
       }
@@ -89,11 +93,13 @@ export function AuthScreen() {
           <div className="flex items-center justify-between">
             <div>
               <h2 className="text-2xl font-bold text-slate-900 dark:text-white">
-                {mode === 'login' ? 'Sign in to workspace' : 'Create your account'}
+                {mode === 'login' ? 'Sign in to workspace' : mode === 'invite' ? 'Accept workspace invite' : 'Create your account'}
               </h2>
               <p className="text-sm text-slate-500 dark:text-slate-400 mt-1">
                 {mode === 'login'
                   ? 'Authenticate with your verified workspace credentials.'
+                  : mode === 'invite'
+                  ? 'Enter the single-use invitation token provided by your admin.'
                   : 'Register a new team member account with password security.'}
               </p>
             </div>
@@ -113,22 +119,54 @@ export function AuthScreen() {
             </button>
             <button
               type="button"
-              onClick={() => setMode('register')}
+              onClick={() => setMode('invite')}
               className={`flex-1 py-2 text-xs font-semibold rounded-lg transition-colors flex items-center justify-center gap-1.5 ${
-                mode === 'register'
+                mode === 'invite'
                   ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white shadow-xs'
                   : 'text-slate-500 hover:text-slate-800 dark:hover:text-slate-200'
               }`}
             >
-              <UserPlus className="w-3.5 h-3.5" aria-hidden="true" />
-              Create Account
+              <KeyRound className="w-3.5 h-3.5" aria-hidden="true" />
+              Accept Invite
             </button>
+            {allowPublicRegistration && (
+              <button
+                type="button"
+                onClick={() => setMode('register')}
+                className={`flex-1 py-2 text-xs font-semibold rounded-lg transition-colors flex items-center justify-center gap-1.5 ${
+                  mode === 'register'
+                    ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white shadow-xs'
+                    : 'text-slate-500 hover:text-slate-800 dark:hover:text-slate-200'
+                }`}
+              >
+                <UserPlus className="w-3.5 h-3.5" aria-hidden="true" />
+                Register
+              </button>
+            )}
           </div>
 
           <form
             onSubmit={handleSubmit}
             className="space-y-4 bg-white dark:bg-slate-900 p-6 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm"
           >
+            {mode === 'invite' && (
+              <div>
+                <label htmlFor={inviteId} className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
+                  Invitation Token
+                </label>
+                <input
+                  id={inviteId}
+                  type="text"
+                  required
+                  minLength={10}
+                  value={inviteToken}
+                  onChange={(e) => setInviteToken(e.target.value)}
+                  placeholder="Paste invite token from your admin..."
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-sm font-mono text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                />
+              </div>
+            )}
+
             {mode === 'register' && (
               <>
                 <div>
@@ -162,31 +200,33 @@ export function AuthScreen() {
               </>
             )}
 
-            <div>
-              <label htmlFor={emailId} className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
-                Work Email
-              </label>
-              <input
-                id={emailId}
-                type="email"
-                required
-                autoComplete="email"
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                placeholder="name@company.com"
-                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-sm text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
-              />
-            </div>
+            {mode !== 'invite' && (
+              <div>
+                <label htmlFor={emailId} className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
+                  Work Email
+                </label>
+                <input
+                  id={emailId}
+                  type="email"
+                  required
+                  autoComplete="email"
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  placeholder="name@company.com"
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-sm text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                />
+              </div>
+            )}
 
             <div>
               <label htmlFor={passwordId} className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
-                Password
+                {mode === 'login' ? 'Password' : 'Set Password'}
               </label>
               <input
                 id={passwordId}
                 type="password"
                 required
-                minLength={mode === 'register' ? 8 : 1}
+                minLength={mode === 'login' ? 1 : 8}
                 autoComplete={mode === 'login' ? 'current-password' : 'new-password'}
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
@@ -207,7 +247,13 @@ export function AuthScreen() {
               className="w-full py-2.5 px-4 rounded-xl bg-indigo-600 hover:bg-indigo-700 disabled:opacity-60 text-white font-semibold text-sm flex items-center justify-center gap-2 transition-colors shadow-sm"
             >
               <Lock className="w-4 h-4" aria-hidden="true" />
-              {submitting ? 'Authenticating...' : mode === 'login' ? 'Sign In' : 'Create Account'}
+              {submitting
+                ? 'Authenticating...'
+                : mode === 'login'
+                ? 'Sign In'
+                : mode === 'invite'
+                ? 'Activate Account'
+                : 'Create Account'}
             </button>
           </form>
 

@@ -4,8 +4,10 @@ import { describe, expect, it, vi } from 'vitest';
 import { getPermissions } from '../constants/rbac';
 import { getInitialData } from '../data/seed';
 import { ProjectDocsTab } from './project/ProjectDocsTab';
+import { ProjectOverviewTab } from './project/ProjectOverviewTab';
 import { ProjectResourcesTab } from './project/ProjectResourcesTab';
 import { PortfolioDashboard } from './views/PortfolioDashboard';
+import { getProjectFinancials } from '../utils/financials';
 
 describe('UI Security & Rendering Components', () => {
   it('masks hourly rates in ProjectResourcesTab for Viewer role', () => {
@@ -67,5 +69,55 @@ describe('UI Security & Rendering Components', () => {
     expect(safeLink).toHaveAttribute('href', 'https://example.com');
     expect(screen.queryByRole('link', { name: 'Click' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /Edit/i })).not.toBeInTheDocument();
+  });
+
+  it('renders ProjectOverviewTab Control Panel sections and enforces RBAC on Quick Actions and Budget', () => {
+    const data = getInitialData();
+    const project = data.projects[0];
+    const fin = getProjectFinancials(project, data.users);
+
+    const { unmount } = render(
+      <ProjectOverviewTab
+        project={project}
+        users={data.users}
+        auditLog={data.auditLog}
+        financials={fin}
+        perms={getPermissions('admin')}
+        onToggleMilestone={vi.fn()}
+        onAddMilestone={vi.fn()}
+        onDeleteMilestone={vi.fn()}
+        onUpdateHealth={vi.fn()}
+        onCreateSprint={vi.fn()}
+        onUpdateSprintStatus={vi.fn()}
+        onQuickAction={vi.fn()}
+      />
+    );
+    expect(screen.getByText(/Overall Delivery Progress/i)).toBeInTheDocument();
+    expect(screen.getByText(/Attention Required/i)).toBeInTheDocument();
+    expect(screen.getByText(/Coming Up Next/i)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Create Task/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Upload Document/i })).toBeInTheDocument();
+    expect(screen.getByText(/Budget & EVM CPI/i)).toBeInTheDocument();
+    unmount();
+
+    // Viewer must NOT see Budget/EVM or write Quick Actions
+    render(
+      <ProjectOverviewTab
+        project={project}
+        users={data.users}
+        auditLog={data.auditLog}
+        financials={fin}
+        perms={getPermissions('viewer')}
+        onToggleMilestone={vi.fn()}
+        onAddMilestone={vi.fn()}
+        onDeleteMilestone={vi.fn()}
+        onUpdateHealth={vi.fn()}
+        onCreateSprint={vi.fn()}
+        onUpdateSprintStatus={vi.fn()}
+        onQuickAction={vi.fn()}
+      />
+    );
+    expect(screen.queryByText(/Budget & EVM CPI/i)).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Create Task/i })).not.toBeInTheDocument();
   });
 });
