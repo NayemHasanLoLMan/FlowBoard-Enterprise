@@ -1,4 +1,4 @@
-import type { HealthStatus, NotificationPreferences, Permissions, PriorityId, RoleId } from '../types';
+import type { HealthStatus, NotificationPreferences, Permissions, PriorityId, RoleId } from '../types/index.js';
 
 export const SCHEMA_VERSION = 5;
 

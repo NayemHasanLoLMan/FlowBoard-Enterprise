@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { createServerApp } from './app';
+import { createServerApp } from './app.js';
 
 const PORT = Number(process.env.PORT || 4000);
 const distDir = path.resolve(process.cwd(), 'dist');

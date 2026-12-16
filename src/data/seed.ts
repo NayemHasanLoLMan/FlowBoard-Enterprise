@@ -1,6 +1,6 @@
-import { DEFAULT_NOTIFICATION_PREFS, SCHEMA_VERSION } from '../constants/rbac';
-import type { BoardColumn, WorkspaceData } from '../types';
-import { relDate } from '../utils/dates';
+import { DEFAULT_NOTIFICATION_PREFS, SCHEMA_VERSION } from '../constants/rbac.js';
+import type { BoardColumn, WorkspaceData } from '../types/index.js';
+import { relDate } from '../utils/dates.js';
 
 function hoursAgoIso(hours: number): string {
   return new Date(Date.now() - hours * 3_600_000).toISOString();

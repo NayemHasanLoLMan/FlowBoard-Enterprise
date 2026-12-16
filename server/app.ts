@@ -8,8 +8,8 @@ import helmet from 'helmet';
 import multer from 'multer';
 import { WebSocket, WebSocketServer } from 'ws';
 import { z } from 'zod';
-import { getPermissions, ROLES } from '../src/constants/rbac';
-import { createDefaultColumns } from '../src/data/seed';
+import { getPermissions, ROLES } from '../src/constants/rbac.js';
+import { createDefaultColumns } from '../src/data/seed.js';
 import type {
   AutomationCondition,
   AutomationRule,
@@ -29,17 +29,17 @@ import type {
   Requirement,
   Task,
   User,
-} from '../src/types';
+} from '../src/types/index.js';
 import {
   applyBudgetAutomations,
   applyIssueAutomations,
   applyPRMergeAutomations,
   applyTaskMoveAutomations,
   evaluateAutomations,
-} from '../src/utils/automations';
-import { diffCalendarDays, relDate } from '../src/utils/dates';
-import { isDoneColumnId } from '../src/utils/financials';
-import { hasDependencyCycle } from '../src/utils/scheduling';
+} from '../src/utils/automations.js';
+import { diffCalendarDays, relDate } from '../src/utils/dates.js';
+import { isDoneColumnId } from '../src/utils/financials.js';
+import { hasDependencyCycle } from '../src/utils/scheduling.js';
 import {
   clearSessionCookie,
   getClientIp,
@@ -49,14 +49,14 @@ import {
   setSessionCookie,
   userCanAccessProject,
   verifyPassword,
-} from './auth';
-import { FlowBoardDB, OptimisticLockError } from './db';
-import { createEmailTransport } from './email';
-import { buildMeetingIcs, buildWorkspaceIcs } from './ics';
-import { PostgresFlowBoardDB } from './postgres-db';
-import { runReminderSweep } from './reminders';
-import { LocalDiskStorage, type StorageProvider, validateUploadedBuffer, VercelBlobStorage } from './storage';
-import type { AdminBootstrapConfig, FlowBoardStore, SeedMode } from './store';
+} from './auth.js';
+import { FlowBoardDB, OptimisticLockError } from './db.js';
+import { createEmailTransport } from './email.js';
+import { buildMeetingIcs, buildWorkspaceIcs } from './ics.js';
+import { PostgresFlowBoardDB } from './postgres-db.js';
+import { runReminderSweep } from './reminders.js';
+import { LocalDiskStorage, type StorageProvider, validateUploadedBuffer, VercelBlobStorage } from './storage.js';
+import type { AdminBootstrapConfig, FlowBoardStore, SeedMode } from './store.js';
 
 interface AuthenticatedRequest extends Request {
   user?: User;

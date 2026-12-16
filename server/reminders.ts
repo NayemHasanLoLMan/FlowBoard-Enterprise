@@ -1,8 +1,8 @@
-import { diffCalendarDays, relDate } from '../src/utils/dates';
-import { isDoneColumnId } from '../src/utils/financials';
-import { userCanAccessProject } from './auth';
-import type { EmailTransport } from './email';
-import type { FlowBoardStore } from './store';
+import { diffCalendarDays, relDate } from '../src/utils/dates.js';
+import { isDoneColumnId } from '../src/utils/financials.js';
+import { userCanAccessProject } from './auth.js';
+import type { EmailTransport } from './email.js';
+import type { FlowBoardStore } from './store.js';
 
 /**
  * Evaluates time-based reminders across all projects with DB deduplication:

@@ -1,6 +1,6 @@
 import crypto from 'node:crypto';
-import { DEFAULT_NOTIFICATION_PREFS, SCHEMA_VERSION } from '../src/constants/rbac';
-import { createDefaultColumns } from '../src/data/seed';
+import { DEFAULT_NOTIFICATION_PREFS, SCHEMA_VERSION } from '../src/constants/rbac.js';
+import { createDefaultColumns } from '../src/data/seed.js';
 import type {
   AuditEntry,
   Project,
@@ -8,8 +8,8 @@ import type {
   ThemeMode,
   User,
   WorkspaceNotification,
-} from '../src/types';
-import { relDate } from '../src/utils/dates';
+} from '../src/types/index.js';
+import { relDate } from '../src/utils/dates.js';
 
 export const DEFAULT_SEED_PASSWORD =
   process.env.ADMIN_PASSWORD ||

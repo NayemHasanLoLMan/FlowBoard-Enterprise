@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
 import type { Request, Response } from 'express';
-import { getPermissions } from '../src/constants/rbac';
-import type { AuditEntry, Project, User, WorkspaceData, WorkspaceNotification } from '../src/types';
+import { getPermissions } from '../src/constants/rbac.js';
+import type { AuditEntry, Project, User, WorkspaceData, WorkspaceNotification } from '../src/types/index.js';
 
 export const SESSION_COOKIE_NAME = 'flowboard_sid';
 export const SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000; // 7 days

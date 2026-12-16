@@ -1,8 +1,8 @@
 import crypto from 'node:crypto';
 import { attachDatabasePool } from '@vercel/functions';
 import { Pool } from 'pg';
-import { DEFAULT_NOTIFICATION_PREFS, SCHEMA_VERSION } from '../src/constants/rbac';
-import { getInitialData } from '../src/data/seed';
+import { DEFAULT_NOTIFICATION_PREFS, SCHEMA_VERSION } from '../src/constants/rbac.js';
+import { getInitialData } from '../src/data/seed.js';
 import type {
   AuditEntry,
   NotificationPreferences,
@@ -12,8 +12,8 @@ import type {
   ThemeMode,
   User,
   WorkspaceNotification,
-} from '../src/types';
-import { generateSessionToken, hashPassword, hashSessionToken, SESSION_TTL_MS } from './auth';
+} from '../src/types/index.js';
+import { generateSessionToken, hashPassword, hashSessionToken, SESSION_TTL_MS } from './auth.js';
 import {
   type AdminBootstrapConfig,
   buildCleanProductionSeed,
@@ -23,7 +23,7 @@ import {
   type SeedMode,
   type StoredFileRecord,
   type StoredSession,
-} from './store';
+} from './store.js';
 
 interface UserRow {
   id: string;

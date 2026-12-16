@@ -8,9 +8,9 @@ import type {
   PullRequest,
   Task,
   User,
-} from '../types';
-import { relDate } from './dates';
-import { getProjectFinancials, isDoneColumnId } from './financials';
+} from '../types/index.js';
+import { relDate } from './dates.js';
+import { getProjectFinancials, isDoneColumnId } from './financials.js';
 
 export interface AutomationEvent {
   trigger: AutomationTrigger;

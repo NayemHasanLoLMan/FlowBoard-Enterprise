@@ -1,4 +1,4 @@
-import type { Meeting, Project, User } from '../src/types';
+import type { Meeting, Project, User } from '../src/types/index.js';
 
 function escapeIcsText(text: string): string {
   return (text || '')

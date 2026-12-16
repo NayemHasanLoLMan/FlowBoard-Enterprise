@@ -1,5 +1,5 @@
-import type { Project, ProjectFinancials, User } from '../types';
-import { diffCalendarDays, relDate } from './dates';
+import type { Project, ProjectFinancials, User } from '../types/index.js';
+import { diffCalendarDays, relDate } from './dates.js';
 
 function round2(n: number): number {
   return Math.round(n * 100) / 100;

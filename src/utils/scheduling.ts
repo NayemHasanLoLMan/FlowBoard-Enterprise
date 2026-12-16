@@ -1,6 +1,6 @@
-import type { Project, Task } from '../types';
-import { diffCalendarDays, relDate } from './dates';
-import { isDoneColumnId } from './financials';
+import type { Project, Task } from '../types/index.js';
+import { diffCalendarDays, relDate } from './dates.js';
+import { isDoneColumnId } from './financials.js';
 
 /**
  * Checks whether adding `blockerKey` to `taskKey.blockedBy` would create a cycle.
