@@ -237,17 +237,21 @@ export function TaskDetailDrawer({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-5">
-      <div className="absolute inset-0 bg-[#091E42]/55 backdrop-blur-[1px]" onClick={onClose} aria-hidden="true" />
+    <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-5">
+      <div
+        className="fb-modal-backdrop absolute inset-0 bg-slate-950/50 backdrop-blur-xs"
+        onClick={onClose}
+        aria-hidden="true"
+      />
       <div
         ref={drawerRef}
         role="dialog"
         aria-modal="true"
         aria-label={`Issue ${task.key} Details`}
-        className="relative w-full max-w-5xl h-[92vh] bg-white dark:bg-slate-900 rounded-[6px] shadow-2xl border border-[#DCDFE4] dark:border-[#38414A] flex flex-col overflow-hidden"
+        className="fb-drawer-enter relative w-full max-w-5xl h-[92vh] bg-white dark:bg-slate-900 rounded-t-2xl sm:rounded-2xl shadow-2xl border border-slate-200 dark:border-slate-800 flex flex-col overflow-hidden"
       >
-        {/* Jira Breadcrumb Header */}
-        <div className="px-5 py-3 border-b border-[#DCDFE4] dark:border-[#38414A] flex items-center justify-between gap-2 shrink-0 bg-white dark:bg-slate-900">
+        {/* Breadcrumb Header */}
+        <div className="px-5 py-3 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2 shrink-0 bg-white dark:bg-slate-900">
           <div className="flex items-center gap-2 min-w-0 text-xs">
             <span className="text-slate-400 truncate hidden sm:inline">{project.name}</span>
             <span className="text-slate-300 dark:text-slate-600 hidden sm:inline">/</span>
@@ -274,7 +278,7 @@ export function TaskDetailDrawer({
                 title={isWatching ? 'Stop watching' : 'Watch issue'}
                 className={`inline-flex items-center gap-1 px-2 py-1 rounded-md text-xs font-medium border ${
                   isWatching
-                    ? 'bg-indigo-50 dark:bg-indigo-950/60 text-[#0055CC] dark:text-indigo-400 border-[#85B8FF]'
+                    ? 'bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 border-indigo-200 dark:border-indigo-500/40'
                     : 'border-transparent hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-500'
                 }`}
               >
@@ -327,7 +331,7 @@ export function TaskDetailDrawer({
         {/* Two-Column Jira Body */}
         <div className="flex-1 overflow-y-auto grid grid-cols-1 lg:grid-cols-12">
           {/* LEFT COLUMN (Primary Content: Title, Description, Subtasks, Links, Attachments, Tabbed Activity) */}
-          <div className="lg:col-span-8 p-5 sm:p-6 space-y-6 lg:border-r border-[#DCDFE4] dark:border-[#38414A]">
+          <div className="lg:col-span-8 p-5 sm:p-6 space-y-6 lg:border-r border-slate-200 dark:border-slate-800">
             <div>
               <label htmlFor={ids.title} className="sr-only">Task Title</label>
               <input
@@ -336,13 +340,13 @@ export function TaskDetailDrawer({
                 value={titleDraft}
                 onChange={(e) => setTitleDraft(e.target.value)}
                 onBlur={commitTitle}
-                className="w-full text-xl font-bold text-slate-900 dark:text-[#DEE4EA] bg-transparent border-b border-transparent focus:border-indigo-600 focus:outline-none pb-1 disabled:opacity-80"
+                className="w-full text-xl font-semibold text-slate-900 dark:text-slate-100 bg-transparent border-b border-transparent focus:border-indigo-600 focus:outline-none pb-1 disabled:opacity-80"
               />
             </div>
 
             {/* Description */}
             <div>
-              <label htmlFor={ids.desc} className="block text-xs font-bold text-slate-900 dark:text-slate-300 mb-1.5">
+              <label htmlFor={ids.desc} className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
                 Description
               </label>
               <textarea
@@ -353,30 +357,30 @@ export function TaskDetailDrawer({
                 onBlur={commitDesc}
                 rows={4}
                 placeholder="Add a description, acceptance notes, or steps to reproduce..."
-                className="w-full px-3 py-2 rounded-md border border-[#DCDFE4] dark:border-[#38414A] bg-slate-100/80 dark:bg-slate-950 text-xs leading-relaxed focus:bg-white dark:focus:bg-slate-900"
+                className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-xs leading-relaxed focus:bg-white dark:focus:bg-slate-900"
               />
             </div>
 
             {/* Subtasks with Progress Bar */}
             <div>
               <div className="flex items-center justify-between mb-2">
-                <span className="text-xs font-bold">
+                <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
                   Child Issues / Subtasks ({doneSubs}/{task.subtasks.length})
                 </span>
                 {task.subtasks.length > 0 && (
-                  <span className="text-[11px] font-mono text-slate-400">{subPct}% Done</span>
+                  <span className="text-[11px] font-mono tabular-nums text-slate-400">{subPct}% Done</span>
                 )}
               </div>
               {task.subtasks.length > 0 && (
-                <div className="h-1.5 rounded-full bg-[#DFE1E6] dark:bg-[#2C333A] overflow-hidden mb-3">
-                  <div className="h-full bg-emerald-600 transition-colors" style={{ width: `${subPct}%` }} />
+                <div className="h-1.5 rounded-full bg-slate-200 dark:bg-slate-800 overflow-hidden mb-3">
+                  <div className="h-full rounded-full bg-emerald-600 fb-progress-fill" style={{ width: `${subPct}%` }} />
                 </div>
               )}
               <div className="space-y-1 mb-2.5">
                 {task.subtasks.map((s) => (
                   <div
                     key={s.id}
-                    className="flex items-center justify-between gap-2 px-2.5 py-2 rounded-md border border-[#EBECF0] dark:border-slate-800 hover:bg-slate-100/80 dark:hover:bg-slate-950 text-xs"
+                    className="flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg border border-slate-200/80 dark:border-slate-800 hover:bg-slate-50 dark:hover:bg-slate-950 text-xs transition-colors"
                   >
                     <label className="flex items-center gap-2.5 cursor-pointer flex-1">
                       <input
@@ -388,7 +392,7 @@ export function TaskDetailDrawer({
                             subtasks: task.subtasks.map((x) => (x.id === s.id ? { ...x, done: !x.done } : x)),
                           })
                         }
-                        className="rounded-[2px] accent-[#0C66E4]"
+                        className="rounded accent-indigo-600"
                       />
                       <span className={s.done ? 'line-through text-slate-400' : ''}>{s.text}</span>
                     </label>

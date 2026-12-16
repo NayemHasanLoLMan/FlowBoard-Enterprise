@@ -1,4 +1,4 @@
-import React, { useEffect } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   AlertTriangle,
   BarChart3,
@@ -6,6 +6,7 @@ import {
   Calendar,
   CalendarRange,
   CheckSquare,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
   ClipboardList,
@@ -144,6 +145,12 @@ export function Sidebar({
     resetDemoData,
   } = useWorkspace();
 
+  const [openGroups, setOpenGroups] = useState<Record<string, boolean>>({
+    Planning: true,
+    Delivery: false,
+    'Knowledge & operations': false,
+  });
+
   useEffect(() => {
     if (!mobileOpen) return;
     const onKey = (e: KeyboardEvent) => {
@@ -218,7 +225,7 @@ export function Sidebar({
     <>
       {mobileOpen && (
         <div
-          className="fixed inset-0 bg-slate-950/50 z-40 lg:hidden"
+          className="fixed inset-0 bg-slate-950/50 backdrop-blur-[1px] z-40 lg:hidden fb-modal-backdrop"
           onClick={() => setMobileOpen(false)}
           aria-hidden="true"
         />
@@ -383,34 +390,64 @@ export function Sidebar({
             })}
           </div>
 
-          {/* Selected Project Workspace Vertical Menu */}
+          {/* Selected Project Workspace Vertical Menu (Progressive Disclosure) */}
           {activeProject && (
-            <div className="space-y-5 pt-4 border-t border-slate-200/80 dark:border-slate-800">
-              {projectGroups.map((grp) => (
-                <div key={grp.heading} className="space-y-1">
-                  {!collapsed && <div className="px-2.5 text-xs font-medium text-slate-400 mb-2">{grp.heading}</div>}
-                  {grp.items.map((item) => (
-                    <SidebarBtn
-                      key={item.id}
-                      icon={item.icon}
-                      label={item.label}
-                      badge={item.badge}
-                      restricted={item.restricted}
-                      active={navMode === 'project' && projectTab === item.id}
-                      collapsed={collapsed}
-                      onClick={() => {
-                        if (item.restricted) {
-                          addToast(`${item.label} is restricted for ${roleMeta.label}`, 'error');
-                          return;
+            <div className="space-y-3 pt-4 border-t border-slate-200/80 dark:border-slate-800">
+              {projectGroups.map((grp) => {
+                const grpHasActive = navMode === 'project' && grp.items.some((item) => item.id === projectTab);
+                const isOpen = collapsed || Boolean(openGroups[grp.heading]) || grpHasActive;
+                return (
+                  <div key={grp.heading} className="space-y-1">
+                    {!collapsed && (
+                      <button
+                        type="button"
+                        aria-expanded={isOpen}
+                        onClick={() =>
+                          setOpenGroups((prev) => ({ ...prev, [grp.heading]: !prev[grp.heading] }))
                         }
-                        setNavMode('project');
-                        setProjectTab(item.id);
-                        setMobileOpen(false);
-                      }}
-                    />
-                  ))}
-                </div>
-              ))}
+                        className="w-full px-2.5 py-1 flex items-center justify-between text-xs font-medium text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 rounded-md transition-colors"
+                      >
+                        <span>{grp.heading}</span>
+                        <span className="inline-flex items-center gap-1.5">
+                          {!isOpen && (
+                            <span className="font-mono text-[10px] tabular-nums text-slate-400">
+                              {grp.items.length}
+                            </span>
+                          )}
+                          <ChevronDown
+                            className={`w-3.5 h-3.5 transition-transform duration-200 ${
+                              isOpen ? 'rotate-0' : '-rotate-90'
+                            }`}
+                            strokeWidth={1.5}
+                            aria-hidden="true"
+                          />
+                        </span>
+                      </button>
+                    )}
+                    {isOpen &&
+                      grp.items.map((item) => (
+                        <SidebarBtn
+                          key={item.id}
+                          icon={item.icon}
+                          label={item.label}
+                          badge={item.badge}
+                          restricted={item.restricted}
+                          active={navMode === 'project' && projectTab === item.id}
+                          collapsed={collapsed}
+                          onClick={() => {
+                            if (item.restricted) {
+                              addToast(`${item.label} is restricted for ${roleMeta.label}`, 'error');
+                              return;
+                            }
+                            setNavMode('project');
+                            setProjectTab(item.id);
+                            setMobileOpen(false);
+                          }}
+                        />
+                      ))}
+                  </div>
+                );
+              })}
             </div>
           )}
         </nav>
@@ -427,7 +464,7 @@ export function Sidebar({
                     onQuickAction('task');
                     setMobileOpen(false);
                   }}
-                  className="h-8 flex items-center justify-center gap-1.5 px-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white transition-colors"
+                  className="h-8 flex items-center justify-center gap-1.5 px-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 active:scale-[0.98] text-white transition-[background-color,transform]"
                 >
                   <Plus className="w-3.5 h-3.5" strokeWidth={1.75} aria-hidden="true" /> Task
                 </button>

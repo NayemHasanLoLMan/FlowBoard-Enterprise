@@ -81,10 +81,10 @@ function SortableTaskCard({
     <div
       ref={setNodeRef}
       style={style}
-      className={`group bg-white dark:bg-slate-900 border rounded-md p-2.5 shadow-2xs hover:bg-slate-50/70 dark:hover:bg-slate-800 transition-colors ${
+      className={`group bg-white dark:bg-slate-900 border rounded-lg p-3 fb-card-interactive ${
         selected
-          ? 'border-indigo-600 ring-2 ring-[#0C66E4]/25'
-          : 'border-[#DCDFE4] dark:border-[#38414A] hover:border-[#85B8FF]'
+          ? 'border-indigo-600 ring-2 ring-indigo-500/25'
+          : 'border-slate-200/80 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700'
       }`}
     >
       <div className="flex items-start justify-between gap-1.5 mb-2">
@@ -101,7 +101,7 @@ function SortableTaskCard({
             checked={selected}
             onChange={() => onToggleSelect(task.id)}
             aria-label={`Select ${task.key}`}
-            className="w-3.5 h-3.5 rounded-[2px] accent-[#0C66E4] cursor-pointer opacity-60 group-hover:opacity-100"
+            className="w-3.5 h-3.5 rounded accent-indigo-600 cursor-pointer opacity-60 group-hover:opacity-100 transition-opacity"
           />
           {canDrag && (
             <button
@@ -225,10 +225,10 @@ function DroppableColumn({
   return (
     <div
       ref={setNodeRef}
-      className={`w-72 shrink-0 flex flex-col rounded-[4px] border transition-colors ${
+      className={`w-72 shrink-0 flex flex-col rounded-xl border transition-[background-color,border-color,box-shadow] duration-150 ${
         isOver
-          ? 'bg-indigo-50 dark:bg-indigo-950/60 border-[#388BFF]'
-          : 'bg-slate-100/80 dark:bg-[#161A1D] border-[#EBECF0] dark:border-slate-800'
+          ? 'bg-indigo-50/60 dark:bg-indigo-950/30 border-indigo-500/60 ring-2 ring-indigo-500/25'
+          : 'bg-slate-100/80 dark:bg-slate-900/60 border-slate-200/80 dark:border-slate-800'
       }`}
     >
       <div className="px-3 py-2.5 flex items-center justify-between">
@@ -951,11 +951,21 @@ export function ProjectBoardTab({
                 </div>
               </div>
             ))}
-            <DragOverlay>
+            <DragOverlay dropAnimation={{ duration: 180, easing: 'cubic-bezier(0.16, 1, 0.3, 1)' }}>
               {activeDragTask && (
-                <div className="w-72 bg-white dark:bg-slate-900 border-2 border-indigo-500 rounded-xl p-3 shadow-2xl">
-                  <div className="text-[11px] font-mono text-slate-400">{activeDragTask.key}</div>
-                  <div className="text-xs font-bold mt-1">{activeDragTask.title}</div>
+                <div className="w-72 bg-white dark:bg-slate-900 border border-indigo-600 rounded-xl p-3 shadow-2xl rotate-[1.2deg] scale-[1.02] cursor-grabbing">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="inline-flex items-center gap-1.5 font-mono text-[11px] text-slate-500 dark:text-slate-400">
+                      <IssueTypeIcon type={activeDragTask.issueType} className="w-3 h-3" />
+                      {activeDragTask.key}
+                    </span>
+                    <span className="font-mono text-[10px] font-medium px-1.5 py-0.5 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 tabular-nums">
+                      {activeDragTask.storyPoints} pts
+                    </span>
+                  </div>
+                  <div className="text-[13px] font-medium text-slate-900 dark:text-slate-100 mt-1.5 leading-snug">
+                    {activeDragTask.title}
+                  </div>
                 </div>
               )}
             </DragOverlay>

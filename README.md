@@ -1,6 +1,6 @@
 # FlowBoard Enterprise v5.0
 
-Full-stack, Jira-styled enterprise project management and delivery platform built with **React 19, TypeScript, Vite 6, Tailwind CSS v4 (Atlassian Design System tokens), Express 5, Node.js SQLite (`node:sqlite` WAL), Zod, Helmet, WebSockets, and `@dnd-kit`**.
+Full-stack enterprise project management and delivery platform styled with the **Drafting Studio** design system, built with **React 19, TypeScript, Vite 6, Tailwind CSS v4, Express 5, Neon PostgreSQL / Node.js SQLite (`node:sqlite`), Vercel Blob, Zod, Helmet, WebSockets, and `@dnd-kit`**.
 
 ---
 
@@ -8,6 +8,7 @@ Full-stack, Jira-styled enterprise project management and delivery platform buil
 
 | Document | Contents |
 | :--- | :--- |
+| [docs/DESIGN_SYSTEM.md](./docs/DESIGN_SYSTEM.md) | Commercial PM UX benchmark, Drafting Studio tokens, typography, motion system, skeletons, and responsive specs |
 | [docs/ARCHITECTURE.md](./docs/ARCHITECTURE.md) | System diagram, repository map, data model, optimistic locking, WebSocket sync, and scaling path |
 | [docs/API.md](./docs/API.md) | Complete REST (`/api/v1/*`) and WebSocket (`/ws`) API reference with RBAC permissions |
 | [docs/SECURITY.md](./docs/SECURITY.md) | Authentication, RBAC role matrix, viewer field masking, upload signature checks, and production checklist |

@@ -115,7 +115,7 @@ export function PortfolioDashboard({
       </div>
 
       {/* KPI Row — numbers only, tabular alignment */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
+      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4 fb-stagger">
         <div className="bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 rounded-xl p-5">
           <div className="text-xs text-slate-500 dark:text-slate-400">Active projects</div>
           <div className="text-[28px] leading-none font-medium tabular-nums text-slate-900 dark:text-slate-100 mt-2.5">
@@ -176,7 +176,7 @@ export function PortfolioDashboard({
             No projects assigned to your account yet
           </div>
         ) : (
-          <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
+          <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4 fb-stagger">
             {projects.map((p) => {
               const fin = stats.financialsByProject.get(p.id)!;
               const doneCount = p.tasks.filter((t) => isDoneColumnId(p, t.columnId)).length;
@@ -186,7 +186,7 @@ export function PortfolioDashboard({
                   key={p.id}
                   type="button"
                   onClick={() => onSelectProject(p.id)}
-                  className="text-left bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700 rounded-xl p-5 transition-colors focus:outline-none focus:ring-2 focus:ring-indigo-600"
+                  className="text-left bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 rounded-xl p-5 fb-card-interactive focus:outline-none focus:ring-2 focus:ring-indigo-600"
                 >
                   <div className="flex items-start justify-between gap-2 mb-3">
                     <div className="flex items-center gap-2.5 min-w-0">
@@ -215,7 +215,7 @@ export function PortfolioDashboard({
                       aria-label={`${p.name} completion`}
                       className="h-1.5 w-full bg-slate-100 dark:bg-slate-800 rounded-full overflow-hidden"
                     >
-                      <div className="h-full rounded-full bg-indigo-600" style={{ width: `${pct}%` }} />
+                      <div className="h-full rounded-full bg-indigo-600 fb-progress-fill" style={{ width: `${pct}%` }} />
                     </div>
                   </div>
                   <div className="mt-4 pt-3 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between font-mono text-[11px] tabular-nums text-slate-400">
@@ -268,7 +268,7 @@ export function PortfolioDashboard({
                   className="h-1.5 w-full bg-slate-100 dark:bg-slate-800 rounded-full overflow-hidden"
                 >
                   <div
-                    className={`h-full rounded-full ${pct > 100 ? 'bg-rose-500' : pct > 80 ? 'bg-amber-500' : 'bg-indigo-600'}`}
+                    className={`h-full rounded-full fb-progress-fill ${pct > 100 ? 'bg-rose-500' : pct > 80 ? 'bg-amber-500' : 'bg-indigo-600'}`}
                     style={{ width: `${Math.min(100, pct)}%` }}
                   />
                 </div>

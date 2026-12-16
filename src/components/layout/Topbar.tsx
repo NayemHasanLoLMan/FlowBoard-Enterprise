@@ -10,9 +10,10 @@ interface TopbarProps {
   onOpenMobileMenu: () => void;
   onOpenCommandPalette: () => void;
   onNewTask: () => void;
+  isBusy?: boolean;
 }
 
-export function Topbar({ onOpenMobileMenu, onOpenCommandPalette, onNewTask }: TopbarProps) {
+export function Topbar({ onOpenMobileMenu, onOpenCommandPalette, onNewTask, isBusy = false }: TopbarProps) {
   const {
     data,
     wsConnected,
@@ -96,7 +97,12 @@ export function Topbar({ onOpenMobileMenu, onOpenCommandPalette, onNewTask }: To
   const prefs = currentUser.notificationPrefs;
 
   return (
-    <header className="h-14 bg-white dark:bg-slate-900 border-b border-slate-200/80 dark:border-slate-800 px-4 lg:px-6 flex items-center justify-between gap-3 shrink-0">
+    <header className="relative h-14 bg-white dark:bg-slate-900 border-b border-slate-200/80 dark:border-slate-800 px-4 lg:px-6 flex items-center justify-between gap-3 shrink-0">
+      {isBusy && (
+        <div className="absolute bottom-0 inset-x-0 h-[2px] overflow-hidden pointer-events-none" aria-hidden="true">
+          <div className="h-full w-1/2 bg-indigo-600 fb-topbar-loader" />
+        </div>
+      )}
       <div className="flex items-center gap-3 min-w-0">
         <button
           type="button"
@@ -168,10 +174,12 @@ export function Topbar({ onOpenMobileMenu, onOpenCommandPalette, onNewTask }: To
           <button
             type="button"
             onClick={onNewTask}
+            title="Create task (C)"
             className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg bg-indigo-600 hover:bg-indigo-700 active:scale-[0.98] text-white text-xs font-medium transition-[background-color,transform]"
           >
             <Plus className="w-3.5 h-3.5" strokeWidth={1.75} aria-hidden="true" />
             <span>Create</span>
+            <kbd className="hidden md:inline-flex font-mono text-[10px] opacity-75 ml-0.5">C</kbd>
           </button>
         )}
 
@@ -196,7 +204,7 @@ export function Topbar({ onOpenMobileMenu, onOpenCommandPalette, onNewTask }: To
             <div
               role="dialog"
               aria-label="Notifications"
-              className="absolute right-0 mt-2 w-88 max-w-[92vw] bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-[0_8px_28px_rgba(0,0,0,0.12)] z-50 overflow-hidden"
+              className="fb-popover-enter absolute right-0 mt-2 w-88 max-w-[92vw] bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-[0_8px_28px_rgba(0,0,0,0.12)] z-50 overflow-hidden"
             >
               <div className="px-4 py-3 border-b border-slate-200/80 dark:border-slate-800 flex items-center justify-between gap-2">
                 <span className="text-xs font-medium text-slate-900 dark:text-slate-100">

@@ -1,12 +1,14 @@
 import { useMemo } from 'react';
 import {
   AlertTriangle,
+  ArrowRight,
   Bell,
   Calendar,
   CheckCircle2,
   ClipboardCheck,
   Clock,
   ExternalLink,
+  Plus,
   RefreshCw,
   Video,
 } from 'lucide-react';
@@ -25,6 +27,10 @@ interface TodayHomeViewProps {
   onNavigateProjectTab: (projectId: string, tab: ProjectTabId, entityId?: string) => void;
   onOpenCalendar: () => void;
   onRunReminders: () => Promise<void>;
+  onCreateTask?: () => void;
+  onOpenTeam?: () => void;
+  canCreateTask?: boolean;
+  canManageUsers?: boolean;
 }
 
 export function TodayHomeView({
@@ -36,6 +42,10 @@ export function TodayHomeView({
   onNavigateProjectTab,
   onOpenCalendar,
   onRunReminders,
+  onCreateTask,
+  onOpenTeam,
+  canCreateTask,
+  canManageUsers,
 }: TodayHomeViewProps) {
   const today = useMemo(() => relDate(0), []);
   const formattedToday = useMemo(
@@ -104,9 +114,24 @@ export function TodayHomeView({
     );
 
     const unread = notifications.filter((n) => !n.read).slice(0, 6);
+    const totalWorkspaceOpenTasks = projects.reduce(
+      (sum, p) => sum + p.tasks.filter((t) => !isDoneColumnId(p, t.columnId)).length,
+      0
+    );
 
-    return { overdueOrBlocked, dueThisWeek, upcomingMeetings, pendingExpenses, pendingReqs, activeSprints, unread };
+    return {
+      overdueOrBlocked,
+      dueThisWeek,
+      upcomingMeetings,
+      pendingExpenses,
+      pendingReqs,
+      activeSprints,
+      unread,
+      totalWorkspaceOpenTasks,
+    };
   }, [projects, currentUser.id, perms, notifications, today]);
+
+  const primaryProject = projects[0];
 
   return (
     <div className="p-6 lg:p-8 max-w-[1440px] mx-auto space-y-6 fb-enter">
@@ -138,8 +163,85 @@ export function TodayHomeView({
         </div>
       </div>
 
+      {/* First-Run Onboarding Guide (only shown when workspace has 0 open tasks) */}
+      {summary.totalWorkspaceOpenTasks === 0 && primaryProject && (
+        <section
+          aria-label="Getting started"
+          className="bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 rounded-2xl p-6"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-3 mb-5">
+            <div>
+              <p className="font-mono text-[11px] text-indigo-600 dark:text-indigo-400">Workspace ready</p>
+              <h3 className="text-base font-medium text-slate-900 dark:text-slate-100 mt-0.5">
+                Start your first delivery cycle in 3 steps
+              </h3>
+            </div>
+            {canCreateTask && onCreateTask && (
+              <button
+                type="button"
+                onClick={onCreateTask}
+                className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg bg-indigo-600 hover:bg-indigo-700 active:scale-[0.98] text-white text-xs font-medium transition-[background-color,transform]"
+              >
+                <Plus className="w-3.5 h-3.5" strokeWidth={1.75} aria-hidden="true" />
+                Create first task
+              </button>
+            )}
+          </div>
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-3 fb-stagger">
+            <button
+              type="button"
+              onClick={() => (canCreateTask && onCreateTask ? onCreateTask() : onNavigateProjectTab(primaryProject.id, 'board'))}
+              className="text-left p-4 rounded-xl bg-slate-50/80 dark:bg-slate-800/40 border border-slate-200/80 dark:border-slate-800 fb-card-interactive"
+            >
+              <span className="font-mono text-[11px] text-slate-400">01</span>
+              <div className="text-sm font-medium text-slate-900 dark:text-slate-100 mt-1.5 flex items-center justify-between">
+                <span>Add a task</span>
+                <ArrowRight className="w-3.5 h-3.5 text-slate-400" strokeWidth={1.5} aria-hidden="true" />
+              </div>
+              <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
+                Press C anywhere or open {primaryProject.name} to log your first work item.
+              </p>
+            </button>
+            <button
+              type="button"
+              onClick={() => onNavigateProjectTab(primaryProject.id, 'sprints')}
+              className="text-left p-4 rounded-xl bg-slate-50/80 dark:bg-slate-800/40 border border-slate-200/80 dark:border-slate-800 fb-card-interactive"
+            >
+              <span className="font-mono text-[11px] text-slate-400">02</span>
+              <div className="text-sm font-medium text-slate-900 dark:text-slate-100 mt-1.5 flex items-center justify-between">
+                <span>Plan your sprint</span>
+                <ArrowRight className="w-3.5 h-3.5 text-slate-400" strokeWidth={1.5} aria-hidden="true" />
+              </div>
+              <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
+                Set a sprint goal, assign points, and track burndown on the Backlog view.
+              </p>
+            </button>
+            <button
+              type="button"
+              onClick={() =>
+                canManageUsers && onOpenTeam
+                  ? onOpenTeam()
+                  : onNavigateProjectTab(primaryProject.id, 'docs')
+              }
+              className="text-left p-4 rounded-xl bg-slate-50/80 dark:bg-slate-800/40 border border-slate-200/80 dark:border-slate-800 fb-card-interactive"
+            >
+              <span className="font-mono text-[11px] text-slate-400">03</span>
+              <div className="text-sm font-medium text-slate-900 dark:text-slate-100 mt-1.5 flex items-center justify-between">
+                <span>{canManageUsers && onOpenTeam ? 'Invite your team' : 'Upload project specs'}</span>
+                <ArrowRight className="w-3.5 h-3.5 text-slate-400" strokeWidth={1.5} aria-hidden="true" />
+              </div>
+              <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
+                {canManageUsers && onOpenTeam
+                  ? 'Add members with Admin, PM, Developer, or Client Viewer permissions.'
+                  : 'Store requirements, markdown docs, and PDFs in the project vault.'}
+              </p>
+            </button>
+          </div>
+        </section>
+      )}
+
       {/* Compact Tabular KPI Row */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 fb-stagger">
         <div className="bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 rounded-xl p-5">
           <div className="text-xs text-slate-500 dark:text-slate-400">Overdue &amp; blocked</div>
           <div
@@ -176,7 +278,7 @@ export function TodayHomeView({
 
       {/* Active Sprints Strip */}
       {summary.activeSprints.length > 0 && (
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-4 fb-stagger">
           {summary.activeSprints.map(({ sprint, project, donePts, totalPts, daysLeft }) => {
             const pct = totalPts > 0 ? Math.round((donePts / totalPts) * 100) : 0;
             return (
@@ -184,7 +286,7 @@ export function TodayHomeView({
                 key={sprint.id}
                 type="button"
                 onClick={() => onNavigateProjectTab(project.id, 'board')}
-                className="text-left bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700 rounded-xl p-5 transition-colors"
+                className="text-left bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 rounded-xl p-5 fb-card-interactive"
               >
                 <div className="flex items-center justify-between gap-2 mb-1.5">
                   <span className="text-sm font-medium text-slate-900 dark:text-slate-100 flex items-center gap-2 truncate">
@@ -207,7 +309,7 @@ export function TodayHomeView({
                   </span>
                 </div>
                 <div className="h-1.5 bg-slate-100 dark:bg-slate-800 rounded-full overflow-hidden">
-                  <div className="h-full rounded-full bg-indigo-600" style={{ width: `${pct}%` }} />
+                  <div className="h-full rounded-full bg-indigo-600 fb-progress-fill" style={{ width: `${pct}%` }} />
                 </div>
               </button>
             );

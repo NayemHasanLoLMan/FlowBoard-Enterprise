@@ -10,7 +10,6 @@ import {
   Kanban,
   Layers,
   LayoutDashboard,
-  Loader2,
   Lock,
   Rocket,
   Users,
@@ -28,8 +27,10 @@ import { CommandPalette } from './components/common/CommandPalette';
 import { ConfirmDialog } from './components/common/ConfirmDialog';
 import { ErrorBoundary } from './components/common/ErrorBoundary';
 import { ToastStack } from './components/common/ToastStack';
+import { WorkspaceSkeleton } from './components/common/WorkspaceSkeleton';
 import { TaskDetailDrawer } from './components/drawer/TaskDetailDrawer';
 import { AuthScreen } from './components/layout/AuthScreen';
+import { MobileBottomNav } from './components/layout/MobileBottomNav';
 import { Sidebar, type QuickActionKind } from './components/layout/Sidebar';
 import { Topbar } from './components/layout/Topbar';
 import {
@@ -125,17 +126,47 @@ function WorkspaceApp() {
   const [showNewIssueModal, setShowNewIssueModal] = useState(false);
   const [showNewExpenseModal, setShowNewExpenseModal] = useState(false);
   const [showNewRuleModal, setShowNewRuleModal] = useState(false);
+  const [pendingOps, setPendingOps] = useState(0);
+
+  const anyModalOpen =
+    cmdOpen ||
+    Boolean(activeTaskId) ||
+    showNewTaskModal ||
+    showNewProjectModal ||
+    showNewIssueModal ||
+    showNewExpenseModal ||
+    showNewRuleModal ||
+    Boolean(confirmDialog);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
         setCmdOpen((open) => !open);
+        return;
+      }
+      if (
+        !e.metaKey &&
+        !e.ctrlKey &&
+        !e.altKey &&
+        e.key.toLowerCase() === 'c' &&
+        !anyModalOpen &&
+        activeProject &&
+        perms.canEditTasks
+      ) {
+        const target = e.target as HTMLElement | null;
+        const tag = target?.tagName;
+        if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target?.isContentEditable) {
+          return;
+        }
+        e.preventDefault();
+        setNewTaskDefaultCol(activeProject.columns[1]?.id || activeProject.columns[0]?.id || null);
+        setShowNewTaskModal(true);
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, []);
+  }, [anyModalOpen, activeProject, perms.canEditTasks]);
 
   const activeFinancials = useMemo(
     () => (activeProject ? getProjectFinancials(activeProject, data.users) : null),
@@ -143,6 +174,7 @@ function WorkspaceApp() {
   );
 
   const runAction = async (fn: () => Promise<void>) => {
+    setPendingOps((n) => n + 1);
     try {
       await fn();
     } catch (err) {
@@ -152,18 +184,13 @@ function WorkspaceApp() {
         return;
       }
       addToast(err instanceof Error ? err.message : 'Operation failed', 'error');
+    } finally {
+      setPendingOps((n) => Math.max(0, n - 1));
     }
   };
 
   if (loading) {
-    return (
-      <div className="min-h-screen flex items-center justify-center bg-slate-50 dark:bg-slate-950 text-slate-600 dark:text-slate-300">
-        <div className="flex items-center gap-2.5 text-sm font-medium">
-          <Loader2 className="w-5 h-5 animate-spin text-indigo-600" />
-          Connecting to FlowBoard Enterprise...
-        </div>
-      </div>
-    );
+    return <WorkspaceSkeleton />;
   }
 
   if (!currentUser) {
@@ -228,6 +255,7 @@ function WorkspaceApp() {
     patch: Parameters<typeof api.updateSprint>[2]
   ) => {
     if (!activeProject) return;
+    setPendingOps((n) => n + 1);
     try {
       const res = await api.updateSprint(activeProject.id, sprintId, patch);
       applyWorkspace(res.workspace);
@@ -258,6 +286,8 @@ function WorkspaceApp() {
         return;
       }
       addToast(err instanceof Error ? err.message : 'Failed to update sprint', 'error');
+    } finally {
+      setPendingOps((n) => Math.max(0, n - 1));
     }
   };
 
@@ -277,6 +307,7 @@ function WorkspaceApp() {
           onOpenMobileMenu={() => setMobileMenuOpen(true)}
           onOpenCommandPalette={() => setCmdOpen(true)}
           onNewTask={() => handleQuickAction('task')}
+          isBusy={pendingOps > 0}
         />
 
         {/* Compact Project Sub-Nav: shown on mobile or when sidebar is collapsed (Sidebar owns desktop project nav) */}
@@ -346,7 +377,11 @@ function WorkspaceApp() {
           </div>
         )}
 
-        <main className="flex-1 overflow-auto">
+        <main className="flex-1 overflow-auto pb-16 lg:pb-0">
+          <div
+            key={`${navMode}-${activeProject?.id || ''}-${navMode === 'project' ? projectTab : ''}`}
+            className="fb-view-enter min-h-full"
+          >
           {navMode === 'today' && (
             <TodayHomeView
               projects={accessibleProjects}
@@ -356,6 +391,10 @@ function WorkspaceApp() {
               onOpenTask={openTaskInProject}
               onNavigateProjectTab={navigateToProjectTab}
               onOpenCalendar={() => setNavMode('calendar')}
+              onCreateTask={activeProject && perms.canEditTasks ? () => handleQuickAction('task') : undefined}
+              onOpenTeam={perms.canViewUsers ? () => setNavMode('team') : undefined}
+              canCreateTask={Boolean(activeProject && perms.canEditTasks)}
+              canManageUsers={perms.canManageUsers}
               onRunReminders={async () => {
                 await runAction(async () => {
                   const res = await api.runReminders();
@@ -1033,8 +1072,25 @@ function WorkspaceApp() {
               )}
             </>
           )}
+          </div>
         </main>
       </div>
+
+      <MobileBottomNav
+        navMode={navMode}
+        hasActiveProject={Boolean(activeProject)}
+        canCreateTask={Boolean(activeProject && perms.canEditTasks)}
+        onSelectToday={() => setNavMode('today')}
+        onSelectBoard={() => {
+          if (activeProject) {
+            setNavMode('project');
+            setProjectTab('board');
+          }
+        }}
+        onCreateTask={() => handleQuickAction('task')}
+        onSelectCalendar={() => setNavMode('calendar')}
+        onOpenMenu={() => setMobileMenuOpen(true)}
+      />
 
       {activeTaskId && activeProject && (
         <TaskDetailDrawer

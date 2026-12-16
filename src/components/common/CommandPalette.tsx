@@ -247,13 +247,17 @@ function CommandPaletteDialog({ onClose }: { onClose: () => void }) {
 
   return (
     <div className="fixed inset-0 z-[60] flex items-start justify-center pt-[12vh] px-4">
-      <div className="absolute inset-0 bg-slate-900/50 backdrop-blur-xs" onClick={onClose} aria-hidden="true" />
+      <div
+        className="fb-modal-backdrop absolute inset-0 bg-slate-950/50 backdrop-blur-xs"
+        onClick={onClose}
+        aria-hidden="true"
+      />
       <div
         role="dialog"
         aria-modal="true"
         aria-label="Global Command Palette"
         onKeyDown={handleKeyDown}
-        className="relative w-full max-w-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-2xl overflow-hidden"
+        className="fb-modal-enter relative w-full max-w-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-2xl overflow-hidden"
       >
         <div className="flex items-center gap-3 px-4 py-3.5 border-b border-slate-200 dark:border-slate-800">
           <Search className="w-4 h-4 text-slate-400 shrink-0" aria-hidden="true" />
@@ -322,9 +326,19 @@ function CommandPaletteDialog({ onClose }: { onClose: () => void }) {
           )}
         </div>
 
-        <div className="px-4 py-2 border-t border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/60 flex items-center justify-between text-[11px] text-slate-400">
-          <span>↑↓ Navigate • ↵ Open • Esc Close</span>
-          <span>{items.length} results</span>
+        <div className="px-4 py-2.5 border-t border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/60 flex items-center justify-between text-[11px] text-slate-400">
+          <div className="flex items-center gap-3">
+            <span className="inline-flex items-center gap-1">
+              <kbd className="fb-keycap">↑↓</kbd> Navigate
+            </span>
+            <span className="inline-flex items-center gap-1">
+              <kbd className="fb-keycap">↵</kbd> Open
+            </span>
+            <span className="inline-flex items-center gap-1">
+              <kbd className="fb-keycap">Esc</kbd> Close
+            </span>
+          </div>
+          <span className="font-mono tabular-nums">{items.length} results</span>
         </div>
       </div>
     </div>
