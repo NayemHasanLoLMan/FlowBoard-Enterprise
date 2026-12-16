@@ -17,6 +17,7 @@ import {
 } from 'lucide-react';
 import type { DocumentApprovalStatus, FileFolder, Permissions, Project, ProjectDoc, ProjectFile, User } from '../../types';
 import { formatRelativeTime } from '../../utils/dates';
+import { PageHeader, SegmentedControl } from '../common/UIPrimitives';
 
 const FOLDERS: FileFolder[] = ['Requirements', 'Design', 'Contracts', 'Meeting Packs', 'Other'];
 
@@ -292,30 +293,23 @@ export function ProjectDocsTab({
   return (
     <div className="p-4 lg:p-6 max-w-6xl mx-auto space-y-5">
       {/* Sub-navigation: Living Wiki vs Project File Vault */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="inline-flex rounded-xl bg-slate-100 dark:bg-slate-900 p-1 border border-slate-200 dark:border-slate-800">
-          <button
-            type="button"
-            onClick={() => setSection('wiki')}
-            className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5 ${
-              section === 'wiki' ? 'bg-white dark:bg-slate-800 text-indigo-600 dark:text-indigo-300 shadow-xs' : 'text-slate-500'
-            }`}
-          >
-            <FileText className="w-3.5 h-3.5" />
-            Living Markdown Wiki ({project.docs.length})
-          </button>
-          <button
-            type="button"
-            onClick={() => setSection('files')}
-            className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5 ${
-              section === 'files' ? 'bg-white dark:bg-slate-800 text-indigo-600 dark:text-indigo-300 shadow-xs' : 'text-slate-500'
-            }`}
-          >
-            <FolderOpen className="w-3.5 h-3.5" />
-            Project Document &amp; File Vault ({project.files?.length || 0})
-          </button>
-        </div>
-      </div>
+      <PageHeader
+        kicker={`${project.key} • Knowledge base`}
+        title="Pages & document vault"
+        subtitle="Versioned Markdown documentation alongside categorized project files and review approvals"
+        actions={
+          <SegmentedControl
+            ariaLabel="Documentation section"
+            value={section}
+            onChange={setSection}
+            size="md"
+            options={[
+              { value: 'wiki', label: `Wiki (${project.docs.length})`, icon: FileText },
+              { value: 'files', label: `File vault (${project.files?.length || 0})`, icon: FolderOpen },
+            ]}
+          />
+        }
+      />
 
       {section === 'files' ? (
         <div className="space-y-5">

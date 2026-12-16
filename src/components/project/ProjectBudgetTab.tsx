@@ -3,6 +3,7 @@ import { BarChart3, Check, Download, Plus, ShieldCheck, X } from 'lucide-react';
 import type { Permissions, Project, ProjectFinancials, User } from '../../types';
 import { formatCurrency, formatDateShort } from '../../utils/dates';
 import { exportAsCSV } from '../../utils/export';
+import { PageHeader } from '../common/UIPrimitives';
 
 interface ProjectBudgetTabProps {
   project: Project;
@@ -64,9 +65,34 @@ export function ProjectBudgetTab({
   };
 
   return (
-    <div className="p-4 lg:p-6 max-w-6xl mx-auto space-y-6">
+    <div className="p-6 lg:p-8 max-w-[1440px] mx-auto space-y-6">
+      <PageHeader
+        kicker={`${project.key} • Earned value & spend`}
+        title="Budget & expenses"
+        subtitle="Track actual spend, labor vs expense burn, CPI/SPI indices, and two-step approvals"
+        actions={
+          <>
+            <button
+              type="button"
+              onClick={handleExportCSV}
+              className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 hover:bg-slate-100 dark:hover:bg-slate-800 text-xs font-medium transition-colors"
+            >
+              <Download className="w-3.5 h-3.5 text-slate-400" strokeWidth={1.6} aria-hidden="true" /> Export CSV
+            </button>
+            {perms.canAddExpense && (
+              <button
+                type="button"
+                onClick={onAddExpense}
+                className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg bg-indigo-600 hover:bg-indigo-700 active:scale-[0.98] text-white text-xs font-medium transition-[background-color,transform]"
+              >
+                <Plus className="w-3.5 h-3.5" aria-hidden="true" /> Log expense
+              </button>
+            )}
+          </>
+        }
+      />
       {/* Primary Financial KPIs */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 fb-stagger">
         <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5">
           <div className="text-xs text-slate-500">Total Budget</div>
           <div className="text-2xl font-bold mt-1">{formatCurrency(project.totalBudget, currency)}</div>

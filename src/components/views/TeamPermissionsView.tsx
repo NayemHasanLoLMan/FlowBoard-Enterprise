@@ -4,6 +4,7 @@ import { ROLES } from '../../constants/rbac';
 import { api, type SessionInfo } from '../../services/api';
 import type { Project, RoleId, User } from '../../types';
 import { formatRelativeTime } from '../../utils/dates';
+import { PageHeader } from '../common/UIPrimitives';
 
 interface TeamPermissionsViewProps {
   users: User[];
@@ -139,29 +140,31 @@ export function TeamPermissionsView({
   const adminCount = users.filter((u) => u.role === 'admin' && u.status === 'active').length;
 
   return (
-    <div className="p-6 lg:p-8 max-w-[1440px] mx-auto space-y-6 fb-enter">
-      <div className="bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 rounded-xl p-5">
-        <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
-          <div>
-            <h2 className="text-base font-medium text-slate-900 dark:text-slate-100 flex items-center gap-2">
-              <Shield className="w-4 h-4 text-slate-400" strokeWidth={1.5} aria-hidden="true" />
-              Team &amp; access control
-            </h2>
-            <p className="text-xs text-slate-500 mt-0.5">
-              Server-enforced roles, hourly rates, capacities, and project membership{' '}
-              {!canManage && '(Read-only access)'}
-            </p>
-          </div>
-          {canManage && (
+    <div className="p-6 lg:p-8 max-w-[1440px] mx-auto space-y-6">
+      <PageHeader
+        kicker="Workspace security"
+        title="Team & access control"
+        subtitle={`Server-enforced roles, hourly rates, capacities, and project membership${!canManage ? ' (Read-only access)' : ''}`}
+        actions={
+          canManage ? (
             <button
               type="button"
               onClick={() => setShowInvite((v) => !v)}
-              className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-medium transition-colors"
+              className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 active:scale-[0.98] text-white text-xs font-medium transition-[background-color,transform]"
             >
-              <UserPlus className="w-3.5 h-3.5" strokeWidth={1.5} aria-hidden="true" />
+              <UserPlus className="w-3.5 h-3.5" strokeWidth={1.6} aria-hidden="true" />
               Invite member
             </button>
-          )}
+          ) : undefined
+        }
+      />
+
+      <div className="bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 rounded-2xl p-5">
+        <div className="flex items-center justify-between gap-3 mb-4">
+          <h3 className="text-sm font-medium text-slate-900 dark:text-slate-100 flex items-center gap-2">
+            <Shield className="w-4 h-4 text-indigo-500" strokeWidth={1.6} aria-hidden="true" />
+            Directory ({users.length})
+          </h3>
         </div>
 
         {showInvite && canManage && (

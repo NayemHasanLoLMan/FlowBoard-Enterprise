@@ -12,10 +12,22 @@ import type {
   WorkspaceData,
 } from '../types';
 
+const THEME_STORAGE_KEY = 'fb_theme_v2';
+
+function getStoredTheme(): 'light' | 'dark' {
+  try {
+    const saved = window.localStorage.getItem(THEME_STORAGE_KEY);
+    if (saved === 'light' || saved === 'dark') return saved;
+  } catch {
+    // ignore storage access errors
+  }
+  return 'dark';
+}
+
 const EMPTY_WORKSPACE: WorkspaceData = {
   schemaVersion: SCHEMA_VERSION,
   organizationName: 'FlowBoard Enterprise',
-  theme: 'light',
+  theme: 'dark',
   users: [],
   auditLog: [],
   notifications: [],
@@ -114,7 +126,10 @@ const WorkspaceContext = createContext<WorkspaceContextValue | null>(null);
 
 export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
   const initialRoute = useMemo(() => parseUrlRoute(), []);
-  const [data, setData] = useState<WorkspaceData>(EMPTY_WORKSPACE);
+  const [data, setData] = useState<WorkspaceData>(() => ({
+    ...EMPTY_WORKSPACE,
+    theme: typeof window !== 'undefined' ? getStoredTheme() : 'dark',
+  }));
   const [currentUser, setCurrentUser] = useState<User | null>(null);
   const [loading, setLoading] = useState(true);
   const [wsConnected, setWsConnected] = useState(false);
@@ -160,7 +175,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
 
   const applyWorkspace = useCallback((ws: WorkspaceData) => {
     syncProjectRevisions(ws);
-    setData(ws);
+    setData({ ...ws, theme: getStoredTheme() });
     setCurrentUser((prev) => {
       if (!prev) return null;
       return ws.users.find((u) => u.id === prev.id) ?? prev;
@@ -190,7 +205,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
         if (meRes.status === 'fulfilled') {
           setCurrentUser(meRes.value.user);
           syncProjectRevisions(meRes.value.workspace);
-          setData(meRes.value.workspace);
+          setData({ ...meRes.value.workspace, theme: getStoredTheme() });
         }
       } finally {
         if (active) setLoading(false);
@@ -326,6 +341,11 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
 
   const toggleTheme = useCallback(async () => {
     const nextTheme = data.theme === 'dark' ? 'light' : 'dark';
+    try {
+      window.localStorage.setItem(THEME_STORAGE_KEY, nextTheme);
+    } catch {
+      // ignore storage errors
+    }
     setData((prev) => ({ ...prev, theme: nextTheme }));
     try {
       await api.setTheme(nextTheme);
@@ -339,7 +359,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       try {
         const res = await api.login(email, password);
         setCurrentUser(res.user);
-        setData(res.workspace);
+        setData({ ...res.workspace, theme: getStoredTheme() });
         setNavMode('today');
         addToast(`Signed in as ${res.user.name} (${ROLES[res.user.role].label})`, 'success');
         return true;
@@ -356,9 +376,9 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       try {
         const res = await api.register(payload);
         setCurrentUser(res.user);
-        setData(res.workspace);
+        setData({ ...res.workspace, theme: getStoredTheme() });
         setNavMode('today');
-        addToast(`Welcome to FlowBoard, ${res.user.name}!`, 'success');
+        addToast(`Welcome to FlowBoard, ${res.user.name}`, 'success');
         return true;
       } catch (err) {
         addToast(err instanceof Error ? err.message : 'Registration failed', 'error');
@@ -373,9 +393,9 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       try {
         const res = await api.acceptInvite(token, password);
         setCurrentUser(res.user);
-        setData(res.workspace);
+        setData({ ...res.workspace, theme: getStoredTheme() });
         setNavMode('today');
-        addToast(`Invitation accepted. Welcome, ${res.user.name}!`, 'success');
+        addToast(`Invitation accepted. Welcome, ${res.user.name}`, 'success');
         return true;
       } catch (err) {
         addToast(err instanceof Error ? err.message : 'Invite activation failed', 'error');
@@ -390,7 +410,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       try {
         const res = await api.demoLogin(userId);
         setCurrentUser(res.user);
-        setData(res.workspace);
+        setData({ ...res.workspace, theme: getStoredTheme() });
         setActiveTaskId(null);
         setNavMode('today');
         addToast(`Signed in as ${res.user.name} (${ROLES[res.user.role].label})`, 'success');
@@ -409,7 +429,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
     }
     setActiveTaskId(null);
     setCurrentUser(null);
-    setData(EMPTY_WORKSPACE);
+    setData({ ...EMPTY_WORKSPACE, theme: getStoredTheme() });
     window.history.replaceState(null, '', '/');
   }, []);
 

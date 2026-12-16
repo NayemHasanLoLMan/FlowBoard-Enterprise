@@ -5,6 +5,7 @@ import { diffCalendarDays, formatDateShort, isOverdue, relDate } from '../../uti
 import { isDoneColumnId } from '../../utils/financials';
 import { computeCriticalPath } from '../../utils/scheduling';
 import { IssueTypeIcon } from '../common/JiraPrimitives';
+import { PageHeader } from '../common/UIPrimitives';
 
 interface ProjectTimelineTabProps {
   project: Project;
@@ -127,19 +128,18 @@ export function ProjectTimelineTab({
   };
 
   return (
-    <div className="p-4 lg:p-6 max-w-6xl mx-auto">
-      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl overflow-hidden shadow-xs">
+    <div className="p-6 lg:p-8 max-w-[1440px] mx-auto space-y-6">
+      <PageHeader
+        kicker={`${project.key} • Schedule`}
+        title="Timeline & critical path"
+        subtitle={`Window ${formatDateShort(windowStart)} – ${formatDateShort(windowEnd)} • CPM duration ${cpm.projectDurationDays} days • ${cpm.criticalTaskIds.size} critical path task(s)`}
+      />
+      <div className="bg-white dark:bg-slate-900 border border-slate-200/90 dark:border-slate-800 rounded-2xl overflow-hidden">
         {/* Header Controls */}
-        <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <h3 className="text-sm font-bold flex items-center gap-2">
-              <Calendar className="w-4 h-4 text-indigo-500" aria-hidden="true" />
-              Interactive Gantt Timeline &amp; Critical Path ({formatDateShort(windowStart)} – {formatDateShort(windowEnd)})
-            </h3>
-            <p className="text-xs text-slate-500 mt-0.5">
-              CPM Duration: <strong className="text-slate-700 dark:text-slate-200">{cpm.projectDurationDays} days</strong> •{' '}
-              {cpm.criticalTaskIds.size} critical path task(s)
-            </p>
+        <div className="px-5 py-3.5 border-b border-slate-200/80 dark:border-slate-800 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2 text-xs font-medium text-slate-500 dark:text-slate-400">
+            <Calendar className="w-4 h-4 text-indigo-500" aria-hidden="true" />
+            <span>Gantt schedule</span>
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
@@ -150,7 +150,7 @@ export function ProjectTimelineTab({
                 onClick={() => setGroupByEpic((v) => !v)}
                 className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md text-xs font-semibold border ${
                   groupByEpic
-                    ? 'bg-indigo-50 dark:bg-indigo-950/60 text-[#0055CC] dark:text-indigo-400 border-[#85B8FF]'
+                    ? 'bg-indigo-50 dark:bg-indigo-950/60 text-indigo-600 dark:text-indigo-400 border-indigo-500/40'
                     : 'border-slate-200 dark:border-slate-700 text-slate-500'
                 }`}
               >
@@ -287,7 +287,7 @@ export function ProjectTimelineTab({
                         className="col-span-4 px-3 py-2 border-r border-slate-200 dark:border-slate-700 flex items-center gap-2 text-left text-xs font-bold"
                       >
                         {isCollapsed ? <ChevronRight className="w-3.5 h-3.5 text-slate-400" /> : <ChevronDown className="w-3.5 h-3.5 text-slate-400" />}
-                        <span className="w-2.5 h-2.5 rounded-[2px] shrink-0" style={{ backgroundColor: grp.color }} />
+                        <span className="w-2.5 h-2.5 rounded shrink-0" style={{ backgroundColor: grp.color }} />
                         <span className="truncate">{grp.name}</span>
                         <span className="text-[10px] font-mono text-slate-400 ml-auto">{grp.tasks.length}</span>
                       </button>

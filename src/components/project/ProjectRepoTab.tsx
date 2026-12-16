@@ -12,6 +12,7 @@ import {
 } from 'lucide-react';
 import type { Permissions, Project, User } from '../../types';
 import { formatRelativeTime } from '../../utils/dates';
+import { PageHeader } from '../common/UIPrimitives';
 
 interface ProjectRepoTabProps {
   project: Project;
@@ -113,9 +114,14 @@ export function ProjectRepoTab({
   const webhookEndpoint = `${typeof window !== 'undefined' ? window.location.origin : ''}/api/v1/webhooks/git/${project.id}`;
 
   return (
-    <div className="p-4 lg:p-6 max-w-6xl mx-auto space-y-6">
+    <div className="p-6 lg:p-8 max-w-[1440px] mx-auto space-y-6">
+      <PageHeader
+        kicker={`${project.key} • Source & CI`}
+        title="Code & webhooks"
+        subtitle="Signed GitHub/GitLab webhook ingestion, pull requests, commits, and DORA deployment telemetry"
+      />
       {/* Connected Repo Status Header */}
-      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 space-y-4">
+      <div className="bg-white dark:bg-slate-900 border border-slate-200/90 dark:border-slate-800 rounded-2xl p-5 space-y-4">
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
           <div>
             <div className="flex items-center gap-2 flex-wrap">

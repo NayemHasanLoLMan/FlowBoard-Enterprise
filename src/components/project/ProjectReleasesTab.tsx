@@ -1,9 +1,10 @@
 import React, { useMemo, useState } from 'react';
-import { Check, Copy, Plus, Rocket, Trash2 } from 'lucide-react';
+import { Check, Copy, Plus, Trash2 } from 'lucide-react';
 import type { Permissions, Project, Release, ReleaseStatus, User } from '../../types';
 import { formatDateShort, relDate } from '../../utils/dates';
 import { isDoneColumnId } from '../../utils/financials';
 import { IssueTypeIcon, StatusLozenge } from '../common/JiraPrimitives';
+import { PageHeader, SegmentedControl } from '../common/UIPrimitives';
 
 interface ProjectReleasesTabProps {
   project: Project;
@@ -17,9 +18,9 @@ interface ProjectReleasesTabProps {
 }
 
 const RELEASE_BADGE: Record<ReleaseStatus, string> = {
-  unreleased: 'bg-indigo-50 text-[#0055CC] dark:bg-indigo-950/60 dark:text-indigo-400',
-  released: 'bg-[#DCFFF1] text-[#216E4E] dark:bg-[#1C3329] dark:text-[#4BCE97]',
-  archived: 'bg-[#DFE1E6] text-slate-500 dark:bg-[#2C333A] dark:text-slate-400',
+  unreleased: 'bg-indigo-50 text-indigo-600 dark:bg-indigo-950/60 dark:text-indigo-400',
+  released: 'bg-emerald-500/12 text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300',
+  archived: 'bg-slate-200/80 text-slate-500 dark:bg-slate-800 dark:text-slate-400',
 };
 
 export function ProjectReleasesTab({
@@ -78,51 +79,41 @@ export function ProjectReleasesTab({
   };
 
   return (
-    <div className="p-4 lg:p-6 max-w-6xl mx-auto space-y-5">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h2 className="text-base font-bold flex items-center gap-2">
-            <Rocket className="w-4 h-4 text-indigo-600" aria-hidden="true" />
-            Releases &amp; Fix Versions ({project.releases?.length || 0})
-          </h2>
-          <p className="text-xs text-slate-500 mt-0.5">
-            Track version ship readiness, assign issues to Fix Versions, and export Markdown release notes.
-          </p>
-        </div>
-
-        <div className="flex items-center gap-2">
-          <div className="inline-flex rounded-md border border-[#DCDFE4] dark:border-[#38414A] overflow-hidden text-xs">
-            {(['all', 'unreleased', 'released', 'archived'] as const).map((st) => (
+    <div className="p-6 lg:p-8 max-w-[1440px] mx-auto space-y-6">
+      <PageHeader
+        kicker={`${project.key} • Ship readiness`}
+        title={`Releases (${project.releases?.length || 0})`}
+        subtitle="Track version milestones, inspect linked issues, and export Markdown release notes"
+        actions={
+          <>
+            <SegmentedControl
+              ariaLabel="Filter releases by status"
+              value={statusFilter}
+              onChange={setStatusFilter}
+              options={[
+                { value: 'all', label: 'All' },
+                { value: 'unreleased', label: 'Unreleased' },
+                { value: 'released', label: 'Released' },
+                { value: 'archived', label: 'Archived' },
+              ]}
+            />
+            {perms.canManageSprints && (
               <button
-                key={st}
                 type="button"
-                onClick={() => setStatusFilter(st)}
-                className={`px-2.5 py-1.5 capitalize font-semibold ${
-                  statusFilter === st
-                    ? 'bg-indigo-600 text-white'
-                    : 'bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300'
-                }`}
+                onClick={() => setShowCreate((v) => !v)}
+                className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg bg-indigo-600 hover:bg-indigo-700 active:scale-[0.98] text-white text-xs font-medium transition-[background-color,transform]"
               >
-                {st}
+                <Plus className="w-3.5 h-3.5" aria-hidden="true" /> New version
               </button>
-            ))}
-          </div>
-          {perms.canManageSprints && (
-            <button
-              type="button"
-              onClick={() => setShowCreate((v) => !v)}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold"
-            >
-              <Plus className="w-3.5 h-3.5" aria-hidden="true" /> Create Version
-            </button>
-          )}
-        </div>
-      </div>
+            )}
+          </>
+        }
+      />
 
       {showCreate && perms.canManageSprints && (
         <form
           onSubmit={(e) => void handleCreate(e)}
-          className="bg-white dark:bg-slate-900 border border-[#DCDFE4] dark:border-[#38414A] rounded-[4px] p-4 grid grid-cols-1 sm:grid-cols-12 gap-3 text-xs"
+          className="bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 rounded-xl p-4 grid grid-cols-1 sm:grid-cols-12 gap-3 text-xs"
         >
           <input
             required
@@ -130,14 +121,14 @@ export function ProjectReleasesTab({
             value={name}
             onChange={(e) => setName(e.target.value)}
             placeholder="Version name (e.g. v2.1.0)"
-            className="sm:col-span-3 px-2.5 py-1.5 rounded-md border border-[#DCDFE4] dark:border-[#38414A] bg-slate-100/80 dark:bg-slate-950 font-mono"
+            className="sm:col-span-3 px-2.5 py-1.5 rounded-md border border-slate-200/80 dark:border-slate-800 bg-slate-100/80 dark:bg-slate-950 font-mono"
           />
           <input
             aria-label="Release description"
             value={desc}
             onChange={(e) => setDesc(e.target.value)}
             placeholder="Release summary..."
-            className="sm:col-span-5 px-2.5 py-1.5 rounded-md border border-[#DCDFE4] dark:border-[#38414A] bg-slate-100/80 dark:bg-slate-950"
+            className="sm:col-span-5 px-2.5 py-1.5 rounded-md border border-slate-200/80 dark:border-slate-800 bg-slate-100/80 dark:bg-slate-950"
           />
           <input
             type="date"
@@ -145,7 +136,7 @@ export function ProjectReleasesTab({
             aria-label="Target release date"
             value={releaseDate}
             onChange={(e) => setReleaseDate(e.target.value)}
-            className="sm:col-span-2 px-2.5 py-1.5 rounded-md border border-[#DCDFE4] dark:border-[#38414A] bg-slate-100/80 dark:bg-slate-950"
+            className="sm:col-span-2 px-2.5 py-1.5 rounded-md border border-slate-200/80 dark:border-slate-800 bg-slate-100/80 dark:bg-slate-950"
           />
           <div className="sm:col-span-2 flex gap-1.5">
             <button type="submit" className="flex-1 px-3 py-1.5 rounded-md bg-indigo-600 text-white font-semibold">
@@ -159,7 +150,7 @@ export function ProjectReleasesTab({
       )}
 
       {releases.length === 0 ? (
-        <div className="bg-white dark:bg-slate-900 border border-[#DCDFE4] dark:border-[#38414A] rounded-[4px] p-12 text-center text-xs text-slate-400">
+        <div className="bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 rounded-xl p-12 text-center text-xs text-slate-400">
           No release versions yet. Create a version (e.g. <code className="font-mono">v1.0.0</code>) and link issues via the Fix Version field.
         </div>
       ) : (
@@ -178,7 +169,7 @@ export function ProjectReleasesTab({
             return (
               <div
                 key={rel.id}
-                className="bg-white dark:bg-slate-900 border border-[#DCDFE4] dark:border-[#38414A] rounded-[4px] overflow-hidden"
+                className="bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 rounded-xl overflow-hidden"
               >
                 <div className="p-4 flex flex-wrap items-center justify-between gap-4">
                   <div className="min-w-0 flex-1 space-y-1.5">
@@ -199,14 +190,14 @@ export function ProjectReleasesTab({
 
                     {/* Jira 3-Segment Progress Bar (Done green / In Progress blue / To Do grey) */}
                     <div className="max-w-md space-y-1 pt-1">
-                      <div className="h-2 rounded-full bg-[#DFE1E6] dark:bg-[#2C333A] overflow-hidden flex">
+                      <div className="h-2 rounded-full bg-slate-200/80 dark:bg-slate-800 overflow-hidden flex">
                         <div className="h-full bg-emerald-600" style={{ width: `${(doneCount / total) * 100}%` }} />
                         <div className="h-full bg-indigo-600" style={{ width: `${(inProgCount / total) * 100}%` }} />
                       </div>
                       <div className="text-[11px] text-slate-400 flex items-center gap-3">
                         <span><strong>{relTasks.length}</strong> issues</span>
-                        <span className="text-[#216E4E] dark:text-[#4BCE97]">{doneCount} done</span>
-                        <span className="text-[#0055CC] dark:text-indigo-400">{inProgCount} in progress</span>
+                        <span className="text-emerald-700 dark:text-emerald-300">{doneCount} done</span>
+                        <span className="text-indigo-600 dark:text-indigo-400">{inProgCount} in progress</span>
                         <span>{todoCount} to do</span>
                       </div>
                     </div>
@@ -216,7 +207,7 @@ export function ProjectReleasesTab({
                     <button
                       type="button"
                       onClick={() => void copyReleaseNotes(rel)}
-                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md border border-[#DCDFE4] dark:border-[#38414A] hover:bg-slate-100/80 dark:hover:bg-slate-800 font-semibold"
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md border border-slate-200/80 dark:border-slate-800 hover:bg-slate-100/80 dark:hover:bg-slate-800 font-semibold"
                     >
                       {copiedId === rel.id ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Copy className="w-3.5 h-3.5" />}
                       Release Notes
@@ -234,7 +225,7 @@ export function ProjectReleasesTab({
                       <button
                         type="button"
                         onClick={() => void onUpdateRelease(rel.id, { status: 'archived' })}
-                        className="px-2.5 py-1.5 rounded-md border border-[#DCDFE4] dark:border-[#38414A] text-slate-500 font-semibold"
+                        className="px-2.5 py-1.5 rounded-md border border-slate-200/80 dark:border-slate-800 text-slate-500 font-semibold"
                       >
                         Archive
                       </button>
@@ -253,13 +244,13 @@ export function ProjectReleasesTab({
                 </div>
 
                 {isExpanded && (
-                  <div className="border-t border-[#DCDFE4] dark:border-[#38414A] bg-slate-100/80 dark:bg-slate-950 p-3">
+                  <div className="border-t border-slate-200/80 dark:border-slate-800 bg-slate-100/80 dark:bg-slate-950 p-3">
                     {relTasks.length === 0 ? (
                       <div className="text-xs text-slate-400 py-3 text-center">
                         No issues assigned to {rel.name} yet. Open any issue and set its Fix Version.
                       </div>
                     ) : (
-                      <div className="divide-y divide-[#EBECF0] dark:divide-[#2C333A] bg-white dark:bg-slate-900 border border-[#DCDFE4] dark:border-[#38414A] rounded-md">
+                      <div className="divide-y divide-slate-100 dark:divide-slate-800 bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 rounded-md">
                         {relTasks.map((t) => {
                           const col = project.columns.find((c) => c.id === t.columnId);
                           const assignee = userMap.get(t.assigneeId);

@@ -8,10 +8,10 @@ import {
   Trash2,
   Upload,
   Users,
-  Video,
 } from 'lucide-react';
 import type { ActionItem, Permissions, Project, User } from '../../types';
 import { formatDateShort, relDate } from '../../utils/dates';
+import { EmptyState, PageHeader } from '../common/UIPrimitives';
 
 interface ProjectMeetingsTabProps {
   project: Project;
@@ -144,22 +144,30 @@ export function ProjectMeetingsTab({
   const isVideo = Boolean(activeMeeting?.mediaMimeType?.startsWith('video/'));
 
   return (
-    <div className="p-4 lg:p-6 max-w-6xl mx-auto grid grid-cols-1 lg:grid-cols-12 gap-6">
-      {/* Left List & Scheduler */}
-      <div className="lg:col-span-4 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-4 space-y-3 h-fit">
-        <div className="flex items-center justify-between">
-          <h3 className="text-xs font-medium text-slate-400">
-            Meetings ({project.meetings.length})
-          </h3>
-          {perms.canManageMeetings && (
+    <div className="p-6 lg:p-8 max-w-[1440px] mx-auto space-y-6">
+      <PageHeader
+        kicker={`${project.key} • Ceremonies & recordings`}
+        title={`Meetings (${project.meetings.length})`}
+        subtitle="Schedule reviews, attach audio/video recordings, export .ics invites, and convert action items to tasks"
+        actions={
+          perms.canManageMeetings ? (
             <button
               type="button"
               onClick={() => setShowCreate((v) => !v)}
-              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold"
+              className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 active:scale-[0.98] text-white text-xs font-medium transition-[background-color,transform]"
             >
-              <Plus className="w-3.5 h-3.5" aria-hidden="true" /> Schedule
+              <Plus className="w-3.5 h-3.5" aria-hidden="true" /> Schedule meeting
             </button>
-          )}
+          ) : undefined
+        }
+      />
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+      {/* Left List & Scheduler */}
+      <div className="lg:col-span-4 bg-white dark:bg-slate-900 border border-slate-200/90 dark:border-slate-800 rounded-2xl p-4 space-y-3 h-fit">
+        <div className="flex items-center justify-between">
+          <h3 className="text-xs font-medium text-slate-400">
+            Session log ({project.meetings.length})
+          </h3>
         </div>
 
         {showCreate && perms.canManageMeetings && (
@@ -526,11 +534,13 @@ export function ProjectMeetingsTab({
             </div>
           </>
         ) : (
-          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-12 text-center text-xs text-slate-400">
-            <Video className="w-8 h-8 mx-auto mb-2 opacity-40" aria-hidden="true" />
-            Select or schedule a meeting.
-          </div>
+          <EmptyState
+            illustration="meetings"
+            title="Select or schedule a meeting"
+            description="Review agendas, upload recordings with chapter markers, and turn meeting action items directly into tasks."
+          />
         )}
+      </div>
       </div>
     </div>
   );

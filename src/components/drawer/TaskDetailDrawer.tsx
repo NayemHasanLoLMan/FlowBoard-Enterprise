@@ -6,7 +6,9 @@ import {
   Eye,
   FileUp,
   Link2,
+  Maximize2,
   MessageSquare,
+  Minimize2,
   Paperclip,
   Play,
   Plus,
@@ -103,6 +105,7 @@ export function TaskDetailDrawer({
   const [manualNote, setManualNote] = useState('');
   const [manualBillable, setManualBillable] = useState(true);
   const [newTag, setNewTag] = useState('');
+  const [expanded, setExpanded] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [activityTab, setActivityTab] = useState<'all' | 'comments' | 'history' | 'worklog'>('comments');
   const [newLinkType, setNewLinkType] = useState<IssueLinkType>('relates_to');
@@ -237,9 +240,13 @@ export function TaskDetailDrawer({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-5">
+    <div
+      className={`fixed inset-0 z-50 flex ${
+        expanded ? 'items-end sm:items-center justify-center p-0 sm:p-5' : 'justify-end'
+      }`}
+    >
       <div
-        className="fb-modal-backdrop absolute inset-0 bg-slate-950/50 backdrop-blur-xs"
+        className="fb-modal-backdrop absolute inset-0 bg-slate-950/55 backdrop-blur-xs"
         onClick={onClose}
         aria-hidden="true"
       />
@@ -248,7 +255,11 @@ export function TaskDetailDrawer({
         role="dialog"
         aria-modal="true"
         aria-label={`Issue ${task.key} Details`}
-        className="fb-drawer-enter relative w-full max-w-5xl h-[92vh] bg-white dark:bg-slate-900 rounded-t-2xl sm:rounded-2xl shadow-2xl border border-slate-200 dark:border-slate-800 flex flex-col overflow-hidden"
+        className={
+          expanded
+            ? 'fb-modal-enter relative w-full max-w-5xl h-[92vh] bg-white dark:bg-slate-900 rounded-t-2xl sm:rounded-2xl shadow-2xl border border-slate-200 dark:border-slate-800 flex flex-col overflow-hidden'
+            : 'fb-slide-over relative w-full max-w-4xl h-full bg-white dark:bg-slate-900 border-l border-slate-200 dark:border-slate-800 shadow-2xl flex flex-col overflow-hidden'
+        }
       >
         {/* Breadcrumb Header */}
         <div className="px-5 py-3 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2 shrink-0 bg-white dark:bg-slate-900">
@@ -319,9 +330,18 @@ export function TaskDetailDrawer({
             )}
             <button
               type="button"
+              onClick={() => setExpanded((v) => !v)}
+              aria-label={expanded ? 'Dock inspector to right' : 'Expand inspector to center view'}
+              title={expanded ? 'Dock right' : 'Expand view'}
+              className="hidden sm:inline-flex p-1.5 rounded-md text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+            >
+              {expanded ? <Minimize2 className="w-4 h-4" /> : <Maximize2 className="w-4 h-4" />}
+            </button>
+            <button
+              type="button"
               onClick={onClose}
               aria-label="Close issue dialog"
-              className="p-1.5 rounded-md text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800"
+              className="p-1.5 rounded-md text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
             >
               <X className="w-4 h-4" />
             </button>
@@ -430,7 +450,7 @@ export function TaskDetailDrawer({
                     value={newSub}
                     onChange={(e) => setNewSub(e.target.value)}
                     placeholder="Add child subtask..."
-                    className="flex-1 px-2.5 py-1.5 rounded-md border border-[#DCDFE4] dark:border-[#38414A] bg-white dark:bg-slate-950 text-xs"
+                    className="flex-1 px-2.5 py-1.5 rounded-md border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-950 text-xs"
                   />
                   <button type="submit" className="px-3 py-1.5 rounded-md bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold">
                     Add
@@ -484,7 +504,7 @@ export function TaskDetailDrawer({
                     return (
                       <div
                         key={`${lnk.type}-${lnk.taskKey}-${idx}`}
-                        className="flex items-center justify-between px-2.5 py-1.5 rounded-md bg-slate-100/80 dark:bg-slate-950 border border-[#DCDFE4] dark:border-[#38414A] text-xs"
+                        className="flex items-center justify-between px-2.5 py-1.5 rounded-md bg-slate-100/80 dark:bg-slate-950 border border-slate-200/80 dark:border-slate-800 text-xs"
                       >
                         <button
                           type="button"
@@ -524,7 +544,7 @@ export function TaskDetailDrawer({
                       aria-label="Issue link type"
                       value={newLinkType}
                       onChange={(e) => setNewLinkType(e.target.value as IssueLinkType)}
-                      className="px-2 py-1 rounded-md border border-[#DCDFE4] dark:border-[#38414A] bg-white dark:bg-slate-950"
+                      className="px-2 py-1 rounded-md border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-950"
                     >
                       <option value="relates_to">relates to</option>
                       <option value="blocks">blocks</option>
@@ -535,7 +555,7 @@ export function TaskDetailDrawer({
                       aria-label="Select issue to link"
                       value={newLinkKey}
                       onChange={(e) => setNewLinkKey(e.target.value)}
-                      className="flex-1 min-w-0 px-2 py-1 rounded-md border border-[#DCDFE4] dark:border-[#38414A] bg-white dark:bg-slate-950"
+                      className="flex-1 min-w-0 px-2 py-1 rounded-md border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-950"
                     >
                       <option value="">Link issue...</option>
                       {otherTasks.map((ot) => (
@@ -552,7 +572,7 @@ export function TaskDetailDrawer({
                     onChange={(e) => {
                       if (e.target.value) toggleBlocker(e.target.value);
                     }}
-                    className="px-2 py-1 rounded-md border border-[#DCDFE4] dark:border-[#38414A] bg-white dark:bg-slate-950 text-xs"
+                    className="px-2 py-1 rounded-md border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-950 text-xs"
                   >
                     <option value="">+ Add hard blocker (cycle-checked)...</option>
                     {otherTasks.map((ot) => (
@@ -577,7 +597,7 @@ export function TaskDetailDrawer({
                       type="button"
                       disabled={uploading}
                       onClick={() => fileInputRef.current?.click()}
-                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-xs font-semibold border border-[#DCDFE4] dark:border-[#38414A] hover:bg-slate-100 dark:hover:bg-slate-800"
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-xs font-semibold border border-slate-200/80 dark:border-slate-800 hover:bg-slate-100 dark:hover:bg-slate-800"
                     >
                       <FileUp className="w-3.5 h-3.5" /> {uploading ? 'Uploading...' : 'Attach'}
                     </button>
@@ -592,7 +612,7 @@ export function TaskDetailDrawer({
                       href={att.url}
                       target="_blank"
                       rel="noreferrer"
-                      className="flex items-center justify-between p-2 rounded-md bg-slate-100/80 dark:bg-slate-950 border border-[#DCDFE4] dark:border-[#38414A] text-xs hover:border-indigo-600"
+                      className="flex items-center justify-between p-2 rounded-md bg-slate-100/80 dark:bg-slate-950 border border-slate-200/80 dark:border-slate-800 text-xs hover:border-indigo-600"
                     >
                       <span className="font-medium truncate">{att.filename}</span>
                       <span className="text-[11px] text-slate-400 shrink-0 ml-2">
@@ -605,7 +625,7 @@ export function TaskDetailDrawer({
             </div>
 
             {/* Jira Tabbed Activity Section (All | Comments | History | Work log) */}
-            <div className="pt-2 border-t border-[#DCDFE4] dark:border-[#38414A] space-y-3">
+            <div className="pt-2 border-t border-slate-200/80 dark:border-slate-800 space-y-3">
               <div className="flex items-center justify-between flex-wrap gap-2">
                 <span className="text-xs font-bold">Activity</span>
                 <div className="inline-flex items-center gap-1 text-xs">
@@ -624,8 +644,8 @@ export function TaskDetailDrawer({
                       onClick={() => setActivityTab(id)}
                       className={`px-2 py-1 rounded-md text-[11px] font-semibold transition-colors ${
                         activityTab === id
-                          ? 'bg-indigo-50 dark:bg-indigo-950/60 text-[#0055CC] dark:text-indigo-400'
-                          : 'bg-[#F1F2F4] dark:bg-[#2C333A] text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700'
+                          ? 'bg-indigo-50 dark:bg-indigo-950/60 text-indigo-600 dark:text-indigo-400'
+                          : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700'
                       }`}
                     >
                       {label}
@@ -652,7 +672,7 @@ export function TaskDetailDrawer({
                         value={newComment}
                         onChange={(e) => setNewComment(e.target.value)}
                         placeholder="Add a comment... (tip: type @Marcus to mention)"
-                        className="flex-1 px-3 py-2 rounded-md border border-[#DCDFE4] dark:border-[#38414A] bg-white dark:bg-slate-950 text-xs"
+                        className="flex-1 px-3 py-2 rounded-md border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-950 text-xs"
                       />
                       <button
                         type="submit"
@@ -666,7 +686,7 @@ export function TaskDetailDrawer({
                   {task.comments.map((c) => {
                     const author = userMap.get(c.authorId);
                     return (
-                      <div key={c.id} className="p-3 rounded-md bg-slate-100/80 dark:bg-slate-950 border border-[#EBECF0] dark:border-slate-800 text-xs">
+                      <div key={c.id} className="p-3 rounded-md bg-slate-100/80 dark:bg-slate-950 border border-slate-200/70 dark:border-slate-800 text-xs">
                         <div className="flex items-center justify-between mb-1">
                           <span className="font-semibold flex items-center gap-1.5">
                             <MessageSquare className="w-3 h-3 text-indigo-600" />
@@ -715,7 +735,7 @@ export function TaskDetailDrawer({
                         setManualHours('');
                         setManualNote('');
                       }}
-                      className="flex flex-wrap gap-2 p-2.5 rounded-md bg-slate-100/80 dark:bg-slate-950 border border-[#DCDFE4] dark:border-[#38414A]"
+                      className="flex flex-wrap gap-2 p-2.5 rounded-md bg-slate-100/80 dark:bg-slate-950 border border-slate-200/80 dark:border-slate-800"
                     >
                       <input
                         type="number"
@@ -726,21 +746,21 @@ export function TaskDetailDrawer({
                         value={manualHours}
                         onChange={(e) => setManualHours(e.target.value)}
                         placeholder="Hours (e.g. 2)"
-                        className="w-24 px-2 py-1 rounded-md border border-[#DCDFE4] dark:border-[#38414A] bg-white dark:bg-slate-900 text-xs"
+                        className="w-24 px-2 py-1 rounded-md border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900 text-xs"
                       />
                       <input
                         aria-label="Time entry note"
                         value={manualNote}
                         onChange={(e) => setManualNote(e.target.value)}
                         placeholder="Work logged..."
-                        className="flex-1 min-w-[120px] px-2 py-1 rounded-md border border-[#DCDFE4] dark:border-[#38414A] bg-white dark:bg-slate-900 text-xs"
+                        className="flex-1 min-w-[120px] px-2 py-1 rounded-md border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900 text-xs"
                       />
                       <label className="inline-flex items-center gap-1 text-[11px] text-slate-500">
                         <input
                           type="checkbox"
                           checked={manualBillable}
                           onChange={(e) => setManualBillable(e.target.checked)}
-                          className="rounded-[2px] accent-[#0C66E4]"
+                          className="rounded accent-indigo-600"
                         />
                         Billable
                       </label>
@@ -766,7 +786,7 @@ export function TaskDetailDrawer({
           </div>
 
           {/* RIGHT COLUMN (Jira Details Panel) */}
-          <div className="lg:col-span-4 p-5 space-y-4 bg-[#FAFBFC] dark:bg-slate-950">
+          <div className="lg:col-span-4 p-5 space-y-4 bg-slate-50 dark:bg-slate-950">
             {/* Prominent Status Selector */}
             <div className="flex items-center justify-between gap-2">
               <div className="flex-1">
@@ -788,8 +808,8 @@ export function TaskDetailDrawer({
             </div>
 
             {/* Pinned Details Card */}
-            <div className="rounded-[4px] border border-[#DCDFE4] dark:border-[#38414A] bg-white dark:bg-slate-900 divide-y divide-[#EBECF0] dark:divide-[#2C333A] text-xs">
-              <div className="px-3.5 py-2.5 font-bold text-slate-900 dark:text-[#DEE4EA]">Details</div>
+            <div className="rounded-xl border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900 divide-y divide-slate-100 dark:divide-slate-800 text-xs">
+              <div className="px-3.5 py-2.5 font-bold text-slate-900 dark:text-slate-100">Details</div>
               <div className="p-3.5 space-y-3">
                 <div className="grid grid-cols-12 items-center gap-2">
                   <label htmlFor={ids.assignee} className="col-span-5 text-slate-500 font-medium">Assignee</label>
@@ -798,7 +818,7 @@ export function TaskDetailDrawer({
                     disabled={!perms.canEditTasks}
                     value={task.assigneeId}
                     onChange={(e) => void onUpdateTask(task.id, { assigneeId: e.target.value })}
-                    className="col-span-7 px-2 py-1 rounded-md border border-[#DCDFE4] dark:border-[#38414A] bg-slate-100/80 dark:bg-slate-950"
+                    className="col-span-7 px-2 py-1 rounded-md border border-slate-200/80 dark:border-slate-800 bg-slate-100/80 dark:bg-slate-950"
                   >
                     {assignableUsers.map((u) => <option key={u.id} value={u.id}>{u.name}</option>)}
                   </select>
@@ -811,7 +831,7 @@ export function TaskDetailDrawer({
                     disabled={!perms.canEditTasks}
                     value={task.reporterId || ''}
                     onChange={(e) => void onUpdateTask(task.id, { reporterId: e.target.value || undefined })}
-                    className="col-span-7 px-2 py-1 rounded-md border border-[#DCDFE4] dark:border-[#38414A] bg-slate-100/80 dark:bg-slate-950"
+                    className="col-span-7 px-2 py-1 rounded-md border border-slate-200/80 dark:border-slate-800 bg-slate-100/80 dark:bg-slate-950"
                   >
                     <option value="">Unset</option>
                     {users.map((u) => <option key={u.id} value={u.id}>{u.name}</option>)}
@@ -825,7 +845,7 @@ export function TaskDetailDrawer({
                     disabled={!perms.canEditTasks}
                     value={task.issueType}
                     onChange={(e) => void onUpdateTask(task.id, { issueType: e.target.value as TaskIssueType })}
-                    className="col-span-7 px-2 py-1 rounded-md border border-[#DCDFE4] dark:border-[#38414A] bg-slate-100/80 dark:bg-slate-950 capitalize"
+                    className="col-span-7 px-2 py-1 rounded-md border border-slate-200/80 dark:border-slate-800 bg-slate-100/80 dark:bg-slate-950 capitalize"
                   >
                     <option value="task">Task</option>
                     <option value="story">Story</option>
@@ -843,7 +863,7 @@ export function TaskDetailDrawer({
                     disabled={!perms.canEditTasks}
                     value={task.priority}
                     onChange={(e) => void onUpdateTask(task.id, { priority: e.target.value as PriorityId })}
-                    className="col-span-7 px-2 py-1 rounded-md border border-[#DCDFE4] dark:border-[#38414A] bg-slate-100/80 dark:bg-slate-950"
+                    className="col-span-7 px-2 py-1 rounded-md border border-slate-200/80 dark:border-slate-800 bg-slate-100/80 dark:bg-slate-950"
                   >
                     <option value="urgent">Urgent</option>
                     <option value="high">High</option>
@@ -859,7 +879,7 @@ export function TaskDetailDrawer({
                     disabled={!perms.canEditTasks}
                     value={task.sprintId || ''}
                     onChange={(e) => void onUpdateTask(task.id, { sprintId: e.target.value || undefined })}
-                    className="col-span-7 px-2 py-1 rounded-md border border-[#DCDFE4] dark:border-[#38414A] bg-slate-100/80 dark:bg-slate-950"
+                    className="col-span-7 px-2 py-1 rounded-md border border-slate-200/80 dark:border-slate-800 bg-slate-100/80 dark:bg-slate-950"
                   >
                     <option value="">Backlog</option>
                     {project.sprints.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
@@ -873,7 +893,7 @@ export function TaskDetailDrawer({
                     disabled={!perms.canEditTasks}
                     value={task.epicId || ''}
                     onChange={(e) => void onUpdateTask(task.id, { epicId: e.target.value || undefined })}
-                    className="col-span-7 px-2 py-1 rounded-md border border-[#DCDFE4] dark:border-[#38414A] bg-slate-100/80 dark:bg-slate-950"
+                    className="col-span-7 px-2 py-1 rounded-md border border-slate-200/80 dark:border-slate-800 bg-slate-100/80 dark:bg-slate-950"
                   >
                     <option value="">None</option>
                     {project.epics.map((ep) => <option key={ep.id} value={ep.id}>{ep.name}</option>)}
@@ -887,7 +907,7 @@ export function TaskDetailDrawer({
                     disabled={!perms.canEditTasks}
                     value={task.fixVersionId || ''}
                     onChange={(e) => void onUpdateTask(task.id, { fixVersionId: e.target.value || undefined })}
-                    className="col-span-7 px-2 py-1 rounded-md border border-[#DCDFE4] dark:border-[#38414A] bg-slate-100/80 dark:bg-slate-950"
+                    className="col-span-7 px-2 py-1 rounded-md border border-slate-200/80 dark:border-slate-800 bg-slate-100/80 dark:bg-slate-950"
                   >
                     <option value="">None</option>
                     {(project.releases || []).map((rel) => <option key={rel.id} value={rel.id}>{rel.name}</option>)}
@@ -906,7 +926,7 @@ export function TaskDetailDrawer({
                     onChange={(e) =>
                       void onUpdateTask(task.id, { storyPoints: Math.max(0, Math.min(100, parseInt(e.target.value, 10) || 0)) })
                     }
-                    className="col-span-7 px-2 py-1 rounded-md border border-[#DCDFE4] dark:border-[#38414A] bg-slate-100/80 dark:bg-slate-950 font-mono"
+                    className="col-span-7 px-2 py-1 rounded-md border border-slate-200/80 dark:border-slate-800 bg-slate-100/80 dark:bg-slate-950 font-mono"
                   />
                 </div>
 
@@ -918,7 +938,7 @@ export function TaskDetailDrawer({
                     disabled={!perms.canEditTasks}
                     value={task.startDate || ''}
                     onChange={(e) => void onUpdateTask(task.id, { startDate: e.target.value })}
-                    className="col-span-7 px-2 py-1 rounded-md border border-[#DCDFE4] dark:border-[#38414A] bg-slate-100/80 dark:bg-slate-950"
+                    className="col-span-7 px-2 py-1 rounded-md border border-slate-200/80 dark:border-slate-800 bg-slate-100/80 dark:bg-slate-950"
                   />
                 </div>
 
@@ -930,19 +950,19 @@ export function TaskDetailDrawer({
                     disabled={!perms.canEditTasks}
                     value={task.dueDate || ''}
                     onChange={(e) => void onUpdateTask(task.id, { dueDate: e.target.value })}
-                    className="col-span-7 px-2 py-1 rounded-md border border-[#DCDFE4] dark:border-[#38414A] bg-slate-100/80 dark:bg-slate-950"
+                    className="col-span-7 px-2 py-1 rounded-md border border-slate-200/80 dark:border-slate-800 bg-slate-100/80 dark:bg-slate-950"
                   />
                 </div>
 
                 {/* Time Tracking Summary */}
-                <div className="pt-2 border-t border-[#EBECF0] dark:border-slate-800 space-y-1.5">
+                <div className="pt-2 border-t border-slate-200/70 dark:border-slate-800 space-y-1.5">
                   <div className="flex items-center justify-between">
                     <span className="text-slate-500 font-medium flex items-center gap-1">
                       <Clock className="w-3.5 h-3.5 text-indigo-600" /> Time Logged
                     </span>
                     <span className="font-mono font-bold">{totalLogged.toFixed(2)}h</span>
                   </div>
-                  <div className="h-1.5 rounded-full bg-[#DFE1E6] dark:bg-[#2C333A] overflow-hidden">
+                  <div className="h-1.5 rounded-full bg-slate-200/80 dark:bg-slate-800 overflow-hidden">
                     <div
                       className="h-full bg-indigo-600"
                       style={{
@@ -953,13 +973,13 @@ export function TaskDetailDrawer({
                 </div>
 
                 {/* Labels */}
-                <div className="pt-2 border-t border-[#EBECF0] dark:border-slate-800 space-y-1.5">
+                <div className="pt-2 border-t border-slate-200/70 dark:border-slate-800 space-y-1.5">
                   <span className="text-slate-500 font-medium block">Labels</span>
                   <div className="flex flex-wrap gap-1">
                     {task.tags.map((tag) => (
                       <span
                         key={tag}
-                        className="inline-flex items-center gap-1 text-[11px] px-1.5 py-0.5 rounded-md bg-[#F1F2F4] dark:bg-[#2C333A] text-slate-500 dark:text-slate-300"
+                        className="inline-flex items-center gap-1 text-[11px] px-1.5 py-0.5 rounded-md bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-300"
                       >
                         {tag}
                         {perms.canEditTasks && (
@@ -982,7 +1002,7 @@ export function TaskDetailDrawer({
                         value={newTag}
                         onChange={(e) => setNewTag(e.target.value)}
                         placeholder="Add label..."
-                        className="flex-1 px-2 py-1 rounded-md border border-[#DCDFE4] dark:border-[#38414A] bg-slate-100/80 dark:bg-slate-950"
+                        className="flex-1 px-2 py-1 rounded-md border border-slate-200/80 dark:border-slate-800 bg-slate-100/80 dark:bg-slate-950"
                       />
                       <button type="submit" aria-label="Add tag button" className="px-2 py-1 rounded-md bg-slate-200 dark:bg-slate-700 font-semibold">
                         <Plus className="w-3 h-3" />

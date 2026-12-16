@@ -1,9 +1,10 @@
 import { useMemo, useState } from 'react';
-import { BarChart3, CheckCircle2, Layers, TrendingUp } from 'lucide-react';
+import { CheckCircle2, Layers, TrendingUp } from 'lucide-react';
 import type { Project, User } from '../../types';
 import { formatDateShort } from '../../utils/dates';
 import { isDoneColumnId } from '../../utils/financials';
 import { IssueTypeIcon, PriorityIcon, StatusLozenge } from '../common/JiraPrimitives';
+import { EmptyState, PageHeader, SegmentedControl } from '../common/UIPrimitives';
 
 interface ProjectReportsTabProps {
   project: Project;
@@ -66,66 +67,55 @@ export function ProjectReportsTab({ project, users, onOpenTask }: ProjectReports
   }, [project]);
 
   return (
-    <div className="p-4 lg:p-6 max-w-6xl mx-auto space-y-5">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h2 className="text-base font-bold flex items-center gap-2">
-            <BarChart3 className="w-4 h-4 text-indigo-600" aria-hidden="true" />
-            Agile Reports &amp; Delivery Analytics
-          </h2>
-          <p className="text-xs text-slate-500 mt-0.5">
-            Jira-style Velocity Chart, Sprint Completion Report, and Cumulative Status Distribution.
-          </p>
-        </div>
-
-        <div className="inline-flex rounded-md border border-[#DCDFE4] dark:border-[#38414A] overflow-hidden text-xs">
-          {(
-            [
-              ['velocity', 'Velocity Chart'],
-              ['sprint', 'Sprint Report'],
-              ['cfd', 'Cumulative Flow & Mix'],
-            ] as const
-          ).map(([id, label]) => (
-            <button
-              key={id}
-              type="button"
-              onClick={() => setReport(id)}
-              className={`px-3 py-1.5 font-semibold ${
-                report === id
-                  ? 'bg-indigo-600 text-white'
-                  : 'bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300'
-              }`}
-            >
-              {label}
-            </button>
-          ))}
-        </div>
-      </div>
+    <div className="p-6 lg:p-8 max-w-[1440px] mx-auto space-y-6">
+      <PageHeader
+        kicker={`${project.key} • Analytics`}
+        title="Delivery reports"
+        subtitle="Sprint velocity trends, completion breakdown, and cumulative workflow distribution"
+        actions={
+          <SegmentedControl
+            ariaLabel="Report type"
+            value={report}
+            onChange={setReport}
+            options={[
+              { value: 'velocity', label: 'Velocity' },
+              { value: 'sprint', label: 'Sprint' },
+              { value: 'cfd', label: 'Flow & mix' },
+            ]}
+          />
+        }
+      />
 
       {report === 'velocity' && (
-        <div className="bg-white dark:bg-slate-900 border border-[#DCDFE4] dark:border-[#38414A] rounded-[4px] p-5 space-y-5">
+        <div className="bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 rounded-2xl p-6 space-y-5 fb-view-enter">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
-              <h3 className="text-sm font-bold flex items-center gap-2">
-                <TrendingUp className="w-4 h-4 text-indigo-600" />
-                Velocity Chart (Committed vs Completed Story Points)
+              <h3 className="text-sm font-medium text-slate-900 dark:text-slate-100 flex items-center gap-2">
+                <TrendingUp className="w-4 h-4 text-indigo-500" strokeWidth={1.6} />
+                Sprint velocity (committed vs completed points)
               </h3>
               <p className="text-xs text-slate-400 mt-0.5">
-                Average completed velocity: <strong className="text-slate-900 dark:text-white">{avgVelocity} pts / sprint</strong>
+                Average completed velocity:{' '}
+                <strong className="font-mono tabular-nums text-slate-900 dark:text-white">{avgVelocity} pts / sprint</strong>
               </p>
             </div>
-            <div className="flex items-center gap-4 text-xs">
+            <div className="flex items-center gap-4 text-xs text-slate-500">
               <span className="inline-flex items-center gap-1.5">
-                <span className="w-3 h-3 rounded-[2px] bg-[#B3B9C4] dark:bg-[#454F59]" /> Commitment
+                <span className="w-2.5 h-2.5 rounded-sm bg-slate-400 dark:bg-slate-600" /> Committed
               </span>
               <span className="inline-flex items-center gap-1.5">
-                <span className="w-3 h-3 rounded-[2px] bg-emerald-600" /> Completed
+                <span className="w-2.5 h-2.5 rounded-sm bg-emerald-500" /> Completed
               </span>
             </div>
           </div>
 
           {velocityData.length === 0 ? (
-            <div className="py-12 text-center text-xs text-slate-400">Create sprints and assign tasks to see velocity trends.</div>
+            <EmptyState
+              compact
+              illustration="reports"
+              title="No sprint velocity data yet"
+              description="Create sprints and assign story points to track team throughput over time."
+            />
           ) : (
             <svg viewBox="0 0 640 240" className="w-full h-60" role="img" aria-label="Sprint velocity bar chart">
               {[0, 0.25, 0.5, 0.75, 1].map((f) => {
@@ -147,8 +137,8 @@ export function ProjectReportsTab({ project, users, onOpenTask }: ProjectReports
                 const compH = (v.completed / maxVel) * 165;
                 return (
                   <g key={v.sprint.id}>
-                    <rect x={centerX - barW - 3} y={195 - commH} width={barW} height={commH} rx="2" fill="#B3B9C4" />
-                    <rect x={centerX + 3} y={195 - compH} width={barW} height={compH} rx="2" fill="#22A06B" />
+                    <rect x={centerX - barW - 3} y={195 - commH} width={barW} height={commH} rx="2" fill="#636977" />
+                    <rect x={centerX + 3} y={195 - compH} width={barW} height={compH} rx="2" fill="#10b981" />
                     <text x={centerX - barW / 2 - 3} y={190 - commH} textAnchor="middle" className="fill-slate-500 text-[10px] font-mono">
                       {v.committed}
                     </text>
@@ -168,7 +158,7 @@ export function ProjectReportsTab({ project, users, onOpenTask }: ProjectReports
 
       {report === 'sprint' && (
         <div className="space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-2 bg-white dark:bg-slate-900 border border-[#DCDFE4] dark:border-[#38414A] rounded-[4px] p-4">
+          <div className="flex flex-wrap items-center justify-between gap-2 bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 rounded-xl p-4">
             <div className="flex items-center gap-2 text-xs">
               <Layers className="w-4 h-4 text-indigo-600" />
               <label htmlFor="report-sprint-select" className="font-bold">Sprint:</label>
@@ -176,7 +166,7 @@ export function ProjectReportsTab({ project, users, onOpenTask }: ProjectReports
                 id="report-sprint-select"
                 value={selectedSprint?.id || ''}
                 onChange={(e) => setSprintId(e.target.value)}
-                className="px-2.5 py-1 rounded-md border border-[#DCDFE4] dark:border-[#38414A] bg-slate-100/80 dark:bg-slate-950 font-semibold"
+                className="px-2.5 py-1 rounded-md border border-slate-200/80 dark:border-slate-800 bg-slate-100/80 dark:bg-slate-950 font-semibold"
               >
                 {project.sprints.map((s) => (
                   <option key={s.id} value={s.id}>
@@ -189,7 +179,7 @@ export function ProjectReportsTab({ project, users, onOpenTask }: ProjectReports
               <div className="text-xs text-slate-500">
                 {formatDateShort(selectedSprint.startDate, true)} → {formatDateShort(selectedSprint.endDate, true)}
                 {' • '}
-                Completed: <strong className="text-[#216E4E] dark:text-[#4BCE97]">
+                Completed: <strong className="text-emerald-700 dark:text-emerald-300">
                   {sprintCompletedTasks.reduce((s, t) => s + t.storyPoints, 0)} pts
                 </strong>
                 {' / '}
@@ -202,17 +192,17 @@ export function ProjectReportsTab({ project, users, onOpenTask }: ProjectReports
 
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
             {[
-              { title: `Completed Issues (${sprintCompletedTasks.length})`, items: sprintCompletedTasks, accent: 'text-[#216E4E] dark:text-[#4BCE97]' },
+              { title: `Completed Issues (${sprintCompletedTasks.length})`, items: sprintCompletedTasks, accent: 'text-emerald-700 dark:text-emerald-300' },
               { title: `Incomplete / Not Completed (${sprintIncompleteTasks.length})`, items: sprintIncompleteTasks, accent: 'text-amber-600 dark:text-amber-400' },
             ].map((section) => (
-              <div key={section.title} className="bg-white dark:bg-slate-900 border border-[#DCDFE4] dark:border-[#38414A] rounded-[4px] overflow-hidden">
-                <div className={`px-4 py-2.5 border-b border-[#DCDFE4] dark:border-[#38414A] bg-slate-100/80 dark:bg-slate-950 text-xs font-bold flex items-center gap-1.5 ${section.accent}`}>
+              <div key={section.title} className="bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 rounded-xl overflow-hidden">
+                <div className={`px-4 py-2.5 border-b border-slate-200/80 dark:border-slate-800 bg-slate-100/80 dark:bg-slate-950 text-xs font-bold flex items-center gap-1.5 ${section.accent}`}>
                   <CheckCircle2 className="w-3.5 h-3.5" /> {section.title}
                 </div>
                 {section.items.length === 0 ? (
                   <div className="p-6 text-center text-xs text-slate-400">None in this sprint.</div>
                 ) : (
-                  <div className="divide-y divide-[#EBECF0] dark:divide-[#2C333A]">
+                  <div className="divide-y divide-slate-100 dark:divide-slate-800">
                     {section.items.map((t) => {
                       const col = project.columns.find((c) => c.id === t.columnId);
                       const who = userMap.get(t.assigneeId);
@@ -247,9 +237,9 @@ export function ProjectReportsTab({ project, users, onOpenTask }: ProjectReports
 
       {report === 'cfd' && (
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-          <div className="bg-white dark:bg-slate-900 border border-[#DCDFE4] dark:border-[#38414A] rounded-[4px] p-5 space-y-4">
+          <div className="bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 rounded-xl p-5 space-y-4">
             <h3 className="text-sm font-bold">Cumulative Status Distribution</h3>
-            <div className="h-5 rounded-md overflow-hidden flex bg-[#DFE1E6] dark:bg-[#2C333A]">
+            <div className="h-5 rounded-md overflow-hidden flex bg-slate-200/80 dark:bg-slate-800">
               <div className="bg-emerald-600" style={{ width: `${(statusFlow.done / statusFlow.total) * 100}%` }} title={`Done: ${statusFlow.done}`} />
               <div className="bg-indigo-600" style={{ width: `${(statusFlow.inProgress / statusFlow.total) * 100}%` }} title={`In Progress: ${statusFlow.inProgress}`} />
               <div className="bg-[#8590A2]" style={{ width: `${(statusFlow.todo / statusFlow.total) * 100}%` }} title={`To Do: ${statusFlow.todo}`} />
@@ -260,17 +250,17 @@ export function ProjectReportsTab({ project, users, onOpenTask }: ProjectReports
                 <div className="text-xl font-bold mt-1">{statusFlow.todo}</div>
               </div>
               <div className="p-3 rounded-md bg-indigo-50 dark:bg-indigo-950/60">
-                <div className="text-[10px] font-bold uppercase text-[#0055CC] dark:text-indigo-400">In Progress</div>
-                <div className="text-xl font-bold mt-1 text-[#0055CC] dark:text-indigo-400">{statusFlow.inProgress}</div>
+                <div className="text-[10px] font-bold uppercase text-indigo-600 dark:text-indigo-400">In Progress</div>
+                <div className="text-xl font-bold mt-1 text-indigo-600 dark:text-indigo-400">{statusFlow.inProgress}</div>
               </div>
-              <div className="p-3 rounded-md bg-[#DCFFF1] dark:bg-[#1C3329]">
-                <div className="text-[10px] font-bold uppercase text-[#216E4E] dark:text-[#4BCE97]">Done</div>
-                <div className="text-xl font-bold mt-1 text-[#216E4E] dark:text-[#4BCE97]">{statusFlow.done}</div>
+              <div className="p-3 rounded-md bg-emerald-500/12 dark:bg-emerald-500/15">
+                <div className="text-[10px] font-bold uppercase text-emerald-700 dark:text-emerald-300">Done</div>
+                <div className="text-xl font-bold mt-1 text-emerald-700 dark:text-emerald-300">{statusFlow.done}</div>
               </div>
             </div>
           </div>
 
-          <div className="bg-white dark:bg-slate-900 border border-[#DCDFE4] dark:border-[#38414A] rounded-[4px] p-5 space-y-3">
+          <div className="bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 rounded-xl p-5 space-y-3">
             <h3 className="text-sm font-bold">Issue Type Mix</h3>
             <div className="space-y-2.5 text-xs">
               {statusFlow.byType.map(({ type, count }) => {
@@ -284,7 +274,7 @@ export function ProjectReportsTab({ project, users, onOpenTask }: ProjectReports
                       </span>
                       <span className="font-mono text-slate-500">{count} ({pct}%)</span>
                     </div>
-                    <div className="h-2 rounded-md bg-[#F1F2F4] dark:bg-[#2C333A] overflow-hidden">
+                    <div className="h-2 rounded-md bg-slate-100 dark:bg-slate-800 overflow-hidden">
                       <div className="h-full bg-indigo-600" style={{ width: `${pct}%` }} />
                     </div>
                   </div>

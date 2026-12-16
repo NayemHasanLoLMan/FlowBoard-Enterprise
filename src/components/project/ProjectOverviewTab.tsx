@@ -222,35 +222,37 @@ export function ProjectOverviewTab({
   const maxVel = Math.max(10, ...metrics.sprintVelocity.map((v) => Math.max(v.committed, v.completed)));
 
   return (
-    <div className="p-4 lg:p-6 max-w-6xl mx-auto space-y-6">
+    <div className="p-6 lg:p-8 max-w-[1440px] mx-auto space-y-6">
       {/* Project Control Panel Hero: Status, Progress Bar & Quick Actions */}
-      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-6 space-y-5 shadow-xs">
+      <div className="bg-white dark:bg-slate-900 border border-slate-200/90 dark:border-slate-800 rounded-2xl p-6 space-y-5 shadow-[0_1px_2px_rgba(0,0,0,0.04)]">
         <div className="flex flex-col md:flex-row md:items-start justify-between gap-4">
           <div className="space-y-2 max-w-2xl">
-            <div className="flex items-center gap-2 flex-wrap">
-              <span className="w-3 h-3 rounded-full shrink-0" style={{ backgroundColor: project.color }} aria-hidden="true" />
-              <span className="text-xs font-mono font-bold px-2 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300">
+            <div className="flex items-center gap-2.5 flex-wrap">
+              <span className="w-2.5 h-2.5 rounded-full shrink-0" style={{ backgroundColor: project.color }} aria-hidden="true" />
+              <span className="fb-ledger-stamp px-2 py-0.5 rounded-md bg-slate-100 dark:bg-slate-800 border border-slate-200/80 dark:border-slate-700/80">
                 {project.key}
               </span>
-              <h2 className="text-xl font-bold tracking-tight">{project.name}</h2>
-              <span className={`inline-flex items-center gap-1.5 text-[11px] font-semibold px-2.5 py-0.5 rounded-full border ${HEALTH_META[project.health].badge}`}>
+              <h2 className="font-display text-2xl font-semibold tracking-[-0.025em] text-slate-900 dark:text-slate-50">
+                {project.name}
+              </h2>
+              <span className={`inline-flex items-center gap-1.5 text-[11px] font-medium px-2.5 py-0.5 rounded-full border ${HEALTH_META[project.health].badge}`}>
                 <span className={`w-1.5 h-1.5 rounded-full ${HEALTH_META[project.health].dot}`} aria-hidden="true" />
                 {HEALTH_META[project.health].label}
               </span>
             </div>
-            <p className="text-sm text-slate-600 dark:text-slate-300 leading-relaxed">{project.charter}</p>
+            <p className="text-sm text-slate-600 dark:text-slate-400 leading-relaxed">{project.charter}</p>
           </div>
 
           {perms.canEditProject && (
             <div className="shrink-0">
-              <label htmlFor={healthId} className="block text-[10px] font-medium text-slate-400 mb-1">
+              <label htmlFor={healthId} className="block text-[11px] font-medium text-slate-400 mb-1">
                 Project Health
               </label>
               <select
                 id={healthId}
                 value={project.health}
                 onChange={(e) => onUpdateHealth(e.target.value as HealthStatus)}
-                className="text-xs font-semibold px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800"
+                className="h-8 text-xs font-medium px-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950"
               >
                 <option value="on-track">On Track</option>
                 <option value="at-risk">At Risk</option>
@@ -264,14 +266,14 @@ export function ProjectOverviewTab({
         <div className="pt-4 border-t border-slate-100 dark:border-slate-800 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
           <div className="flex-1 max-w-md space-y-1.5">
             <div className="flex items-center justify-between text-xs">
-              <span className="font-semibold text-slate-600 dark:text-slate-300">Overall Delivery Progress</span>
-              <span className="font-mono font-bold text-indigo-600 dark:text-indigo-400">
+              <span className="font-medium text-slate-600 dark:text-slate-300">Overall Delivery Progress</span>
+              <span className="font-mono font-medium tabular-nums text-indigo-600 dark:text-indigo-400">
                 {metrics.pct}% ({metrics.doneTasks}/{project.tasks.length} tasks)
               </span>
             </div>
             <div className="h-2 rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden">
               <div
-                className="h-full rounded-full bg-indigo-600 transition-[width]"
+                className="h-full rounded-full bg-indigo-600 fb-progress-fill"
                 style={{ width: `${metrics.pct}%` }}
               />
             </div>
@@ -283,7 +285,7 @@ export function ProjectOverviewTab({
                 <button
                   type="button"
                   onClick={() => onQuickAction('task')}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-semibold shadow-xs"
+                  className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg bg-indigo-600 hover:bg-indigo-700 active:scale-[0.98] text-white font-medium transition-[background-color,transform]"
                 >
                   <Plus className="w-3.5 h-3.5" aria-hidden="true" /> Create Task
                 </button>
@@ -292,7 +294,7 @@ export function ProjectOverviewTab({
                 <button
                   type="button"
                   onClick={() => onQuickAction('requirement')}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 font-semibold"
+                  className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg border border-slate-200 dark:border-slate-800 hover:bg-slate-50 dark:hover:bg-slate-800 font-medium transition-colors"
                 >
                   <ClipboardList className="w-3.5 h-3.5 text-indigo-500" aria-hidden="true" /> Add Requirement
                 </button>
@@ -301,7 +303,7 @@ export function ProjectOverviewTab({
                 <button
                   type="button"
                   onClick={() => onQuickAction('document')}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 font-semibold"
+                  className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg border border-slate-200 dark:border-slate-800 hover:bg-slate-50 dark:hover:bg-slate-800 font-medium transition-colors"
                 >
                   <Upload className="w-3.5 h-3.5 text-indigo-500" aria-hidden="true" /> Upload Document
                 </button>
@@ -310,7 +312,7 @@ export function ProjectOverviewTab({
                 <button
                   type="button"
                   onClick={() => onQuickAction('meeting')}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 font-semibold"
+                  className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg border border-slate-200 dark:border-slate-800 hover:bg-slate-50 dark:hover:bg-slate-800 font-medium transition-colors"
                 >
                   <Video className="w-3.5 h-3.5 text-indigo-500" aria-hidden="true" /> Schedule Meeting
                 </button>
@@ -321,11 +323,11 @@ export function ProjectOverviewTab({
       </div>
 
       {/* 5-Question Control KPI Grid */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 fb-stagger">
         <button
           type="button"
           onClick={() => onNavigateTab?.('board')}
-          className="text-left bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 hover:border-indigo-400 rounded-2xl p-5 transition-colors"
+          className="text-left bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 rounded-xl p-5 fb-card-interactive"
         >
           <div className="text-xs text-slate-500 font-medium">Tasks Breakdown</div>
           <div className="text-2xl font-bold mt-1">{metrics.openTasks} open</div>

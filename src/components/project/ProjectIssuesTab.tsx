@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react';
 import { AlertTriangle, Plus, Search, ShieldAlert, Trash2 } from 'lucide-react';
 import type { Issue, IssueSeverity, IssueStatus, IssueType, Permissions, Project, User } from '../../types';
 import { formatRelativeTime } from '../../utils/dates';
+import { PageHeader } from '../common/UIPrimitives';
 
 interface ProjectIssuesTabProps {
   project: Project;
@@ -55,7 +56,23 @@ export function ProjectIssuesTab({
   }, [project.issues, typeFilter, sevFilter, search]);
 
   return (
-    <div className="p-4 lg:p-6 max-w-6xl mx-auto space-y-4">
+    <div className="p-6 lg:p-8 max-w-[1440px] mx-auto space-y-6">
+      <PageHeader
+        kicker={`${project.key} • RAID register`}
+        title={`Issues & risks (${project.issues.length})`}
+        subtitle="Track bugs, delivery risks, security findings, and blockers with likelihood × impact scoring"
+        actions={
+          perms.canEditTasks ? (
+            <button
+              type="button"
+              onClick={onNewIssue}
+              className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 active:scale-[0.98] text-white text-xs font-medium transition-[background-color,transform]"
+            >
+              <Plus className="w-3.5 h-3.5" aria-hidden="true" /> Log issue / risk
+            </button>
+          ) : undefined
+        }
+      />
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-1.5">
           {(['All', 'Bug', 'Risk', 'Security', 'Blocker'] as const).map((t) => (

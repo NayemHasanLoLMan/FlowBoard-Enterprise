@@ -28,6 +28,7 @@ import {
   Paperclip,
   Plus,
   Search,
+  SlidersHorizontal,
   Trash2,
   X,
 } from 'lucide-react';
@@ -38,6 +39,7 @@ import { isDoneColumnId } from '../../utils/financials';
 import { matchesJql, parseJql } from '../../utils/jql';
 import { isTaskActivelyBlocked } from '../../utils/scheduling';
 import { IssueTypeIcon, PriorityIcon, StatusLozenge } from '../common/JiraPrimitives';
+import { SegmentedControl } from '../common/UIPrimitives';
 
 interface SortableCardProps {
   task: Task;
@@ -49,7 +51,7 @@ interface SortableCardProps {
   onOpen: (taskId: string) => void;
 }
 
-function SortableTaskCard({
+const SortableTaskCard = React.memo(function SortableTaskCard({
   task,
   project,
   assignee,
@@ -128,7 +130,7 @@ function SortableTaskCard({
             </span>
           )}
           {release && (
-            <span className="inline-flex items-center text-[10px] font-mono font-semibold px-1.5 py-0.5 rounded-md bg-indigo-50 dark:bg-indigo-950/60 text-[#0055CC] dark:text-indigo-400">
+            <span className="inline-flex items-center text-[10px] font-mono font-semibold px-1.5 py-0.5 rounded-md bg-indigo-50 dark:bg-indigo-950/60 text-indigo-600 dark:text-indigo-400">
               {release.name}
             </span>
           )}
@@ -139,7 +141,7 @@ function SortableTaskCard({
             </span>
           )}
           {task.tags.slice(0, 2).map((tag) => (
-            <span key={tag} className="text-[10px] font-medium px-1.5 py-0.5 rounded-md bg-[#F1F2F4] dark:bg-[#2C333A] text-slate-500 dark:text-slate-400">
+            <span key={tag} className="text-[10px] font-medium px-1.5 py-0.5 rounded-md bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400">
               {tag}
             </span>
           ))}
@@ -150,7 +152,7 @@ function SortableTaskCard({
       <div className="flex items-center justify-between pt-1.5 text-[11px] text-slate-400">
         <div className="flex items-center gap-1.5 min-w-0">
           <IssueTypeIcon type={task.issueType} className="w-3 h-3" />
-          <span className="font-mono font-semibold text-[11px] text-slate-500 dark:text-[#8C9BAB]">{task.key}</span>
+          <span className="font-mono font-semibold text-[11px] text-slate-500 dark:text-slate-400">{task.key}</span>
           {overdue && (
             <span className="text-[10px] font-semibold text-rose-600 dark:text-rose-400">{formatDateShort(task.dueDate)}</span>
           )}
@@ -175,7 +177,7 @@ function SortableTaskCard({
         </div>
         <div className="flex items-center gap-1.5 shrink-0">
           <PriorityIcon priority={task.priority} />
-          <span className="text-[10px] font-bold px-1.5 py-0.2 rounded-full bg-[#DFE1E6] dark:bg-[#2C333A] text-slate-900 dark:text-slate-300">
+          <span className="text-[10px] font-bold px-1.5 py-0.2 rounded-full bg-slate-200/80 dark:bg-slate-800 text-slate-900 dark:text-slate-300">
             {task.storyPoints}
           </span>
           <span
@@ -188,7 +190,7 @@ function SortableTaskCard({
       </div>
     </div>
   );
-}
+});
 
 interface DroppableColumnProps {
   column: BoardColumn;
@@ -240,7 +242,7 @@ function DroppableColumn({
             className={`text-[11px] font-semibold px-1.5 py-0.2 rounded-full ${
               wipExceeded
                 ? 'bg-rose-100 text-rose-700 dark:bg-rose-500/20 dark:text-rose-300 font-bold'
-                : 'bg-[#DFE1E6] dark:bg-[#2C333A] text-slate-500 dark:text-slate-400'
+                : 'bg-slate-200/80 dark:bg-slate-800 text-slate-500 dark:text-slate-400'
             }`}
           >
             {tasks.length}
@@ -278,7 +280,7 @@ function DroppableColumn({
               type="button"
               onClick={() => onNewTask(column.id)}
               aria-label={`Add task to ${column.name}`}
-              className="p-1 rounded-md hover:bg-[#DFE1E6] dark:hover:bg-slate-800 text-slate-500"
+              className="p-1 rounded-md hover:bg-slate-200/80 dark:hover:bg-slate-800 text-slate-500"
             >
               <Plus className="w-3.5 h-3.5" aria-hidden="true" />
             </button>
@@ -370,6 +372,13 @@ export function ProjectBoardTab({
   const [activeDragId, setActiveDragId] = useState<string | null>(null);
   const [savingViewName, setSavingViewName] = useState('');
   const [showSaveView, setShowSaveView] = useState(false);
+  const [showFilters, setShowFilters] = useState(false);
+
+  const activeFilterCount =
+    (priorityFilter !== 'all' ? 1 : 0) +
+    (assigneeFilter !== 'all' ? 1 : 0) +
+    (swimlane !== 'none' ? 1 : 0) +
+    (sprintFilter !== (activeSprint?.id || 'all') ? 1 : 0);
 
   const nonViewers = useMemo(() => users.filter((u) => u.role !== 'viewer'), [users]);
   const [quickTitle, setQuickTitle] = useState('');
@@ -605,151 +614,166 @@ export function ProjectBoardTab({
         )}
       </div>
 
-      {/* Jira Board Toolbar: JQL Search + Avatar Facepile + Only My Issues + Filters */}
-      <div className="px-4 lg:px-6 py-2.5 bg-white dark:bg-slate-900 border-b border-slate-200 dark:border-slate-700 flex flex-wrap items-center justify-between gap-2.5 shrink-0">
-        <div className="flex flex-wrap items-center gap-2">
-          <div className="relative">
-            <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" aria-hidden="true" />
-            <input
-              aria-label="Filter tasks or run JQL query"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder='Search or JQL (e.g. type = bug AND priority = high)...'
-              className={`pl-8 pr-3 py-1.5 text-xs rounded-md border bg-white dark:bg-slate-950 w-60 sm:w-72 focus:outline-none focus:ring-2 ${
-                parsedJql.error
-                  ? 'border-rose-400 focus:ring-rose-400'
-                  : parsedJql.isQuery
-                  ? 'border-indigo-600 focus:ring-[#0C66E4] font-mono'
-                  : 'border-slate-200 dark:border-slate-700 focus:ring-[#0C66E4]'
+      {/* Streamlined Board Toolbar: Search/JQL + Avatar Facepile + Collapsible Filter Shelf + Sliding View Toggle */}
+      <div className="px-4 lg:px-6 py-2.5 bg-white dark:bg-slate-900 border-b border-slate-200/80 dark:border-slate-800 shrink-0 space-y-2">
+        <div className="flex flex-wrap items-center justify-between gap-2.5">
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="relative">
+              <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" aria-hidden="true" />
+              <input
+                aria-label="Filter tasks or run JQL query"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder='Search or JQL (e.g. type = bug AND priority = high)...'
+                className={`pl-8 pr-3 h-8 text-xs rounded-lg border bg-slate-50 dark:bg-slate-950 w-56 sm:w-72 focus:outline-none focus:ring-2 ${
+                  parsedJql.error
+                    ? 'border-rose-400 focus:ring-rose-400'
+                    : parsedJql.isQuery
+                    ? 'border-indigo-500 focus:ring-indigo-500/40 font-mono'
+                    : 'border-slate-200 dark:border-slate-800 focus:ring-indigo-500/40'
+                }`}
+              />
+              {parsedJql.error && (
+                <div className="absolute left-0 top-full mt-1 z-30 px-2 py-1 rounded-md bg-rose-600 text-white text-[10px] shadow-md whitespace-nowrap">
+                  {parsedJql.error}
+                </div>
+              )}
+            </div>
+
+            {/* Avatar Facepile Quick-Filter */}
+            <div className="hidden sm:flex items-center -space-x-1.5 pl-1" aria-label="Filter by assignee avatar">
+              {nonViewers.slice(0, 5).map((u) => {
+                const active = assigneeFilter === u.id;
+                return (
+                  <button
+                    key={u.id}
+                    type="button"
+                    title={`Filter by ${u.name}`}
+                    aria-pressed={active}
+                    onClick={() => setAssigneeFilter((prev) => (prev === u.id ? 'all' : u.id))}
+                    className={`w-7 h-7 rounded-full ${u.color} text-white text-[10px] font-medium flex items-center justify-center border-2 transition-transform hover:z-10 hover:scale-105 ${
+                      active ? 'border-indigo-500 ring-2 ring-indigo-500/40 z-10 scale-105' : 'border-white dark:border-slate-900'
+                    }`}
+                  >
+                    {u.initials}
+                  </button>
+                );
+              })}
+            </div>
+
+            {currentUserId && (
+              <button
+                type="button"
+                aria-pressed={assigneeFilter === currentUserId}
+                onClick={() => setAssigneeFilter((prev) => (prev === currentUserId ? 'all' : currentUserId))}
+                className={`h-8 px-2.5 rounded-lg text-xs font-medium border transition-colors ${
+                  assigneeFilter === currentUserId
+                    ? 'bg-indigo-500/12 text-indigo-600 dark:text-indigo-300 border-indigo-500/35'
+                    : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800'
+                }`}
+              >
+                Only My Issues
+              </button>
+            )}
+
+            <button
+              type="button"
+              aria-expanded={showFilters}
+              onClick={() => setShowFilters((v) => !v)}
+              className={`inline-flex items-center gap-1.5 h-8 px-2.5 rounded-lg text-xs font-medium border transition-colors ${
+                showFilters || activeFilterCount > 0
+                  ? 'bg-indigo-500/12 text-indigo-600 dark:text-indigo-300 border-indigo-500/35'
+                  : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800'
               }`}
-            />
-            {parsedJql.error && (
-              <div className="absolute left-0 top-full mt-1 z-30 px-2 py-1 rounded-md bg-rose-600 text-white text-[10px] shadow-md whitespace-nowrap">
-                {parsedJql.error}
-              </div>
+            >
+              <SlidersHorizontal className="w-3.5 h-3.5" strokeWidth={1.6} aria-hidden="true" />
+              <span>Filters</span>
+              {activeFilterCount > 0 && (
+                <span className="font-mono text-[10px] px-1.5 py-0.2 rounded-full bg-indigo-600 text-white tabular-nums">
+                  {activeFilterCount}
+                </span>
+              )}
+            </button>
+
+            {hasActiveFilters && (
+              <button
+                type="button"
+                onClick={clearFilters}
+                className="inline-flex items-center gap-1 h-8 px-2 rounded-lg text-xs text-rose-600 dark:text-rose-400 hover:bg-rose-500/10 transition-colors"
+              >
+                <X className="w-3 h-3" /> Clear
+              </button>
             )}
           </div>
 
-          {/* Jira Avatar Facepile Quick-Filter */}
-          <div className="flex items-center -space-x-1.5 pl-1" aria-label="Filter by assignee avatar">
-            {nonViewers.slice(0, 6).map((u) => {
-              const active = assigneeFilter === u.id;
-              return (
-                <button
-                  key={u.id}
-                  type="button"
-                  title={`Filter by ${u.name}`}
-                  aria-pressed={active}
-                  onClick={() => setAssigneeFilter((prev) => (prev === u.id ? 'all' : u.id))}
-                  className={`w-7 h-7 rounded-full ${u.color} text-white text-[10px] font-bold flex items-center justify-center border-2 transition-transform hover:z-10 hover:scale-105 ${
-                    active ? 'border-indigo-600 ring-2 ring-[#0C66E4]/40 z-10 scale-105' : 'border-white dark:border-slate-900'
-                  }`}
-                >
-                  {u.initials}
-                </button>
-              );
-            })}
-          </div>
-
-          {currentUserId && (
-            <button
-              type="button"
-              aria-pressed={assigneeFilter === currentUserId}
-              onClick={() => setAssigneeFilter((prev) => (prev === currentUserId ? 'all' : currentUserId))}
-              className={`px-2.5 py-1.5 rounded-md text-xs font-semibold border transition-colors ${
-                assigneeFilter === currentUserId
-                  ? 'bg-indigo-50 dark:bg-indigo-950/60 text-[#0055CC] dark:text-indigo-400 border-[#85B8FF]'
-                  : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800'
-              }`}
-            >
-              Only My Issues
-            </button>
-          )}
-
-          <select
-            aria-label="Filter by sprint"
-            value={sprintFilter}
-            onChange={(e) => setSprintFilter(e.target.value)}
-            className="text-xs px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800"
-          >
-            <option value="all">All Sprints</option>
-            <option value="backlog">Backlog Only</option>
-            {project.sprints.map((s) => (
-              <option key={s.id} value={s.id}>{s.name}</option>
-            ))}
-          </select>
-
-          <select
-            aria-label="Filter by priority"
-            value={priorityFilter}
-            onChange={(e) => setPriorityFilter(e.target.value)}
-            className="text-xs px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800"
-          >
-            <option value="all">All Priorities</option>
-            <option value="urgent">Urgent</option>
-            <option value="high">High</option>
-            <option value="medium">Medium</option>
-            <option value="low">Low</option>
-          </select>
-
-          <select
-            aria-label="Filter by assignee"
-            value={assigneeFilter}
-            onChange={(e) => setAssigneeFilter(e.target.value)}
-            className="text-xs px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800"
-          >
-            <option value="all">All Assignees</option>
-            {users.filter((u) => u.role !== 'viewer').map((u) => (
-              <option key={u.id} value={u.id}>{u.name}</option>
-            ))}
-          </select>
-
-          {boardSubView === 'kanban' && (
-            <select
-              aria-label="Group by swimlane"
-              value={swimlane}
-              onChange={(e) => setSwimlane(e.target.value as SwimlaneMode)}
-              className="text-xs px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800"
-            >
-              <option value="none">No Swimlanes</option>
-              <option value="priority">Swimlane: Priority</option>
-              <option value="assignee">Swimlane: Assignee</option>
-              <option value="epic">Swimlane: Epic</option>
-            </select>
-          )}
-
-          {hasActiveFilters && (
-            <button
-              type="button"
-              onClick={clearFilters}
-              className="inline-flex items-center gap-1 px-2 py-1.5 rounded-lg text-xs text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-500/10"
-            >
-              <X className="w-3 h-3" /> Clear
-            </button>
-          )}
+          <SegmentedControl
+            ariaLabel="Board layout mode"
+            value={boardSubView}
+            onChange={setBoardSubView}
+            options={[
+              { value: 'kanban', label: 'Kanban', icon: Kanban },
+              { value: 'list', label: 'List', icon: List },
+            ]}
+          />
         </div>
 
-        <div className="flex items-center gap-1 bg-slate-100 dark:bg-slate-800 p-1 rounded-lg">
-          <button
-            type="button"
-            aria-pressed={boardSubView === 'kanban'}
-            onClick={() => setBoardSubView('kanban')}
-            className={`px-2.5 py-1 rounded-md text-xs font-medium flex items-center gap-1 ${
-              boardSubView === 'kanban' ? 'bg-white dark:bg-slate-900 shadow-xs text-indigo-600' : 'text-slate-500'
-            }`}
-          >
-            <Kanban className="w-3.5 h-3.5" aria-hidden="true" /> Kanban
-          </button>
-          <button
-            type="button"
-            aria-pressed={boardSubView === 'list'}
-            onClick={() => setBoardSubView('list')}
-            className={`px-2.5 py-1 rounded-md text-xs font-medium flex items-center gap-1 ${
-              boardSubView === 'list' ? 'bg-white dark:bg-slate-900 shadow-xs text-indigo-600' : 'text-slate-500'
-            }`}
-          >
-            <List className="w-3.5 h-3.5" aria-hidden="true" /> List
-          </button>
+        {/* Smooth Collapsible Filter Shelf (Progressive Disclosure) */}
+        <div className="fb-collapse" data-open={showFilters}>
+          <div className="fb-collapse-inner">
+            <div className="pt-2 border-t border-slate-200/70 dark:border-slate-800 flex flex-wrap items-center gap-2">
+              <select
+                aria-label="Filter by sprint"
+                value={sprintFilter}
+                onChange={(e) => setSprintFilter(e.target.value)}
+                className="text-xs h-8 px-2.5 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950"
+              >
+                <option value="all">All Sprints</option>
+                <option value="backlog">Backlog Only</option>
+                {project.sprints.map((s) => (
+                  <option key={s.id} value={s.id}>{s.name}</option>
+                ))}
+              </select>
+
+              <select
+                aria-label="Filter by priority"
+                value={priorityFilter}
+                onChange={(e) => setPriorityFilter(e.target.value)}
+                className="text-xs h-8 px-2.5 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950"
+              >
+                <option value="all">All Priorities</option>
+                <option value="urgent">Urgent</option>
+                <option value="high">High</option>
+                <option value="medium">Medium</option>
+                <option value="low">Low</option>
+              </select>
+
+              <select
+                aria-label="Filter by assignee"
+                value={assigneeFilter}
+                onChange={(e) => setAssigneeFilter(e.target.value)}
+                className="text-xs h-8 px-2.5 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950"
+              >
+                <option value="all">All Assignees</option>
+                {users.filter((u) => u.role !== 'viewer').map((u) => (
+                  <option key={u.id} value={u.id}>{u.name}</option>
+                ))}
+              </select>
+
+              {boardSubView === 'kanban' && (
+                <select
+                  aria-label="Group by swimlane"
+                  value={swimlane}
+                  onChange={(e) => setSwimlane(e.target.value as SwimlaneMode)}
+                  className="text-xs h-8 px-2.5 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950"
+                >
+                  <option value="none">No Swimlanes</option>
+                  <option value="priority">Swimlane: Priority</option>
+                  <option value="assignee">Swimlane: Assignee</option>
+                  <option value="epic">Swimlane: Epic</option>
+                </select>
+              )}
+            </div>
+          </div>
         </div>
       </div>
 
@@ -905,7 +929,7 @@ export function ProjectBoardTab({
                             setShowAddCol(false);
                           });
                         }}
-                        className="w-64 shrink-0 p-3 rounded-[4px] bg-slate-100/80 dark:bg-[#161A1D] border border-slate-200 dark:border-slate-700 space-y-2 text-xs"
+                        className="w-64 shrink-0 p-3 rounded-xl bg-slate-100/80 dark:bg-slate-900/70 border border-slate-200 dark:border-slate-700 space-y-2 text-xs"
                       >
                         <input
                           required
@@ -941,7 +965,7 @@ export function ProjectBoardTab({
                         type="button"
                         onClick={() => setShowAddCol(true)}
                         aria-label="Add board column"
-                        className="w-10 h-10 shrink-0 rounded-[4px] bg-slate-100/80 dark:bg-[#161A1D] border border-dashed border-slate-300 dark:border-slate-700 hover:border-indigo-600 text-slate-500 hover:text-indigo-600 flex items-center justify-center"
+                        className="w-10 h-10 shrink-0 rounded-xl bg-slate-100/80 dark:bg-slate-900/70 border border-dashed border-slate-300 dark:border-slate-700 hover:border-indigo-600 text-slate-500 hover:text-indigo-600 flex items-center justify-center"
                         title="Add Column"
                       >
                         <Plus className="w-4 h-4" />
@@ -1017,7 +1041,7 @@ export function ProjectBoardTab({
                           />
                         </td>
                         <td className="py-2.5 px-3">
-                          <div className="flex items-center gap-1.5 font-mono text-slate-500 dark:text-[#8C9BAB]">
+                          <div className="flex items-center gap-1.5 font-mono text-slate-500 dark:text-slate-400">
                             <IssueTypeIcon type={t.issueType} className="w-3 h-3" />
                             <span>{t.key}</span>
                           </div>

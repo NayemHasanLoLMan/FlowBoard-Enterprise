@@ -4,7 +4,6 @@ import {
   ArrowRight,
   CheckCircle2,
   Edit3,
-  Layers,
   Play,
   Plus,
   Trash2,
@@ -14,6 +13,7 @@ import type { Permissions, Project, Sprint, User } from '../../types';
 import { diffCalendarDays, formatDateShort, parseLocalDate, relDate } from '../../utils/dates';
 import { isDoneColumnId } from '../../utils/financials';
 import { IssueTypeIcon, PriorityIcon, StatusLozenge } from '../common/JiraPrimitives';
+import { PageHeader } from '../common/UIPrimitives';
 
 interface ProjectSprintsTabProps {
   project: Project;
@@ -146,36 +146,31 @@ export function ProjectSprintsTab({
   const plannedNextSprint = project.sprints.find((s) => s.status === 'planned' && s.id !== selectedSprint?.id);
 
   return (
-    <div className="p-4 lg:p-6 max-w-7xl mx-auto space-y-6">
-      {/* Header & Sprint Selector */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h2 className="text-base font-bold flex items-center gap-2">
-            <Layers className="w-4 h-4 text-indigo-500" aria-hidden="true" />
-            Sprint Planning, Capacity &amp; Daily Burndown
-          </h2>
-          <p className="text-xs text-slate-500 mt-0.5">
-            Plan cycles, drag/assign backlog tasks into sprints, track capacity, and monitor daily remaining story points.
-          </p>
-        </div>
-        {perms.canManageSprints && (
-          <button
-            type="button"
-            onClick={() => {
-              setEditingId(null);
-              setName(`Sprint ${project.sprints.length + 1}`);
-              setGoal('');
-              setStartDate(relDate(0));
-              setEndDate(relDate(14));
-              setCapacity('24');
-              setShowCreate((v) => !v);
-            }}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold"
-          >
-            <Plus className="w-3.5 h-3.5" aria-hidden="true" /> Create Sprint
-          </button>
-        )}
-      </div>
+    <div className="p-6 lg:p-8 max-w-[1440px] mx-auto space-y-6">
+      <PageHeader
+        kicker={`${project.key} • Cycle planning`}
+        title="Backlog & sprints"
+        subtitle="Plan delivery cycles, assign backlog issues into sprints, track capacity, and monitor daily burndown"
+        actions={
+          perms.canManageSprints ? (
+            <button
+              type="button"
+              onClick={() => {
+                setEditingId(null);
+                setName(`Sprint ${project.sprints.length + 1}`);
+                setGoal('');
+                setStartDate(relDate(0));
+                setEndDate(relDate(14));
+                setCapacity('24');
+                setShowCreate((v) => !v);
+              }}
+              className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 active:scale-[0.98] text-white text-xs font-medium transition-[background-color,transform]"
+            >
+              <Plus className="w-3.5 h-3.5" aria-hidden="true" /> Create sprint
+            </button>
+          ) : undefined
+        }
+      />
 
       {/* Create / Edit Sprint Form */}
       {(showCreate || editingId) && perms.canManageSprints && (
@@ -261,7 +256,7 @@ export function ProjectSprintsTab({
             onClick={() => setEpicFilter('all')}
             className={`px-2.5 py-1 rounded-md font-semibold border ${
               epicFilter === 'all'
-                ? 'bg-indigo-50 dark:bg-indigo-950/60 text-[#0055CC] dark:text-indigo-400 border-[#85B8FF]'
+                ? 'bg-indigo-50 dark:bg-indigo-950/60 text-indigo-600 dark:text-indigo-400 border-indigo-500/40'
                 : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300'
             }`}
           >
@@ -274,11 +269,11 @@ export function ProjectSprintsTab({
               onClick={() => setEpicFilter((prev) => (prev === ep.id ? 'all' : ep.id))}
               className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md font-semibold border ${
                 epicFilter === ep.id
-                  ? 'bg-indigo-50 dark:bg-indigo-950/60 text-[#0055CC] dark:text-indigo-400 border-[#85B8FF]'
+                  ? 'bg-indigo-50 dark:bg-indigo-950/60 text-indigo-600 dark:text-indigo-400 border-indigo-500/40'
                   : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300'
               }`}
             >
-              <span className="w-2 h-2 rounded-[2px]" style={{ backgroundColor: ep.color }} />
+              <span className="w-2 h-2 rounded" style={{ backgroundColor: ep.color }} />
               {ep.name}
             </button>
           ))}
@@ -287,7 +282,7 @@ export function ProjectSprintsTab({
             onClick={() => setEpicFilter((prev) => (prev === 'none' ? 'all' : 'none'))}
             className={`px-2.5 py-1 rounded-md font-medium border ${
               epicFilter === 'none'
-                ? 'bg-indigo-50 dark:bg-indigo-950/60 text-[#0055CC] dark:text-indigo-400 border-[#85B8FF]'
+                ? 'bg-indigo-50 dark:bg-indigo-950/60 text-indigo-600 dark:text-indigo-400 border-indigo-500/40'
                 : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-700 text-slate-500'
             }`}
           >
@@ -506,7 +501,7 @@ export function ProjectSprintsTab({
               {backlogTasks.length === 0 ? (
                 <div className="text-xs text-slate-400 py-8 text-center">No unassigned open tasks in the backlog.</div>
               ) : (
-                <div className="divide-y divide-slate-100 dark:divide-slate-800 border border-[#DCDFE4] dark:border-[#38414A] rounded-[4px] overflow-hidden">
+                <div className="divide-y divide-slate-100 dark:divide-slate-800 border border-slate-200/80 dark:border-slate-800 rounded-xl overflow-hidden">
                   {backlogTasks.map((t) => {
                     const col = project.columns.find((c) => c.id === t.columnId);
                     const epic = t.epicId ? project.epics.find((e) => e.id === t.epicId) : undefined;
@@ -529,7 +524,7 @@ export function ProjectSprintsTab({
                         <div className="flex items-center gap-2 shrink-0">
                           <StatusLozenge category={col?.category || 'todo'} label={col?.name || 'To Do'} />
                           <PriorityIcon priority={t.priority} />
-                          <span className="text-[10px] font-bold px-1.5 py-0.2 rounded-full bg-[#DFE1E6] dark:bg-[#2C333A]">{t.storyPoints}</span>
+                          <span className="text-[10px] font-bold px-1.5 py-0.2 rounded-full bg-slate-200/80 dark:bg-slate-800">{t.storyPoints}</span>
                           <span title={assignee?.name} className={`w-5 h-5 rounded-full ${assignee?.color || 'bg-slate-500'} text-white text-[9px] font-bold flex items-center justify-center`}>
                             {assignee?.initials || '?'}
                           </span>
@@ -558,7 +553,7 @@ export function ProjectSprintsTab({
               {sprintTasks.length === 0 ? (
                 <div className="text-xs text-slate-400 py-8 text-center">No tasks committed to this sprint yet.</div>
               ) : (
-                <div className="divide-y divide-slate-100 dark:divide-slate-800 border border-[#DCDFE4] dark:border-[#38414A] rounded-[4px] overflow-hidden">
+                <div className="divide-y divide-slate-100 dark:divide-slate-800 border border-slate-200/80 dark:border-slate-800 rounded-xl overflow-hidden">
                   {sprintTasks.map((t) => {
                     const done = isDoneColumnId(project, t.columnId);
                     const col = project.columns.find((c) => c.id === t.columnId);
@@ -578,7 +573,7 @@ export function ProjectSprintsTab({
                         <div className="flex items-center gap-2 shrink-0">
                           <StatusLozenge category={col?.category || 'todo'} label={col?.name || 'To Do'} />
                           <PriorityIcon priority={t.priority} />
-                          <span className="text-[10px] font-bold px-1.5 py-0.2 rounded-full bg-[#DFE1E6] dark:bg-[#2C333A]">{t.storyPoints}</span>
+                          <span className="text-[10px] font-bold px-1.5 py-0.2 rounded-full bg-slate-200/80 dark:bg-slate-800">{t.storyPoints}</span>
                           <span title={assignee?.name} className={`w-5 h-5 rounded-full ${assignee?.color || 'bg-slate-500'} text-white text-[9px] font-bold flex items-center justify-center`}>
                             {assignee?.initials || '?'}
                           </span>
@@ -587,7 +582,7 @@ export function ProjectSprintsTab({
                               type="button"
                               onClick={() => void onAssignTaskSprint(t.id, null)}
                               aria-label={`Remove ${t.key} back to Backlog`}
-                              className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-[#DCDFE4] dark:border-[#38414A] hover:bg-slate-100 dark:hover:bg-slate-800 text-[11px] font-medium"
+                              className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-slate-200/80 dark:border-slate-800 hover:bg-slate-100 dark:hover:bg-slate-800 text-[11px] font-medium"
                             >
                               <ArrowLeft className="w-3 h-3" /> Backlog
                             </button>

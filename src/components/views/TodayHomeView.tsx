@@ -17,6 +17,7 @@ import type { Permissions, Project, ProjectTabId, User, WorkspaceNotification } 
 import { diffCalendarDays, formatCurrency, formatDateShort, formatRelativeTime, isOverdue, relDate } from '../../utils/dates';
 import { isDoneColumnId } from '../../utils/financials';
 import { isTaskActivelyBlocked } from '../../utils/scheduling';
+import { PageHeader } from '../common/UIPrimitives';
 
 interface TodayHomeViewProps {
   projects: Project[];
@@ -136,32 +137,31 @@ export function TodayHomeView({
   return (
     <div className="p-6 lg:p-8 max-w-[1440px] mx-auto space-y-6 fb-enter">
       {/* Contextual Date Header */}
-      <div className="flex flex-wrap items-end justify-between gap-4 pb-5 border-b border-slate-200/80 dark:border-slate-800">
-        <div>
-          <p className="font-mono text-xs text-slate-400 mb-1">Daily ledger</p>
-          <h2 className="font-display text-3xl font-normal tracking-[-0.02em] text-slate-900 dark:text-slate-100">
-            {formattedToday}
-          </h2>
-        </div>
-        <div className="flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            onClick={() => void onRunReminders()}
-            className="inline-flex items-center gap-2 h-9 px-3.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
-          >
-            <RefreshCw className="w-3.5 h-3.5 text-slate-400" strokeWidth={1.5} aria-hidden="true" />
-            Check reminders
-          </button>
-          <button
-            type="button"
-            onClick={onOpenCalendar}
-            className="inline-flex items-center gap-2 h-9 px-3.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 active:scale-[0.98] text-white text-xs font-medium transition-[background-color,transform]"
-          >
-            <Calendar className="w-3.5 h-3.5" strokeWidth={1.5} aria-hidden="true" />
-            Workspace calendar
-          </button>
-        </div>
-      </div>
+      <PageHeader
+        kicker="Daily workspace"
+        title={formattedToday}
+        subtitle={`Focused priorities, active sprints, and upcoming meetings across ${projects.length} project(s)`}
+        actions={
+          <>
+            <button
+              type="button"
+              onClick={() => void onRunReminders()}
+              className="inline-flex items-center gap-2 h-9 px-3.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+            >
+              <RefreshCw className="w-3.5 h-3.5 text-slate-400" strokeWidth={1.5} aria-hidden="true" />
+              Check reminders
+            </button>
+            <button
+              type="button"
+              onClick={onOpenCalendar}
+              className="inline-flex items-center gap-2 h-9 px-3.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 active:scale-[0.98] text-white text-xs font-medium transition-[background-color,transform]"
+            >
+              <Calendar className="w-3.5 h-3.5" strokeWidth={1.5} aria-hidden="true" />
+              Workspace calendar
+            </button>
+          </>
+        }
+      />
 
       {/* First-Run Onboarding Guide (only shown when workspace has 0 open tasks) */}
       {summary.totalWorkspaceOpenTasks === 0 && primaryProject && (

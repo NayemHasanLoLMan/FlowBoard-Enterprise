@@ -1,6 +1,7 @@
-import { Activity, Plus, Trash2, Zap } from 'lucide-react';
+import { Activity, Plus, Trash2 } from 'lucide-react';
 import type { AutomationAction, AutomationTrigger, Permissions, Project } from '../../types';
 import { formatRelativeTime } from '../../utils/dates';
+import { EmptyState, PageHeader } from '../common/UIPrimitives';
 
 interface ProjectAutomationsTabProps {
   project: Project;
@@ -50,32 +51,43 @@ export function ProjectAutomationsTab({
   onNewRule,
 }: ProjectAutomationsTabProps) {
   return (
-    <div className="p-4 lg:p-6 max-w-5xl mx-auto space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h3 className="text-base font-bold flex items-center gap-2">
-            <Zap className="w-4 h-4 text-amber-500" aria-hidden="true" />
-            Server-Executed Workflow Automations
-          </h3>
-          <p className="text-xs text-slate-500 mt-0.5">
-            Structured Trigger → Condition → Action rules evaluated on every task, issue, time, budget, and PR event.
-          </p>
-        </div>
-        {perms.canManageAutomations && (
-          <button
-            type="button"
-            onClick={onNewRule}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold"
-          >
-            <Plus className="w-3.5 h-3.5" aria-hidden="true" /> New Automation
-          </button>
-        )}
-      </div>
+    <div className="p-6 lg:p-8 max-w-[1440px] mx-auto space-y-6">
+      <PageHeader
+        kicker={`${project.key} • Workflow rules`}
+        title={`Automations (${project.automations.length})`}
+        subtitle="Server-executed Trigger → Condition → Action rules evaluated on task, issue, time, budget, and PR events"
+        actions={
+          perms.canManageAutomations ? (
+            <button
+              type="button"
+              onClick={onNewRule}
+              className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 active:scale-[0.98] text-white text-xs font-medium transition-[background-color,transform]"
+            >
+              <Plus className="w-3.5 h-3.5" aria-hidden="true" /> New rule
+            </button>
+          ) : undefined
+        }
+      />
 
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-4 fb-stagger">
         {project.automations.length === 0 ? (
-          <div className="md:col-span-2 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-10 text-center text-xs text-slate-400">
-            No automation rules configured for this project yet.
+          <div className="md:col-span-2">
+            <EmptyState
+              illustration="general"
+              title="No automation rules yet"
+              description="Create a Trigger → Condition → Action workflow to automate handoffs, notifications, and approvals."
+              action={
+                perms.canManageAutomations ? (
+                  <button
+                    type="button"
+                    onClick={onNewRule}
+                    className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-medium transition-colors"
+                  >
+                    <Plus className="w-3.5 h-3.5" aria-hidden="true" /> Create first rule
+                  </button>
+                ) : undefined
+              }
+            />
           </div>
         ) : (
           project.automations.map((a) => (

@@ -12,7 +12,7 @@ export function WorkspaceSkeleton() {
       className="h-screen w-full flex overflow-hidden bg-slate-50 dark:bg-slate-950"
     >
       {/* Sidebar Wireframe */}
-      <aside className="hidden lg:flex w-64 shrink-0 flex-col bg-slate-100/80 dark:bg-[#111110] border-r border-slate-200/80 dark:border-slate-800">
+      <aside className="hidden lg:flex w-64 shrink-0 flex-col bg-slate-100/90 dark:bg-[#0D0E12] border-r border-slate-200/80 dark:border-slate-800">
         <div className="h-14 px-3.5 flex items-center gap-2.5 border-b border-slate-200/80 dark:border-slate-800">
           <FlowBoardMark size={28} />
           <div className="space-y-1.5 flex-1">

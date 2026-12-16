@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Calendar as CalendarIcon, ChevronLeft, ChevronRight, Download } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Download } from 'lucide-react';
 import type { Project, ProjectTabId, User } from '../../types';
 import { relDate } from '../../utils/dates';
+import { PageHeader, SegmentedControl } from '../common/UIPrimitives';
 
 interface CalendarEvent {
   id: string;
@@ -9,6 +10,7 @@ interface CalendarEvent {
   layer: 'tasks' | 'sprints' | 'milestones' | 'meetings' | 'pto';
   label: string;
   sub: string;
+  dotClass: string;
   colorClass: string;
   onClick?: () => void;
 }
@@ -73,7 +75,8 @@ export function CalendarView({ projects, users, onOpenTask, onNavigateProjectTab
             layer: 'tasks',
             label: `${t.key}: ${t.title}`,
             sub: p.name,
-            colorClass: 'bg-indigo-50 text-indigo-700 border-indigo-200 dark:bg-indigo-500/15 dark:text-indigo-300 dark:border-indigo-500/30',
+            dotClass: 'bg-indigo-500',
+            colorClass: 'bg-indigo-500/10 text-indigo-700 border-indigo-500/25 dark:text-indigo-300',
             onClick: () => onOpenTask(p.id, t.id),
           });
         }
@@ -84,18 +87,20 @@ export function CalendarView({ projects, users, onOpenTask, onNavigateProjectTab
             id: `sp-start-${s.id}`,
             date: s.startDate,
             layer: 'sprints',
-            label: `▶ ${s.name} starts (${p.key})`,
+            label: `${s.name} starts (${p.key})`,
             sub: p.name,
-            colorClass: 'bg-sky-50 text-sky-700 border-sky-200 dark:bg-sky-500/15 dark:text-sky-300 dark:border-sky-500/30',
+            dotClass: 'bg-sky-500',
+            colorClass: 'bg-sky-500/10 text-sky-700 border-sky-500/25 dark:text-sky-300',
             onClick: () => onNavigateProjectTab(p.id, 'sprints', s.id),
           });
           push({
             id: `sp-end-${s.id}`,
             date: s.endDate,
             layer: 'sprints',
-            label: `■ ${s.name} ends (${p.key})`,
+            label: `${s.name} ends (${p.key})`,
             sub: p.name,
-            colorClass: 'bg-sky-50 text-sky-700 border-sky-200 dark:bg-sky-500/15 dark:text-sky-300 dark:border-sky-500/30',
+            dotClass: 'bg-sky-500',
+            colorClass: 'bg-sky-500/10 text-sky-700 border-sky-500/25 dark:text-sky-300',
             onClick: () => onNavigateProjectTab(p.id, 'sprints', s.id),
           });
         }
@@ -106,9 +111,10 @@ export function CalendarView({ projects, users, onOpenTask, onNavigateProjectTab
             id: `ms-${m.id}`,
             date: m.dueDate,
             layer: 'milestones',
-            label: `◆ ${m.title}`,
+            label: `Milestone: ${m.title}`,
             sub: p.name,
-            colorClass: 'bg-amber-50 text-amber-800 border-amber-200 dark:bg-amber-500/15 dark:text-amber-300 dark:border-amber-500/30',
+            dotClass: 'bg-amber-500',
+            colorClass: 'bg-amber-500/10 text-amber-800 border-amber-500/25 dark:text-amber-300',
             onClick: () => onNavigateProjectTab(p.id, 'overview'),
           });
         }
@@ -119,9 +125,10 @@ export function CalendarView({ projects, users, onOpenTask, onNavigateProjectTab
             id: `mt-${mt.id}`,
             date: mt.date,
             layer: 'meetings',
-            label: `📹 ${mt.startTime || ''} ${mt.title}`,
+            label: `${mt.startTime ? `${mt.startTime} ` : ''}${mt.title}`,
             sub: p.name,
-            colorClass: 'bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-500/15 dark:text-emerald-300 dark:border-emerald-500/30',
+            dotClass: 'bg-emerald-500',
+            colorClass: 'bg-emerald-500/10 text-emerald-700 border-emerald-500/25 dark:text-emerald-300',
             onClick: () => onNavigateProjectTab(p.id, 'meetings', mt.id),
           });
         }
@@ -135,9 +142,10 @@ export function CalendarView({ projects, users, onOpenTask, onNavigateProjectTab
             id: `pto-${u.id}-${d}`,
             date: d,
             layer: 'pto',
-            label: `🌴 PTO: ${u.name}`,
+            label: `PTO: ${u.name}`,
             sub: 'Out of office',
-            colorClass: 'bg-rose-50 text-rose-700 border-rose-200 dark:bg-rose-500/15 dark:text-rose-300 dark:border-rose-500/30',
+            dotClass: 'bg-rose-500',
+            colorClass: 'bg-rose-500/10 text-rose-700 border-rose-500/25 dark:text-rose-300',
           });
         }
       }
@@ -179,116 +187,109 @@ export function CalendarView({ projects, users, onOpenTask, onNavigateProjectTab
   const title = anchorDate.toLocaleDateString('en-US', { month: 'long', year: 'numeric' });
 
   return (
-    <div className="p-4 lg:p-6 max-w-7xl mx-auto space-y-4">
-      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-4 flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-3">
-          <CalendarIcon className="w-5 h-5 text-indigo-500" aria-hidden="true" />
-          <h2 className="text-base font-bold">{title}</h2>
-          <div className="flex items-center gap-1">
-            <button
-              type="button"
-              aria-label="Previous period"
-              onClick={() => stepCalendar(-1)}
-              className="p-1.5 rounded-lg border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800"
+    <div className="p-6 lg:p-8 max-w-[1440px] mx-auto space-y-5">
+      <PageHeader
+        kicker="Workspace schedule"
+        title={title}
+        actions={
+          <>
+            <div className="flex items-center gap-1">
+              <button
+                type="button"
+                aria-label="Previous period"
+                onClick={() => stepCalendar(-1)}
+                className="h-8 w-8 inline-flex items-center justify-center rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+              >
+                <ChevronLeft className="w-4 h-4" strokeWidth={1.6} />
+              </button>
+              <button
+                type="button"
+                onClick={() => setAnchorDate(new Date())}
+                className="h-8 px-3 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-xs font-medium hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+              >
+                Today
+              </button>
+              <button
+                type="button"
+                aria-label="Next period"
+                onClick={() => stepCalendar(1)}
+                className="h-8 w-8 inline-flex items-center justify-center rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+              >
+                <ChevronRight className="w-4 h-4" strokeWidth={1.6} />
+              </button>
+            </div>
+            <select
+              aria-label="Filter calendar by project"
+              value={projectFilter}
+              onChange={(e) => setProjectFilter(e.target.value)}
+              className="h-8 px-2.5 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-xs"
             >
-              <ChevronLeft className="w-4 h-4" />
-            </button>
-            <button
-              type="button"
-              onClick={() => setAnchorDate(new Date())}
-              className="px-2.5 py-1 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-semibold hover:bg-slate-100 dark:hover:bg-slate-800"
+              <option value="all">All projects</option>
+              {projects.map((p) => (
+                <option key={p.id} value={p.id}>{p.key} — {p.name}</option>
+              ))}
+            </select>
+            <SegmentedControl
+              ariaLabel="Calendar layout"
+              value={viewMode}
+              onChange={setViewMode}
+              options={[
+                { value: 'month', label: 'Month' },
+                { value: 'week', label: 'Week' },
+              ]}
+            />
+            <a
+              href="/api/v1/calendar.ics"
+              className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 hover:bg-slate-100 dark:hover:bg-slate-800 text-xs font-medium transition-colors"
             >
-              Today
-            </button>
-            <button
-              type="button"
-              aria-label="Next period"
-              onClick={() => stepCalendar(1)}
-              className="p-1.5 rounded-lg border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800"
-            >
-              <ChevronRight className="w-4 h-4" />
-            </button>
-          </div>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2">
-          <select
-            aria-label="Filter calendar by project"
-            value={projectFilter}
-            onChange={(e) => setProjectFilter(e.target.value)}
-            className="px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs"
-          >
-            <option value="all">All Projects</option>
-            {projects.map((p) => (
-              <option key={p.id} value={p.id}>{p.key} — {p.name}</option>
-            ))}
-          </select>
-          <div className="flex rounded-lg border border-slate-200 dark:border-slate-700 overflow-hidden text-xs">
-            <button
-              type="button"
-              onClick={() => setViewMode('month')}
-              className={`px-3 py-1.5 font-semibold ${viewMode === 'month' ? 'bg-indigo-600 text-white' : 'text-slate-500'}`}
-            >
-              Month
-            </button>
-            <button
-              type="button"
-              onClick={() => setViewMode('week')}
-              className={`px-3 py-1.5 font-semibold ${viewMode === 'week' ? 'bg-indigo-600 text-white' : 'text-slate-500'}`}
-            >
-              Week
-            </button>
-          </div>
-          <a
-            href="/api/v1/calendar.ics"
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 text-xs font-semibold"
-          >
-            <Download className="w-3.5 h-3.5" /> Export .ics
-          </a>
-        </div>
-      </div>
+              <Download className="w-3.5 h-3.5 text-slate-400" strokeWidth={1.6} /> Export .ics
+            </a>
+          </>
+        }
+      />
 
       {/* Layer Toggles */}
       <div className="flex flex-wrap items-center gap-2 text-xs">
         {(
           [
-            ['tasks', 'Tasks (Due)'],
-            ['sprints', 'Sprints'],
-            ['milestones', 'Milestones'],
-            ['meetings', 'Meetings'],
-            ['pto', 'Team PTO'],
+            ['tasks', 'Tasks due', 'bg-indigo-500'],
+            ['sprints', 'Sprints', 'bg-sky-500'],
+            ['milestones', 'Milestones', 'bg-amber-500'],
+            ['meetings', 'Meetings', 'bg-emerald-500'],
+            ['pto', 'Team PTO', 'bg-rose-500'],
           ] as const
-        ).map(([key, label]) => (
+        ).map(([key, label, dot]) => (
           <label
             key={key}
-            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border cursor-pointer select-none ${
+            className={`inline-flex items-center gap-2 px-3 py-1.5 rounded-lg border cursor-pointer select-none transition-colors ${
               layers[key]
-                ? 'bg-indigo-50 dark:bg-indigo-500/15 border-indigo-300 dark:border-indigo-500/40 text-indigo-700 dark:text-indigo-300 font-semibold'
-                : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 text-slate-400'
+                ? 'bg-white dark:bg-slate-900 border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100 font-medium'
+                : 'bg-slate-50 dark:bg-slate-950 border-slate-200/70 dark:border-slate-800 text-slate-400'
             }`}
           >
             <input
               type="checkbox"
               checked={layers[key]}
               onChange={(e) => setLayers((prev) => ({ ...prev, [key]: e.target.checked }))}
-              className="rounded accent-indigo-600"
+              className="sr-only"
             />
+            <span className={`w-2 h-2 rounded-full ${layers[key] ? dot : 'bg-slate-300 dark:bg-slate-700'}`} aria-hidden="true" />
             {label}
           </label>
         ))}
       </div>
 
       {/* Calendar Grid */}
-      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl overflow-hidden">
-        <div className="grid grid-cols-7 border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/50 text-[11px] font-bold uppercase text-slate-500">
+      <div className="bg-white dark:bg-slate-900 border border-slate-200/90 dark:border-slate-800 rounded-2xl overflow-hidden">
+        <div className="grid grid-cols-7 border-b border-slate-200/80 dark:border-slate-800 bg-slate-50 dark:bg-slate-900/80 text-xs font-medium text-slate-500">
           {['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].map((d) => (
-            <div key={d} className="px-3 py-2 text-center">
+            <div key={d} className="px-3 py-2.5 text-center">
               {d}
             </div>
           ))}
         </div>
 
-        <div className="grid grid-cols-7 divide-x divide-y divide-slate-100 dark:divide-slate-800">
+        <div className="grid grid-cols-7 divide-x divide-y divide-slate-100 dark:divide-slate-800/90">
           {gridDays.map((cell) => {
             const evs = eventsByDate.get(cell.ymd) || [];
             const isToday = cell.ymd === todayStr;
@@ -296,18 +297,18 @@ export function CalendarView({ projects, users, onOpenTask, onNavigateProjectTab
               <div
                 key={cell.ymd}
                 className={`${viewMode === 'week' ? 'min-h-[260px]' : 'min-h-[116px]'} p-1.5 space-y-1 ${
-                  !cell.inMonth ? 'bg-slate-50/70 dark:bg-slate-950/50 opacity-50' : ''
+                  !cell.inMonth ? 'bg-slate-50/70 dark:bg-slate-950/60 opacity-45' : ''
                 }`}
               >
                 <div className="flex items-center justify-between px-1">
                   <span
-                    className={`text-xs font-semibold w-6 h-6 flex items-center justify-center rounded-full ${
-                      isToday ? 'bg-indigo-600 text-white' : 'text-slate-600 dark:text-slate-300'
+                    className={`font-mono text-xs tabular-nums w-6 h-6 flex items-center justify-center rounded-md ${
+                      isToday ? 'bg-indigo-600 text-white font-medium' : 'text-slate-600 dark:text-slate-300'
                     }`}
                   >
                     {cell.date.getDate()}
                   </span>
-                  {evs.length > 0 && <span className="text-[10px] text-slate-400">{evs.length}</span>}
+                  {evs.length > 0 && <span className="font-mono text-[10px] tabular-nums text-slate-400">{evs.length}</span>}
                 </div>
                 <div className="space-y-1">
                   {evs.slice(0, viewMode === 'week' ? 12 : 3).map((ev) => (
@@ -317,15 +318,16 @@ export function CalendarView({ projects, users, onOpenTask, onNavigateProjectTab
                       disabled={!ev.onClick}
                       onClick={ev.onClick}
                       title={`${ev.label} (${ev.sub})`}
-                      className={`w-full text-left px-1.5 py-0.5 rounded border text-[10px] font-medium truncate block ${ev.colorClass} ${
+                      className={`w-full text-left px-1.5 py-0.5 rounded-md border text-[10px] font-medium flex items-center gap-1.5 truncate ${ev.colorClass} ${
                         ev.onClick ? 'hover:brightness-95 cursor-pointer' : 'cursor-default'
                       }`}
                     >
-                      {ev.label}
+                      <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${ev.dotClass}`} aria-hidden="true" />
+                      <span className="truncate">{ev.label}</span>
                     </button>
                   ))}
                   {viewMode === 'month' && evs.length > 3 && (
-                    <div className="text-[10px] text-slate-400 px-1">+{evs.length - 3} more</div>
+                    <div className="font-mono text-[10px] text-slate-400 px-1">+{evs.length - 3} more</div>
                   )}
                 </div>
               </div>

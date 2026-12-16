@@ -1,12 +1,29 @@
 import React, { useId, useState } from 'react';
-import { ArrowRight, KeyRound, Lock, Shield, UserPlus } from 'lucide-react';
+import {
+  ArrowRight,
+  BarChart3,
+  CalendarRange,
+  Kanban,
+  KeyRound,
+  Loader2,
+  Lock,
+  Moon,
+  Shield,
+  Sun,
+  UserPlus,
+} from 'lucide-react';
 import { ROLES } from '../../constants/rbac';
 import { useWorkspace } from '../../context/WorkspaceContext';
 import { FlowBoardMark } from '../common/FlowBoardMark';
+import { SegmentedControl } from '../common/UIPrimitives';
+
+type PreviewTab = 'board' | 'timeline' | 'metrics';
 
 export function AuthScreen() {
-  const { allowDemoLogin, allowPublicRegistration, demoUsers, login, register, acceptInvite, demoLogin } = useWorkspace();
+  const { data, toggleTheme, allowDemoLogin, allowPublicRegistration, demoUsers, login, register, acceptInvite, demoLogin } =
+    useWorkspace();
   const [mode, setMode] = useState<'login' | 'invite' | 'register'>('login');
+  const [previewTab, setPreviewTab] = useState<PreviewTab>('board');
   const [name, setName] = useState('');
   const [title, setTitle] = useState('');
   const [inviteToken, setInviteToken] = useState('');
@@ -37,28 +54,41 @@ export function AuthScreen() {
     }
   };
 
+  const authModeOptions = allowPublicRegistration
+    ? ([
+        { value: 'login', label: 'Sign in' },
+        { value: 'invite', label: 'Accept invite', icon: KeyRound },
+        { value: 'register', label: 'Register', icon: UserPlus },
+      ] as const)
+    : ([
+        { value: 'login', label: 'Sign in' },
+        { value: 'invite', label: 'Accept invite', icon: KeyRound },
+      ] as const);
+
   return (
     <div className="min-h-screen w-full bg-slate-50 dark:bg-slate-950 flex flex-col lg:flex-row">
-      {/* Left Editorial Drafting Studio Panel */}
-      <div className="lg:w-[54%] bg-[#141413] text-[#efebe4] p-8 lg:p-14 flex flex-col justify-between relative overflow-hidden border-b lg:border-b-0 lg:border-r border-white/8">
-        {/* Bespoke studio still-life artwork blended seamlessly into #141413 canvas */}
+      {/* Left Studio Showcase Panel with Real Generated Artwork */}
+      <div className="lg:w-[58%] bg-[#0A0B0E] text-[#F3F4F8] p-7 sm:p-10 lg:p-14 flex flex-col justify-between relative overflow-hidden border-b lg:border-b-0 lg:border-r border-white/10">
         <img
-          src="/assets/drafting-studio-hero.svg"
-          alt="Architectural drafting construction lines, critical-path schedule plates, and precision scale ruler"
+          src="/assets/obsidian-hero.jpg"
+          alt="Anodized black architectural ruler and smoked-glass prism refracting a precision cobalt line"
           fetchPriority="high"
-          className="absolute inset-0 w-full h-full object-cover object-right opacity-75 pointer-events-none select-none"
+          className="absolute inset-0 w-full h-full object-cover object-right opacity-95 pointer-events-none select-none"
+        />
+        {/* Clean directional vignette: keeps headline crisp on the left while letting the prism & ruler shine on the right */}
+        <div
+          aria-hidden="true"
+          className="absolute inset-0 pointer-events-none"
           style={{
-            maskImage: 'linear-gradient(110deg, rgba(0,0,0,0.08) 0%, rgba(0,0,0,0.5) 48%, rgba(0,0,0,0.92) 100%)',
-            WebkitMaskImage:
-              'linear-gradient(110deg, rgba(0,0,0,0.08) 0%, rgba(0,0,0,0.5) 48%, rgba(0,0,0,0.92) 100%)',
+            background:
+              'linear-gradient(100deg, rgba(10,11,14,0.92) 0%, rgba(10,11,14,0.68) 46%, rgba(10,11,14,0.12) 100%)',
           }}
         />
         <div
           aria-hidden="true"
           className="absolute inset-0 pointer-events-none"
           style={{
-            background:
-              'linear-gradient(180deg, rgba(20,20,19,0.72) 0%, rgba(20,20,19,0.28) 45%, rgba(20,20,19,0.92) 100%)',
+            background: 'linear-gradient(180deg, rgba(10,11,14,0.45) 0%, rgba(10,11,14,0.08) 45%, rgba(10,11,14,0.88) 100%)',
           }}
         />
 
@@ -67,82 +97,157 @@ export function AuthScreen() {
           <div className="flex items-center gap-3">
             <FlowBoardMark size={30} />
             <div className="flex items-baseline gap-2.5">
-              <span className="text-[17px] font-medium tracking-[-0.01em] text-[#efebe4]">FlowBoard</span>
-              <span className="font-mono text-[11px] text-[#847f76]">v5.0</span>
+              <span className="font-display text-[17px] font-semibold tracking-[-0.02em] text-white">FlowBoard</span>
+              <span className="font-mono text-[11px] text-slate-400">v5.0</span>
             </div>
           </div>
-          <span className="hidden sm:inline-flex items-center gap-1.5 font-mono text-[11px] text-[#a8a399]">
-            <Shield className="w-3.5 h-3.5 text-[#4cc38a]" strokeWidth={1.5} aria-hidden="true" />
-            Server RBAC &amp; Postgres
+          <span className="hidden sm:inline-flex items-center gap-1.5 font-mono text-[11px] text-slate-300 px-2.5 py-1 rounded-md bg-white/[0.06] border border-white/10 backdrop-blur-xs">
+            <Shield className="w-3.5 h-3.5 text-emerald-400" strokeWidth={1.6} aria-hidden="true" />
+            Postgres + Server RBAC
           </span>
         </div>
 
-        {/* Editorial Headline & Live Product Moment */}
-        <div className="relative z-10 my-12 lg:my-0 space-y-8 max-w-xl fb-enter">
-          <div className="space-y-4">
-            <h1 className="font-display text-4xl lg:text-[52px] font-normal leading-[1.06] tracking-[-0.025em] text-[#efebe4]">
-              Plan sprints, schedules, and budgets from one record
+        {/* Hero Headline + Interactive Live Product Preview */}
+        <div className="relative z-10 my-10 lg:my-0 space-y-7 max-w-xl fb-enter">
+          <div className="space-y-3.5">
+            <h1 className="font-display text-3xl sm:text-4xl lg:text-[46px] font-semibold leading-[1.08] tracking-[-0.03em] text-white">
+              Delivery built for teams that ship on schedule
             </h1>
-            <p className="text-[15px] lg:text-base text-[#a8a399] max-w-md leading-relaxed">
-              Delivery software for engineering and product teams — uniting sprint boards, critical-path timelines,
-              earned-value tracking, and versioned specs.
+            <p className="text-sm sm:text-[15px] text-slate-300/90 max-w-md leading-relaxed">
+              Unite sprint boards, critical-path timelines, requirements, budgets, and release tracking inside one
+              fast workspace.
             </p>
           </div>
 
-          {/* Coded Product Moment: Live Sprint & Delivery Ledger */}
-          <div className="bg-[#191817]/92 border border-white/10 rounded-2xl p-5 backdrop-blur-[2px] shadow-[0_16px_40px_rgba(0,0,0,0.35)]">
-            <div className="flex items-center justify-between gap-4 pb-3.5 border-b border-white/8">
-              <div className="flex items-center gap-2.5">
-                <span className="w-2 h-2 rounded-full bg-[#c85225]" aria-hidden="true" />
-                <span className="text-[13px] font-medium text-[#efebe4]">Sprint 04 — Core Platform</span>
+          {/* Interactive Mini-Workspace Showcase */}
+          <div className="bg-[#12141A]/90 border border-white/12 rounded-2xl p-4 sm:p-5 backdrop-blur-md shadow-[0_24px_60px_rgba(0,0,0,0.55)]">
+            <div className="flex flex-wrap items-center justify-between gap-3 pb-3.5 border-b border-white/8">
+              <div className="flex items-center gap-2">
+                <span className="w-2 h-2 rounded-full bg-indigo-500" aria-hidden="true" />
+                <span className="text-xs font-medium text-white">Sprint 04 — Core Platform</span>
+                <span className="font-mono text-[11px] text-slate-400 tabular-nums">78%</span>
               </div>
-              <div className="flex items-center gap-3 font-mono text-[11px] tabular-nums text-[#a8a399]">
-                <span>14 / 18 pts</span>
-                <span className="text-[#4cc38a]">CPI 1.04</span>
+              <div className="dark">
+                <SegmentedControl
+                  ariaLabel="Preview workspace view"
+                  value={previewTab}
+                  onChange={setPreviewTab}
+                  options={[
+                    { value: 'board', label: 'Board', icon: Kanban },
+                    { value: 'timeline', label: 'Timeline', icon: CalendarRange },
+                    { value: 'metrics', label: 'Metrics', icon: BarChart3 },
+                  ]}
+                />
               </div>
             </div>
 
-            <div className="divide-y divide-white/6 mt-1">
-              {[
-                { key: 'FB-14', title: 'Postgres session store & optimistic locking', meta: 'In review', pts: '5 pts', accent: true },
-                { key: 'FB-19', title: 'Critical-path dependency solver for Q3 release', meta: 'In progress', pts: '3 pts', accent: false },
-                { key: 'FB-22', title: 'Two-step expense approval audit ledger', meta: 'Done', pts: '6 pts', accent: false },
-              ].map((row) => (
-                <div key={row.key} className="py-2.5 flex items-center justify-between gap-3 text-xs">
-                  <div className="flex items-center gap-3 min-w-0">
-                    <span className="font-mono text-[11px] text-[#847f76] w-12 shrink-0 tabular-nums">{row.key}</span>
-                    <span className="text-[#efebe4]/90 truncate">{row.title}</span>
+            <div key={previewTab} className="pt-3.5 fb-view-enter min-h-[148px]">
+              {previewTab === 'board' && (
+                <div className="divide-y divide-white/6">
+                  {[
+                    { key: 'FB-14', title: 'Postgres optimistic lock & session store', state: 'In review', pts: '5p', active: true },
+                    { key: 'FB-19', title: 'Critical-path dependency solver for Q3', state: 'In progress', pts: '3p', active: false },
+                    { key: 'FB-22', title: 'Two-step expense approval audit ledger', state: 'Done', pts: '6p', active: false },
+                  ].map((row) => (
+                    <div key={row.key} className="py-2.5 first:pt-0 last:pb-0 flex items-center justify-between gap-3 text-xs">
+                      <div className="flex items-center gap-3 min-w-0">
+                        <span className="font-mono text-[11px] text-slate-400 w-11 shrink-0 tabular-nums">{row.key}</span>
+                        <span className="text-slate-100 truncate">{row.title}</span>
+                      </div>
+                      <div className="flex items-center gap-2.5 shrink-0">
+                        <span
+                          className={`text-[11px] px-2 py-0.5 rounded-md border ${
+                            row.active
+                              ? 'bg-indigo-500/15 text-indigo-300 border-indigo-500/30'
+                              : row.state === 'Done'
+                              ? 'bg-emerald-500/12 text-emerald-300 border-emerald-500/25'
+                              : 'bg-white/6 text-slate-300 border-white/10'
+                          }`}
+                        >
+                          {row.state}
+                        </span>
+                        <span className="font-mono text-[11px] text-slate-400 tabular-nums w-6 text-right">{row.pts}</span>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              {previewTab === 'timeline' && (
+                <div className="space-y-3 text-xs">
+                  {[
+                    { label: 'API Auth & Schema', start: '4%', width: '44%', critical: true },
+                    { label: 'Sprint Board & JQL', start: '24%', width: '48%', critical: false },
+                    { label: 'Release v5.0 Cutover', start: '58%', width: '36%', critical: true },
+                  ].map((bar) => (
+                    <div key={bar.label} className="space-y-1">
+                      <div className="flex items-center justify-between text-[11px]">
+                        <span className="text-slate-200">{bar.label}</span>
+                        <span className="font-mono text-slate-400">{bar.critical ? 'Critical path' : 'On track'}</span>
+                      </div>
+                      <div className="h-5 rounded-md bg-white/[0.04] border border-white/6 relative overflow-hidden">
+                        <div
+                          className={`absolute top-1 bottom-1 rounded-sm fb-progress-fill ${
+                            bar.critical ? 'bg-indigo-500' : 'bg-slate-500/70'
+                          }`}
+                          style={{ left: bar.start, width: bar.width }}
+                        />
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              {previewTab === 'metrics' && (
+                <div className="grid grid-cols-3 gap-3 pt-1">
+                  <div className="p-3 rounded-xl bg-white/[0.04] border border-white/8">
+                    <div className="text-[11px] text-slate-400">Sprint progress</div>
+                    <div className="text-xl font-semibold tabular-nums text-white mt-1">14 / 18</div>
+                    <div className="h-1.5 rounded-full bg-white/10 mt-2.5 overflow-hidden">
+                      <div className="h-full w-[78%] rounded-full bg-indigo-500" />
+                    </div>
                   </div>
-                  <div className="flex items-center gap-3 shrink-0">
-                    <span className={`text-[11px] ${row.accent ? 'text-[#dd774d]' : 'text-[#847f76]'}`}>{row.meta}</span>
-                    <span className="font-mono text-[11px] text-[#847f76] tabular-nums w-10 text-right">{row.pts}</span>
+                  <div className="p-3 rounded-xl bg-white/[0.04] border border-white/8">
+                    <div className="text-[11px] text-slate-400">Cost efficiency</div>
+                    <div className="text-xl font-semibold tabular-nums text-emerald-400 mt-1">1.04</div>
+                    <div className="text-[11px] text-slate-400 mt-2 font-mono">CPI on budget</div>
+                  </div>
+                  <div className="p-3 rounded-xl bg-white/[0.04] border border-white/8">
+                    <div className="text-[11px] text-slate-400">Schedule index</div>
+                    <div className="text-xl font-semibold tabular-nums text-white mt-1">0.98</div>
+                    <div className="text-[11px] text-slate-400 mt-2 font-mono">SPI steady</div>
                   </div>
                 </div>
-              ))}
-            </div>
-
-            <div className="mt-3 pt-3 border-t border-white/8 flex items-center gap-3">
-              <div className="flex-1 h-1.5 rounded-full bg-white/8 overflow-hidden">
-                <div className="h-full w-[78%] rounded-full bg-[#c85225]" />
-              </div>
-              <span className="font-mono text-[11px] tabular-nums text-[#a8a399]">78%</span>
+              )}
             </div>
           </div>
         </div>
 
         {/* Footer Meta */}
-        <div className="relative z-10 pt-5 border-t border-white/8 flex items-center justify-between text-xs text-[#847f76]">
-          <span>Scrypt authentication • HTTP-only sessions • Field-level masking</span>
-          <span className="font-mono text-[11px]">Production</span>
+        <div className="relative z-10 pt-5 border-t border-white/8 flex items-center justify-between text-xs text-slate-400">
+          <span>Scrypt auth • HTTP-only sessions • Field-level masking</span>
+          <span className="font-mono text-[11px] text-slate-300">Production</span>
         </div>
       </div>
 
       {/* Right Sign-In Column */}
-      <div className="lg:w-[46%] flex items-center justify-center p-6 sm:p-10 lg:p-14 bg-slate-50 dark:bg-slate-950">
-        <div className="w-full max-w-[400px] space-y-6 fb-enter">
+      <div className="lg:w-[42%] flex flex-col justify-between p-6 sm:p-10 lg:p-14 bg-slate-50 dark:bg-slate-950">
+        <div className="flex justify-end">
+          <button
+            type="button"
+            onClick={() => void toggleTheme()}
+            aria-label={data.theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}
+            className="inline-flex items-center gap-1.5 h-8 px-2.5 rounded-lg text-xs font-medium text-slate-600 dark:text-slate-300 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700 transition-colors"
+          >
+            {data.theme === 'dark' ? <Sun className="w-3.5 h-3.5" strokeWidth={1.6} /> : <Moon className="w-3.5 h-3.5" strokeWidth={1.6} />}
+            <span>{data.theme === 'dark' ? 'Light' : 'Dark'}</span>
+          </button>
+        </div>
+
+        <div className="w-full max-w-[400px] mx-auto space-y-6 my-8 fb-enter">
           <div className="space-y-1.5">
-            <h2 className="font-display text-3xl font-normal tracking-[-0.02em] text-slate-900 dark:text-slate-100">
-              {mode === 'login' ? 'Sign in' : mode === 'invite' ? 'Accept workspace invite' : 'Create account'}
+            <h2 className="font-display text-2xl sm:text-3xl font-semibold tracking-[-0.025em] text-slate-900 dark:text-slate-50">
+              {mode === 'login' ? 'Sign in to FlowBoard' : mode === 'invite' ? 'Accept workspace invite' : 'Create account'}
             </h2>
             <p className="text-sm text-slate-500 dark:text-slate-400">
               {mode === 'login'
@@ -153,49 +258,18 @@ export function AuthScreen() {
             </p>
           </div>
 
-          <div className="flex rounded-lg bg-slate-100 dark:bg-slate-900 p-1 border border-slate-200/80 dark:border-slate-800">
-            <button
-              type="button"
-              onClick={() => setMode('login')}
-              className={`flex-1 h-8 text-xs font-medium rounded-md transition-colors ${
-                mode === 'login'
-                  ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 shadow-[0_1px_2px_rgba(0,0,0,0.06)]'
-                  : 'text-slate-500 hover:text-slate-800 dark:hover:text-slate-200'
-              }`}
-            >
-              Sign in
-            </button>
-            <button
-              type="button"
-              onClick={() => setMode('invite')}
-              className={`flex-1 h-8 text-xs font-medium rounded-md transition-colors flex items-center justify-center gap-1.5 ${
-                mode === 'invite'
-                  ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 shadow-[0_1px_2px_rgba(0,0,0,0.06)]'
-                  : 'text-slate-500 hover:text-slate-800 dark:hover:text-slate-200'
-              }`}
-            >
-              <KeyRound className="w-3.5 h-3.5" strokeWidth={1.5} aria-hidden="true" />
-              Accept invite
-            </button>
-            {allowPublicRegistration && (
-              <button
-                type="button"
-                onClick={() => setMode('register')}
-                className={`flex-1 h-8 text-xs font-medium rounded-md transition-colors flex items-center justify-center gap-1.5 ${
-                  mode === 'register'
-                    ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 shadow-[0_1px_2px_rgba(0,0,0,0.06)]'
-                    : 'text-slate-500 hover:text-slate-800 dark:hover:text-slate-200'
-                }`}
-              >
-                <UserPlus className="w-3.5 h-3.5" strokeWidth={1.5} aria-hidden="true" />
-                Register
-              </button>
-            )}
-          </div>
+          <SegmentedControl
+            ariaLabel="Authentication mode"
+            value={mode}
+            onChange={(v) => setMode(v)}
+            options={authModeOptions}
+            size="md"
+            fullWidth
+          />
 
           <form
             onSubmit={handleSubmit}
-            className="space-y-4 bg-white dark:bg-slate-900 p-6 rounded-2xl border border-slate-200/80 dark:border-slate-800 shadow-[0_1px_2px_rgba(0,0,0,0.04)]"
+            className="space-y-4 bg-white dark:bg-slate-900 p-6 rounded-2xl border border-slate-200/90 dark:border-slate-800 shadow-[0_1px_3px_rgba(0,0,0,0.06)] dark:shadow-[0_12px_36px_rgba(0,0,0,0.35)]"
           >
             {mode === 'invite' && (
               <div>
@@ -210,7 +284,7 @@ export function AuthScreen() {
                   value={inviteToken}
                   onChange={(e) => setInviteToken(e.target.value)}
                   placeholder="Paste invite token"
-                  className="w-full h-10 px-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/70 text-sm font-mono text-slate-900 dark:text-slate-100 focus:outline-none focus:border-indigo-600"
+                  className="w-full h-10 px-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-sm font-mono text-slate-900 dark:text-slate-100 focus:outline-none focus:border-indigo-500 transition-colors"
                 />
               </div>
             )}
@@ -229,7 +303,7 @@ export function AuthScreen() {
                     value={name}
                     onChange={(e) => setName(e.target.value)}
                     placeholder="Jordan Taylor"
-                    className="w-full h-10 px-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/70 text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:border-indigo-600"
+                    className="w-full h-10 px-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:border-indigo-500 transition-colors"
                   />
                 </div>
                 <div>
@@ -242,7 +316,7 @@ export function AuthScreen() {
                     value={title}
                     onChange={(e) => setTitle(e.target.value)}
                     placeholder="Senior Software Engineer"
-                    className="w-full h-10 px-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/70 text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:border-indigo-600"
+                    className="w-full h-10 px-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:border-indigo-500 transition-colors"
                   />
                 </div>
               </>
@@ -261,7 +335,7 @@ export function AuthScreen() {
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
                   placeholder="name@company.com"
-                  className="w-full h-10 px-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/70 text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:border-indigo-600"
+                  className="w-full h-10 px-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:border-indigo-500 transition-colors"
                 />
               </div>
             )}
@@ -279,7 +353,7 @@ export function AuthScreen() {
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
                 placeholder={mode === 'login' ? 'Enter password' : 'Minimum 8 characters'}
-                className="w-full h-10 px-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/70 text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:border-indigo-600"
+                className="w-full h-10 px-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:border-indigo-500 transition-colors"
               />
               {mode === 'login' && allowDemoLogin && (
                 <p className="text-xs text-slate-500 mt-2 flex items-center gap-1.5">
@@ -292,11 +366,15 @@ export function AuthScreen() {
             <button
               type="submit"
               disabled={submitting}
-              className="w-full h-11 px-4 rounded-lg bg-indigo-600 hover:bg-indigo-700 active:scale-[0.99] disabled:opacity-60 text-white font-medium text-sm flex items-center justify-center gap-2 transition-[background-color,transform]"
+              className="w-full h-11 px-4 rounded-lg bg-indigo-600 hover:bg-indigo-700 active:scale-[0.985] disabled:opacity-60 text-white font-medium text-sm flex items-center justify-center gap-2 transition-[background-color,transform]"
             >
-              <Lock className="w-4 h-4" strokeWidth={1.5} aria-hidden="true" />
+              {submitting ? (
+                <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
+              ) : (
+                <Lock className="w-4 h-4" strokeWidth={1.6} aria-hidden="true" />
+              )}
               {submitting
-                ? 'Authenticating'
+                ? 'Authenticating...'
                 : mode === 'login'
                 ? 'Sign in'
                 : mode === 'invite'
@@ -313,7 +391,7 @@ export function AuthScreen() {
                 <div className="h-px flex-1 bg-slate-200 dark:bg-slate-800" />
               </div>
 
-              <div className="grid grid-cols-1 gap-2 max-h-60 overflow-y-auto pr-1">
+              <div className="grid grid-cols-1 gap-2 max-h-56 overflow-y-auto pr-1">
                 {demoUsers.map((u) => {
                   const roleMeta = ROLES[u.role];
                   return (
@@ -321,7 +399,7 @@ export function AuthScreen() {
                       key={u.id}
                       type="button"
                       onClick={() => void demoLogin(u.id)}
-                      className="flex items-center justify-between p-3 rounded-xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800/60 transition-colors text-left group"
+                      className="flex items-center justify-between p-3 rounded-xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 fb-card-interactive text-left group"
                     >
                       <div className="flex items-center gap-3 min-w-0">
                         <div
@@ -340,8 +418,8 @@ export function AuthScreen() {
                         </div>
                       </div>
                       <ArrowRight
-                        className="w-4 h-4 text-slate-400 group-hover:text-slate-700 dark:group-hover:text-slate-200 shrink-0 ml-2 transition-colors"
-                        strokeWidth={1.5}
+                        className="w-4 h-4 text-slate-400 group-hover:text-indigo-500 shrink-0 ml-2 transition-colors"
+                        strokeWidth={1.6}
                         aria-hidden="true"
                       />
                     </button>
@@ -350,6 +428,10 @@ export function AuthScreen() {
               </div>
             </div>
           )}
+        </div>
+
+        <div className="text-center text-[11px] text-slate-400 font-mono">
+          FlowBoard Enterprise • Encrypted workspace session
         </div>
       </div>
     </div>

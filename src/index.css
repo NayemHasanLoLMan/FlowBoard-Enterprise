@@ -3,50 +3,51 @@
 @custom-variant dark (&:where(.dark, .dark *));
 
 /*
- * FlowBoard Enterprise — "Drafting Studio" Design & Motion System
- * Warm graphite neutral ramp, Terracotta Ink accent, Geist + Geist Mono + Newsreader,
- * nested 4px-grid radii, structural shimmer skeletons, and accessible GPU-only motion.
+ * FlowBoard Enterprise — "Obsidian Precision" Design & Motion System
+ * Dark-first precision workspace inspired by Linear, Plane, and Height:
+ * Cool-neutral Obsidian ramp, Electric Cobalt signal accent, Geist + Plus Jakarta Sans + Geist Mono,
+ * smooth CSS-grid accordions, sliding segmented controls, slide-over drawers, and GPU-only motion.
  */
 @theme {
   --font-sans: "Geist", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   --font-mono: "Geist Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-  --font-display: "Newsreader", Georgia, "Times New Roman", serif;
+  --font-display: "Plus Jakarta Sans", "Geist", -apple-system, BlinkMacSystemFont, sans-serif;
 
-  /* Single Terracotta Ink accent ramp (4.5:1+ contrast on light and dark) */
-  --color-indigo-50: #fdf4ef;
-  --color-indigo-100: #fae5da;
-  --color-indigo-200: #f3c6b0;
-  --color-indigo-300: #e79e7c;
-  --color-indigo-400: #dd774d;
-  --color-indigo-500: #c85225;
-  --color-indigo-600: #b54216;
-  --color-indigo-700: #963511;
-  --color-indigo-800: #772a0f;
-  --color-indigo-900: #5c220e;
-  --color-indigo-950: #331107;
+  /* Single Electric Cobalt signal accent ramp (4.5:1+ contrast on dark & light) */
+  --color-indigo-50: #eff6ff;
+  --color-indigo-100: #dbeafe;
+  --color-indigo-200: #bfdbfe;
+  --color-indigo-300: #93c5fd;
+  --color-indigo-400: #60a5fa;
+  --color-indigo-500: #3b82f6;
+  --color-indigo-600: #2563eb;
+  --color-indigo-700: #1d4ed8;
+  --color-indigo-800: #1e40af;
+  --color-indigo-900: #1e3a8a;
+  --color-indigo-950: #101b33;
 
-  /* Warm Graphite neutral ramp */
-  --color-slate-50: #f9f8f6;
-  --color-slate-100: #f2f0ec;
-  --color-slate-200: #e4e1db;
-  --color-slate-300: #d1cdc4;
-  --color-slate-400: #858077;
-  --color-slate-500: #635f58;
-  --color-slate-600: #484540;
-  --color-slate-700: #302e2b;
-  --color-slate-800: #22211f;
-  --color-slate-900: #191817;
-  --color-slate-950: #141413;
+  /* Crisp Obsidian neutral ramp (zero muddy beige, high dark-mode surface clarity) */
+  --color-slate-50: #fafafa;
+  --color-slate-100: #f3f4f6;
+  --color-slate-200: #e4e6eb;
+  --color-slate-300: #ced2dc;
+  --color-slate-400: #8a909e;
+  --color-slate-500: #636977;
+  --color-slate-600: #464c59;
+  --color-slate-700: #292d38;
+  --color-slate-800: #1c1f27;
+  --color-slate-900: #12141a;
+  --color-slate-950: #0a0b0e;
 
-  /* Toned semantic status colors inside the warm graphite world */
-  --color-emerald-500: #2b8a5b;
-  --color-emerald-600: #1f7a4d;
-  --color-rose-500: #c93b3b;
-  --color-rose-600: #b42e2e;
-  --color-amber-500: #b87314;
-  --color-amber-600: #9a5d0b;
+  /* Semantic signal colors tuned for obsidian surfaces */
+  --color-emerald-500: #10b981;
+  --color-emerald-600: #059669;
+  --color-rose-500: #f43f5e;
+  --color-rose-600: #e11d48;
+  --color-amber-500: #f59e0b;
+  --color-amber-600: #d97706;
 
-  /* Nested architectural corner radii */
+  /* Nested precision corner radii */
   --radius-md: 0.375rem;
   --radius-lg: 0.5rem;
   --radius-xl: 0.75rem;
@@ -57,29 +58,29 @@
   --fb-ease-out: cubic-bezier(0.16, 1, 0.3, 1);
   --fb-ease-in: cubic-bezier(0.7, 0, 0.84, 0);
   --fb-ease: cubic-bezier(0.22, 1, 0.36, 1);
-  --fb-bg: #f9f8f6;
+  --fb-bg: #fafafa;
   --fb-surface: #ffffff;
-  --fb-raised: #f2f0ec;
-  --fb-hairline: rgba(25, 24, 23, 0.08);
-  --fb-ink: #191817;
-  --fb-ink-secondary: #59554e;
-  --fb-ink-muted: #78736a;
-  --fb-accent: #b54216;
-  --fb-shimmer-base: #edeae4;
-  --fb-shimmer-highlight: #f7f5f1;
+  --fb-raised: #f3f4f6;
+  --fb-hairline: rgba(15, 23, 42, 0.08);
+  --fb-ink: #0f1117;
+  --fb-ink-secondary: #4b5563;
+  --fb-ink-muted: #717888;
+  --fb-accent: #2563eb;
+  --fb-shimmer-base: #eceef2;
+  --fb-shimmer-highlight: #f8f9fb;
 }
 
 .dark {
-  --fb-bg: #141413;
-  --fb-surface: #191817;
-  --fb-raised: #22211f;
-  --fb-hairline: rgba(239, 235, 228, 0.08);
-  --fb-ink: #efebe4;
-  --fb-ink-secondary: #a8a399;
-  --fb-ink-muted: #847f76;
-  --fb-accent: #dd774d;
-  --fb-shimmer-base: #1f1e1c;
-  --fb-shimmer-highlight: #2a2825;
+  --fb-bg: #0a0b0e;
+  --fb-surface: #12141a;
+  --fb-raised: #1a1d26;
+  --fb-hairline: rgba(255, 255, 255, 0.08);
+  --fb-ink: #f3f4f8;
+  --fb-ink-secondary: #9ba1b0;
+  --fb-ink-muted: #6f7687;
+  --fb-accent: #3b82f6;
+  --fb-shimmer-base: #161922;
+  --fb-shimmer-highlight: #222634;
 }
 
 @layer base {
@@ -98,7 +99,7 @@
 
   * {
     scrollbar-width: thin;
-    scrollbar-color: rgba(120, 115, 106, 0.3) transparent;
+    scrollbar-color: rgba(138, 144, 158, 0.25) transparent;
   }
 
   :focus-visible {
@@ -147,16 +148,44 @@
   color: var(--fb-ink-muted);
 }
 
-/* Tactile interactive card surface (subtle elevation + crisp press) */
+/* Subtle architectural dot grid for empty states and showcase backdrops */
+.fb-dot-grid {
+  background-image: radial-gradient(rgba(138, 144, 158, 0.18) 1px, transparent 1px);
+  background-size: 20px 20px;
+}
+.dark .fb-dot-grid {
+  background-image: radial-gradient(rgba(255, 255, 255, 0.08) 1px, transparent 1px);
+  background-size: 20px 20px;
+}
+
+/* Smooth CSS-Grid height accordion (0fr -> 1fr) for progressive disclosure */
+.fb-collapse {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  transition: grid-template-rows 220ms var(--fb-ease-out), opacity 180ms var(--fb-ease-out);
+}
+.fb-collapse[data-open="true"] {
+  grid-template-rows: 1fr;
+  opacity: 1;
+}
+.fb-collapse-inner {
+  overflow: hidden;
+  min-height: 0;
+}
+
+/* Tactile interactive card surface (subtle crisp surface highlight + micro-press) */
 .fb-card-interactive {
   transition: border-color 160ms var(--fb-ease-out), background-color 160ms var(--fb-ease-out),
     box-shadow 180ms var(--fb-ease-out), transform 140ms var(--fb-ease-out);
 }
 .fb-card-interactive:hover {
-  box-shadow: 0 4px 16px rgba(25, 24, 23, 0.06);
+  border-color: rgba(37, 99, 235, 0.32);
+  box-shadow: 0 4px 18px rgba(15, 23, 42, 0.06);
 }
 .dark .fb-card-interactive:hover {
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.07), 0 6px 20px rgba(0, 0, 0, 0.32);
+  border-color: rgba(96, 165, 250, 0.28);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06), 0 8px 24px rgba(0, 0, 0, 0.45);
 }
 .fb-card-interactive:active {
   transform: scale(0.992);
@@ -164,7 +193,7 @@
 
 /* Smooth progress fill glide */
 .fb-progress-fill {
-  transition: width 480ms var(--fb-ease-out);
+  transition: width 520ms var(--fb-ease-out);
 }
 
 /* Directional shimmer wave for structural skeleton screens */
@@ -179,7 +208,7 @@
   @keyframes fb-enter {
     from {
       opacity: 0;
-      transform: translateY(8px);
+      transform: translateY(10px);
     }
     to {
       opacity: 1;
@@ -190,7 +219,7 @@
   @keyframes fb-view-enter {
     from {
       opacity: 0;
-      transform: translateY(5px);
+      transform: translateY(6px);
     }
     to {
       opacity: 1;
@@ -210,7 +239,7 @@
   @keyframes fb-modal-in {
     from {
       opacity: 0;
-      transform: translateY(8px) scale(0.97);
+      transform: translateY(10px) scale(0.97);
     }
     to {
       opacity: 1;
@@ -221,18 +250,29 @@
   @keyframes fb-drawer-in {
     from {
       opacity: 0;
-      transform: translateX(20px) scale(0.99);
+      transform: translateX(32px);
     }
     to {
       opacity: 1;
-      transform: translateX(0) scale(1);
+      transform: translateX(0);
+    }
+  }
+
+  @keyframes fb-slide-over {
+    from {
+      opacity: 0.4;
+      transform: translateX(100%);
+    }
+    to {
+      opacity: 1;
+      transform: translateX(0);
     }
   }
 
   @keyframes fb-popover-in {
     from {
       opacity: 0;
-      transform: translateY(-4px) scale(0.98);
+      transform: translateY(-6px) scale(0.97);
     }
     to {
       opacity: 1;
@@ -243,7 +283,7 @@
   @keyframes fb-toast-in {
     from {
       opacity: 0;
-      transform: translateY(10px) scale(0.96);
+      transform: translateY(12px) scale(0.96);
     }
     to {
       opacity: 1;
@@ -286,7 +326,7 @@
   }
 
   .fb-view-enter {
-    animation: fb-view-enter 220ms var(--fb-ease-out) both;
+    animation: fb-view-enter 240ms var(--fb-ease-out) both;
   }
 
   .fb-modal-backdrop {
@@ -301,8 +341,12 @@
     animation: fb-drawer-in 260ms var(--fb-ease-out) both;
   }
 
+  .fb-slide-over {
+    animation: fb-slide-over 280ms var(--fb-ease-out) both;
+  }
+
   .fb-popover-enter {
-    animation: fb-popover-in 160ms var(--fb-ease-out) both;
+    animation: fb-popover-in 170ms var(--fb-ease-out) both;
     transform-origin: top right;
   }
 
@@ -333,7 +377,7 @@
     animation: fb-indeterminate 1.1s var(--fb-ease) infinite;
   }
 
-  /* Gentle 35ms stagger for up to 6 sibling cards */
+  /* Crisp 35ms stagger for up to 6 sibling cards */
   .fb-stagger > *:nth-child(1) { animation: fb-enter 260ms var(--fb-ease-out) 0ms both; }
   .fb-stagger > *:nth-child(2) { animation: fb-enter 260ms var(--fb-ease-out) 35ms both; }
   .fb-stagger > *:nth-child(3) { animation: fb-enter 260ms var(--fb-ease-out) 70ms both; }

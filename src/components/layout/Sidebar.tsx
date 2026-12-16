@@ -49,23 +49,41 @@ interface SidebarBtnProps {
   badge?: string | number;
   restricted?: boolean;
   onClick: () => void;
+  onPrefetch?: () => void;
 }
 
-function SidebarBtn({ icon: Icon, label, active, collapsed, badge, restricted, onClick }: SidebarBtnProps) {
+function SidebarBtn({
+  icon: Icon,
+  label,
+  active,
+  collapsed,
+  badge,
+  restricted,
+  onClick,
+  onPrefetch,
+}: SidebarBtnProps) {
   return (
     <button
       type="button"
       onClick={onClick}
+      onMouseEnter={onPrefetch}
+      onFocus={onPrefetch}
       aria-label={label}
       title={collapsed ? label : undefined}
-      className={`w-full h-8.5 flex items-center gap-2.5 px-2.5 rounded-lg text-[13px] transition-colors ${
+      className={`relative w-full h-8.5 flex items-center gap-2.5 px-2.5 rounded-lg text-[13px] transition-colors ${
         active
-          ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 font-medium border border-slate-200/80 dark:border-slate-700/80 shadow-[0_1px_2px_rgba(0,0,0,0.04)]'
+          ? 'bg-white dark:bg-slate-800/90 text-slate-900 dark:text-slate-50 font-medium border border-slate-200/90 dark:border-slate-700/80 shadow-[0_1px_2px_rgba(0,0,0,0.05)]'
           : restricted
           ? 'text-slate-400/50 dark:text-slate-600 cursor-not-allowed font-normal border border-transparent'
           : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 hover:bg-slate-200/50 dark:hover:bg-slate-800/60 font-normal border border-transparent'
       }`}
     >
+      {active && (
+        <span
+          aria-hidden="true"
+          className="absolute left-0 top-1.5 bottom-1.5 w-[2.5px] rounded-r-full bg-indigo-600 dark:bg-indigo-400"
+        />
+      )}
       <Icon
         className={`w-4 h-4 shrink-0 ${active ? 'text-indigo-600 dark:text-indigo-400' : 'text-slate-400 dark:text-slate-500'}`}
         strokeWidth={1.5}
@@ -118,6 +136,7 @@ interface SidebarProps {
   setMobileOpen: React.Dispatch<React.SetStateAction<boolean>>;
   onNewProject: () => void;
   onQuickAction: (action: QuickActionKind) => void;
+  onPrefetchTab?: (tab: ProjectTabId) => void;
 }
 
 export function Sidebar({
@@ -127,6 +146,7 @@ export function Sidebar({
   setMobileOpen,
   onNewProject,
   onQuickAction,
+  onPrefetchTab,
 }: SidebarProps) {
   const {
     data,
@@ -233,7 +253,7 @@ export function Sidebar({
 
       <aside
         aria-label="Workspace navigation"
-        className={`fixed lg:static inset-y-0 left-0 z-50 flex flex-col bg-slate-100/80 dark:bg-[#111110] border-r border-slate-200/80 dark:border-slate-800 transition-[transform,width] duration-200 ${
+        className={`fixed lg:static inset-y-0 left-0 z-50 flex flex-col bg-slate-100/90 dark:bg-[#0D0E12] border-r border-slate-200/90 dark:border-slate-800/90 transition-[transform,width] duration-200 ${
           collapsed ? 'lg:w-16' : 'lg:w-64'
         } ${mobileOpen ? 'translate-x-0 w-64' : '-translate-x-full lg:translate-x-0'}`}
       >
@@ -424,27 +444,31 @@ export function Sidebar({
                         </span>
                       </button>
                     )}
-                    {isOpen &&
-                      grp.items.map((item) => (
-                        <SidebarBtn
-                          key={item.id}
-                          icon={item.icon}
-                          label={item.label}
-                          badge={item.badge}
-                          restricted={item.restricted}
-                          active={navMode === 'project' && projectTab === item.id}
-                          collapsed={collapsed}
-                          onClick={() => {
-                            if (item.restricted) {
-                              addToast(`${item.label} is restricted for ${roleMeta.label}`, 'error');
-                              return;
-                            }
-                            setNavMode('project');
-                            setProjectTab(item.id);
-                            setMobileOpen(false);
-                          }}
-                        />
-                      ))}
+                    <div className="fb-collapse" data-open={isOpen}>
+                      <div className="fb-collapse-inner space-y-1">
+                        {grp.items.map((item) => (
+                          <SidebarBtn
+                            key={item.id}
+                            icon={item.icon}
+                            label={item.label}
+                            badge={item.badge}
+                            restricted={item.restricted}
+                            active={navMode === 'project' && projectTab === item.id}
+                            collapsed={collapsed}
+                            onPrefetch={!item.restricted && onPrefetchTab ? () => onPrefetchTab(item.id) : undefined}
+                            onClick={() => {
+                              if (item.restricted) {
+                                addToast(`${item.label} is restricted for ${roleMeta.label}`, 'error');
+                                return;
+                              }
+                              setNavMode('project');
+                              setProjectTab(item.id);
+                              setMobileOpen(false);
+                            }}
+                          />
+                        ))}
+                      </div>
+                    </div>
                   </div>
                 );
               })}

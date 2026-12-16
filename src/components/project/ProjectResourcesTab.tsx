@@ -2,6 +2,7 @@ import { useMemo } from 'react';
 import { Check, Clock, Users, X } from 'lucide-react';
 import type { Permissions, Project, TimeLogStatus, User } from '../../types';
 import { formatDateShort, getWeekBounds } from '../../utils/dates';
+import { PageHeader } from '../common/UIPrimitives';
 
 interface ProjectResourcesTabProps {
   project: Project;
@@ -54,9 +55,14 @@ export function ProjectResourcesTab({
   }, [users, project.id, allProjects, weeks]);
 
   return (
-    <div className="p-4 lg:p-6 max-w-6xl mx-auto space-y-6">
+    <div className="p-6 lg:p-8 max-w-[1440px] mx-auto space-y-6">
+      <PageHeader
+        kicker={`${project.key} • Capacity & timesheets`}
+        title="People & workload"
+        subtitle="4-week PTO-adjusted utilization heatmap and project timesheet approvals"
+      />
       {/* 4-Week Cross-Project Capacity Heatmap */}
-      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5">
+      <div className="bg-white dark:bg-slate-900 border border-slate-200/90 dark:border-slate-800 rounded-2xl p-5">
         <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
           <h3 className="text-sm font-bold flex items-center gap-2">
             <Users className="w-4 h-4 text-indigo-500" aria-hidden="true" />

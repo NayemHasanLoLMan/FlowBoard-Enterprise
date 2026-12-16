@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { Suspense, lazy, useCallback, useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
   BarChart3,
@@ -27,8 +27,8 @@ import { CommandPalette } from './components/common/CommandPalette';
 import { ConfirmDialog } from './components/common/ConfirmDialog';
 import { ErrorBoundary } from './components/common/ErrorBoundary';
 import { ToastStack } from './components/common/ToastStack';
+import { ViewSkeleton } from './components/common/UIPrimitives';
 import { WorkspaceSkeleton } from './components/common/WorkspaceSkeleton';
-import { TaskDetailDrawer } from './components/drawer/TaskDetailDrawer';
 import { AuthScreen } from './components/layout/AuthScreen';
 import { MobileBottomNav } from './components/layout/MobileBottomNav';
 import { Sidebar, type QuickActionKind } from './components/layout/Sidebar';
@@ -40,25 +40,63 @@ import {
   NewRuleModal,
   NewTaskModal,
 } from './components/modals/Modals';
-import { ProjectAutomationsTab } from './components/project/ProjectAutomationsTab';
-import { ProjectBoardTab } from './components/project/ProjectBoardTab';
-import { ProjectBudgetTab } from './components/project/ProjectBudgetTab';
-import { ProjectDocsTab } from './components/project/ProjectDocsTab';
-import { ProjectIssuesTab } from './components/project/ProjectIssuesTab';
-import { ProjectMeetingsTab } from './components/project/ProjectMeetingsTab';
-import { ProjectOverviewTab } from './components/project/ProjectOverviewTab';
-import { ProjectReleasesTab } from './components/project/ProjectReleasesTab';
-import { ProjectRepoTab } from './components/project/ProjectRepoTab';
-import { ProjectReportsTab } from './components/project/ProjectReportsTab';
-import { ProjectRequirementsTab } from './components/project/ProjectRequirementsTab';
-import { ProjectResourcesTab } from './components/project/ProjectResourcesTab';
-import { ProjectSprintsTab } from './components/project/ProjectSprintsTab';
-import { ProjectTimelineTab } from './components/project/ProjectTimelineTab';
-import { CalendarView } from './components/views/CalendarView';
-import { MyWorkView } from './components/views/MyWorkView';
 import { PortfolioDashboard } from './components/views/PortfolioDashboard';
-import { TeamPermissionsView } from './components/views/TeamPermissionsView';
 import { TodayHomeView } from './components/views/TodayHomeView';
+
+const loadTaskDetailDrawer = () => import('./components/drawer/TaskDetailDrawer');
+const loadProjectAutomationsTab = () => import('./components/project/ProjectAutomationsTab');
+const loadProjectBoardTab = () => import('./components/project/ProjectBoardTab');
+const loadProjectBudgetTab = () => import('./components/project/ProjectBudgetTab');
+const loadProjectDocsTab = () => import('./components/project/ProjectDocsTab');
+const loadProjectIssuesTab = () => import('./components/project/ProjectIssuesTab');
+const loadProjectMeetingsTab = () => import('./components/project/ProjectMeetingsTab');
+const loadProjectOverviewTab = () => import('./components/project/ProjectOverviewTab');
+const loadProjectReleasesTab = () => import('./components/project/ProjectReleasesTab');
+const loadProjectRepoTab = () => import('./components/project/ProjectRepoTab');
+const loadProjectReportsTab = () => import('./components/project/ProjectReportsTab');
+const loadProjectRequirementsTab = () => import('./components/project/ProjectRequirementsTab');
+const loadProjectResourcesTab = () => import('./components/project/ProjectResourcesTab');
+const loadProjectSprintsTab = () => import('./components/project/ProjectSprintsTab');
+const loadProjectTimelineTab = () => import('./components/project/ProjectTimelineTab');
+const loadCalendarView = () => import('./components/views/CalendarView');
+const loadMyWorkView = () => import('./components/views/MyWorkView');
+const loadTeamPermissionsView = () => import('./components/views/TeamPermissionsView');
+
+const TaskDetailDrawer = lazy(() => loadTaskDetailDrawer().then((m) => ({ default: m.TaskDetailDrawer })));
+const ProjectAutomationsTab = lazy(() => loadProjectAutomationsTab().then((m) => ({ default: m.ProjectAutomationsTab })));
+const ProjectBoardTab = lazy(() => loadProjectBoardTab().then((m) => ({ default: m.ProjectBoardTab })));
+const ProjectBudgetTab = lazy(() => loadProjectBudgetTab().then((m) => ({ default: m.ProjectBudgetTab })));
+const ProjectDocsTab = lazy(() => loadProjectDocsTab().then((m) => ({ default: m.ProjectDocsTab })));
+const ProjectIssuesTab = lazy(() => loadProjectIssuesTab().then((m) => ({ default: m.ProjectIssuesTab })));
+const ProjectMeetingsTab = lazy(() => loadProjectMeetingsTab().then((m) => ({ default: m.ProjectMeetingsTab })));
+const ProjectOverviewTab = lazy(() => loadProjectOverviewTab().then((m) => ({ default: m.ProjectOverviewTab })));
+const ProjectReleasesTab = lazy(() => loadProjectReleasesTab().then((m) => ({ default: m.ProjectReleasesTab })));
+const ProjectRepoTab = lazy(() => loadProjectRepoTab().then((m) => ({ default: m.ProjectRepoTab })));
+const ProjectReportsTab = lazy(() => loadProjectReportsTab().then((m) => ({ default: m.ProjectReportsTab })));
+const ProjectRequirementsTab = lazy(() => loadProjectRequirementsTab().then((m) => ({ default: m.ProjectRequirementsTab })));
+const ProjectResourcesTab = lazy(() => loadProjectResourcesTab().then((m) => ({ default: m.ProjectResourcesTab })));
+const ProjectSprintsTab = lazy(() => loadProjectSprintsTab().then((m) => ({ default: m.ProjectSprintsTab })));
+const ProjectTimelineTab = lazy(() => loadProjectTimelineTab().then((m) => ({ default: m.ProjectTimelineTab })));
+const CalendarView = lazy(() => loadCalendarView().then((m) => ({ default: m.CalendarView })));
+const MyWorkView = lazy(() => loadMyWorkView().then((m) => ({ default: m.MyWorkView })));
+const TeamPermissionsView = lazy(() => loadTeamPermissionsView().then((m) => ({ default: m.TeamPermissionsView })));
+
+const TAB_LOADERS: Record<ProjectTabId, () => Promise<unknown>> = {
+  overview: loadProjectOverviewTab,
+  requirements: loadProjectRequirementsTab,
+  sprints: loadProjectSprintsTab,
+  board: loadProjectBoardTab,
+  timeline: loadProjectTimelineTab,
+  releases: loadProjectReleasesTab,
+  reports: loadProjectReportsTab,
+  issues: loadProjectIssuesTab,
+  docs: loadProjectDocsTab,
+  resources: loadProjectResourcesTab,
+  budget: loadProjectBudgetTab,
+  meetings: loadProjectMeetingsTab,
+  repo: loadProjectRepoTab,
+  automations: loadProjectAutomationsTab,
+};
 
 interface TabDef {
   id: ProjectTabId;
@@ -189,6 +227,10 @@ function WorkspaceApp() {
     }
   };
 
+  const prefetchTab = useCallback((tab: ProjectTabId) => {
+    void TAB_LOADERS[tab]?.();
+  }, []);
+
   if (loading) {
     return <WorkspaceSkeleton />;
   }
@@ -300,6 +342,7 @@ function WorkspaceApp() {
         setMobileOpen={setMobileMenuOpen}
         onNewProject={() => setShowNewProjectModal(true)}
         onQuickAction={handleQuickAction}
+        onPrefetchTab={prefetchTab}
       />
 
       <div className="flex-1 flex flex-col min-w-0 h-full overflow-hidden">
@@ -382,6 +425,7 @@ function WorkspaceApp() {
             key={`${navMode}-${activeProject?.id || ''}-${navMode === 'project' ? projectTab : ''}`}
             className="fb-view-enter min-h-full"
           >
+          <Suspense fallback={<ViewSkeleton variant={navMode === 'project' && projectTab === 'board' ? 'board' : 'cards'} />}>
           {navMode === 'today' && (
             <TodayHomeView
               projects={accessibleProjects}
@@ -1072,6 +1116,7 @@ function WorkspaceApp() {
               )}
             </>
           )}
+          </Suspense>
           </div>
         </main>
       </div>
@@ -1093,6 +1138,7 @@ function WorkspaceApp() {
       />
 
       {activeTaskId && activeProject && (
+        <Suspense fallback={null}>
         <TaskDetailDrawer
           key={activeTaskId}
           project={activeProject}
@@ -1161,6 +1207,7 @@ function WorkspaceApp() {
           }}
           addToast={addToast}
         />
+        </Suspense>
       )}
 
       {showNewTaskModal && activeProject && (

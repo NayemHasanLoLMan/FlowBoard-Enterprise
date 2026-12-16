@@ -1,7 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import {
   CheckCircle2,
-  ClipboardList,
   FileText,
   Paperclip,
   Plus,
@@ -20,6 +19,7 @@ import type {
 } from '../../types';
 import { formatRelativeTime } from '../../utils/dates';
 import { isDoneColumnId } from '../../utils/financials';
+import { PageHeader } from '../common/UIPrimitives';
 
 interface ProjectRequirementsTabProps {
   project: Project;
@@ -127,28 +127,23 @@ export function ProjectRequirementsTab({
   };
 
   return (
-    <div className="p-4 lg:p-6 max-w-6xl mx-auto space-y-5">
-      {/* Header */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h2 className="text-base font-bold flex items-center gap-2">
-            <ClipboardList className="w-4 h-4 text-indigo-500" aria-hidden="true" />
-            Project Requirements Register ({project.requirements?.length || 0})
-          </h2>
-          <p className="text-xs text-slate-500 mt-0.5">
-            Traceable specifications with lifecycle sign-off, testable acceptance criteria, and direct links to sprint tasks &amp; files.
-          </p>
-        </div>
-        {perms.canManageRequirements && (
-          <button
-            type="button"
-            onClick={() => setShowCreate((v) => !v)}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold"
-          >
-            <Plus className="w-3.5 h-3.5" aria-hidden="true" /> Add Requirement
-          </button>
-        )}
-      </div>
+    <div className="p-6 lg:p-8 max-w-[1440px] mx-auto space-y-6">
+      <PageHeader
+        kicker={`${project.key} • Specifications`}
+        title={`Requirements (${project.requirements?.length || 0})`}
+        subtitle="Traceable specifications with lifecycle sign-off, acceptance criteria checklists, and direct task links"
+        actions={
+          perms.canManageRequirements ? (
+            <button
+              type="button"
+              onClick={() => setShowCreate((v) => !v)}
+              className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 active:scale-[0.98] text-white text-xs font-medium transition-[background-color,transform]"
+            >
+              <Plus className="w-3.5 h-3.5" aria-hidden="true" /> Add requirement
+            </button>
+          ) : undefined
+        }
+      />
 
       {/* Create Form */}
       {showCreate && perms.canManageRequirements && (

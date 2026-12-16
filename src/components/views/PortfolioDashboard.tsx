@@ -5,6 +5,7 @@ import type { AuditEntry, Permissions, Project, User } from '../../types';
 import { formatCurrency, formatRelativeTime, getWeekBounds, isOverdue } from '../../utils/dates';
 import { exportAsCSV, exportAsJSON } from '../../utils/export';
 import { getProjectFinancials, isDoneColumnId } from '../../utils/financials';
+import { EmptyState, PageHeader } from '../common/UIPrimitives';
 
 interface PortfolioDashboardProps {
   projects: Project[];
@@ -107,12 +108,11 @@ export function PortfolioDashboard({
 
   return (
     <div className="p-6 lg:p-8 max-w-[1440px] mx-auto space-y-6 fb-enter">
-      <div className="pb-5 border-b border-slate-200/80 dark:border-slate-800">
-        <p className="font-mono text-xs text-slate-400 mb-1">Workspace overview</p>
-        <h2 className="font-display text-3xl font-normal tracking-[-0.02em] text-slate-900 dark:text-slate-100">
-          Portfolio delivery
-        </h2>
-      </div>
+      <PageHeader
+        kicker="Executive overview"
+        title="Portfolio delivery"
+        subtitle="Cross-project progress, earned-value budget health, team capacity, and audit trail"
+      />
 
       {/* KPI Row — numbers only, tabular alignment */}
       <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4 fb-stagger">
@@ -172,9 +172,11 @@ export function PortfolioDashboard({
       <div>
         <h3 className="text-sm font-medium text-slate-900 dark:text-slate-100 mb-3">Projects</h3>
         {projects.length === 0 ? (
-          <div className="bg-white dark:bg-slate-900 border border-dashed border-slate-300 dark:border-slate-700 rounded-xl p-10 text-center text-sm text-slate-500">
-            No projects assigned to your account yet
-          </div>
+          <EmptyState
+            illustration="general"
+            title="No projects assigned yet"
+            description="Create a new project from the sidebar or ask your workspace administrator to grant project access."
+          />
         ) : (
           <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4 fb-stagger">
             {projects.map((p) => {
