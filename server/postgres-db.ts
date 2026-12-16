@@ -9,6 +9,7 @@ import type {
   Project,
   ProjectTabId,
   RoleId,
+  SuperAdminOverview,
   ThemeMode,
   User,
   WorkspaceNotification,
@@ -17,6 +18,7 @@ import { generateSessionToken, hashPassword, hashSessionToken, SESSION_TTL_MS } 
 import {
   type AdminBootstrapConfig,
   buildCleanProductionSeed,
+  buildStarterProject,
   DEFAULT_SEED_PASSWORD,
   type FlowBoardStore,
   OptimisticLockError,
@@ -28,6 +30,7 @@ import {
 interface UserRow {
   id: string;
   org_id: string;
+  is_super_admin?: boolean | number;
   name: string;
   email: string;
   password_hash: string;
@@ -42,6 +45,9 @@ interface UserRow {
   pto_dates_json: string;
   project_ids_json: string;
   notification_prefs_json?: string;
+  created_at?: string;
+  last_login_at?: string | null;
+  login_count?: number;
 }
 
 interface ProjectRow {
@@ -221,6 +227,17 @@ export class PostgresFlowBoardDB implements FlowBoardStore {
         dedupe_key TEXT PRIMARY KEY,
         sent_at TEXT NOT NULL
       );
+
+      CREATE TABLE IF NOT EXISTS platform_settings (
+        key TEXT PRIMARY KEY,
+        value TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+
+      ALTER TABLE users ADD COLUMN IF NOT EXISTS is_super_admin BOOLEAN NOT NULL DEFAULT FALSE;
+      ALTER TABLE users ADD COLUMN IF NOT EXISTS created_at TEXT NOT NULL DEFAULT '';
+      ALTER TABLE users ADD COLUMN IF NOT EXISTS last_login_at TEXT;
+      ALTER TABLE users ADD COLUMN IF NOT EXISTS login_count INTEGER NOT NULL DEFAULT 0;
     `);
 
     const existingOrg = await this.pool.query<{ id: string }>('SELECT id FROM organizations WHERE id = $1', [
@@ -228,6 +245,24 @@ export class PostgresFlowBoardDB implements FlowBoardStore {
     ]);
     if (existingOrg.rowCount === 0) {
       await this.seedFresh();
+    }
+
+    // Backfill created_at and guarantee platform owner has super_admin privilege
+    const now = new Date().toISOString();
+    await this.pool.query("UPDATE users SET created_at = $1 WHERE created_at = '' OR created_at IS NULL", [now]);
+    const ownerEmail = (this.adminConfig.email || process.env.ADMIN_EMAIL || '').trim().toLowerCase();
+    if (ownerEmail) {
+      await this.pool.query('UPDATE users SET is_super_admin = TRUE WHERE LOWER(email) = $1', [ownerEmail]);
+    }
+    const superCnt = await this.pool.query<{ cnt: string }>(
+      'SELECT COUNT(*)::text AS cnt FROM users WHERE is_super_admin = TRUE'
+    );
+    if (Number(superCnt.rows[0]?.cnt ?? 0) === 0) {
+      await this.pool.query(
+        `UPDATE users SET is_super_admin = TRUE
+         WHERE id = (SELECT id FROM users WHERE org_id = $1 AND role = 'admin' ORDER BY id ASC LIMIT 1)`,
+        [this.orgId]
+      );
     }
   }
 
@@ -259,14 +294,17 @@ export class PostgresFlowBoardDB implements FlowBoardStore {
       );
 
       for (const u of initial.users) {
+        const isSuper = Boolean(u.isSuperAdmin) || (u.role === 'admin' && (u.id === 'u-admin' || u.id === 'u1'));
         await client.query(
           `INSERT INTO users (
-            id, org_id, name, email, password_hash, role, title, department, status,
-            initials, color, hourly_rate, weekly_capacity, pto_dates_json, project_ids_json, notification_prefs_json
-          ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)`,
+            id, org_id, is_super_admin, name, email, password_hash, role, title, department, status,
+            initials, color, hourly_rate, weekly_capacity, pto_dates_json, project_ids_json, notification_prefs_json,
+            created_at, last_login_at, login_count
+          ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, NULL, 0)`,
           [
             u.id,
             this.orgId,
+            isSuper,
             u.name,
             u.email.toLowerCase(),
             defaultHash,
@@ -281,6 +319,7 @@ export class PostgresFlowBoardDB implements FlowBoardStore {
             JSON.stringify(u.ptoDates || []),
             JSON.stringify(u.projectIds || []),
             JSON.stringify(u.notificationPrefs || DEFAULT_NOTIFICATION_PREFS),
+            now,
           ]
         );
       }
@@ -359,6 +398,8 @@ export class PostgresFlowBoardDB implements FlowBoardStore {
   private mapUser(row: UserRow): User {
     return {
       id: row.id,
+      orgId: row.org_id,
+      isSuperAdmin: Boolean(row.is_super_admin),
       name: row.name,
       email: row.email,
       role: row.role,
@@ -372,45 +413,127 @@ export class PostgresFlowBoardDB implements FlowBoardStore {
       ptoDates: JSON.parse(row.pto_dates_json || '[]'),
       projectIds: JSON.parse(row.project_ids_json || '[]'),
       notificationPrefs: this.parseNotificationPrefs(row.notification_prefs_json),
+      createdAt: row.created_at || undefined,
+      lastLoginAt: row.last_login_at ?? null,
+      loginCount: Number(row.login_count ?? 0),
     };
   }
 
-  public async getOrgMeta(): Promise<{ name: string; theme: ThemeMode; schemaVersion: number }> {
+  public async getOrgMeta(orgId = this.orgId): Promise<{ name: string; theme: ThemeMode; schemaVersion: number }> {
     await this.ensureReady();
     const res = await this.pool.query<{ name: string; theme: ThemeMode; schema_version: number }>(
       'SELECT name, theme, schema_version FROM organizations WHERE id = $1',
-      [this.orgId]
+      [orgId]
     );
     const row = res.rows[0];
     return {
       name: row?.name ?? 'FlowBoard Enterprise',
-      theme: row?.theme ?? 'light',
+      theme: row?.theme ?? 'dark',
       schemaVersion: row?.schema_version ?? SCHEMA_VERSION,
     };
   }
 
-  public async setTheme(theme: ThemeMode): Promise<void> {
+  public async setTheme(theme: ThemeMode, orgId = this.orgId): Promise<void> {
     await this.ensureReady();
-    await this.pool.query('UPDATE organizations SET theme = $1 WHERE id = $2', [theme, this.orgId]);
+    await this.pool.query('UPDATE organizations SET theme = $1 WHERE id = $2', [theme, orgId]);
   }
 
-  public async getUsers(): Promise<User[]> {
+  public async getPlatformSetting(key: string): Promise<string | null> {
     await this.ensureReady();
-    const res = await this.pool.query<UserRow>('SELECT * FROM users WHERE org_id = $1 ORDER BY id ASC', [this.orgId]);
+    const res = await this.pool.query<{ value: string }>('SELECT value FROM platform_settings WHERE key = $1', [key]);
+    return res.rows[0]?.value ?? null;
+  }
+
+  public async setPlatformSetting(key: string, value: string): Promise<void> {
+    await this.ensureReady();
+    const now = new Date().toISOString();
+    await this.pool.query(
+      `INSERT INTO platform_settings (key, value, updated_at) VALUES ($1, $2, $3)
+       ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = EXCLUDED.updated_at`,
+      [key, value, now]
+    );
+  }
+
+  public async createOrganizationWithAdmin(input: {
+    orgName: string;
+    name: string;
+    email: string;
+    password: string;
+    title?: string;
+  }): Promise<{ orgId: string; user: User; project: Project }> {
+    await this.ensureReady();
+    const now = new Date().toISOString();
+    const orgId = `org-${crypto.randomBytes(6).toString('hex')}`;
+    const userId = `u-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+    const projectId = `p-${crypto.randomBytes(4).toString('hex')}`;
+    const orgName = input.orgName.trim() || `${input.name.trim()}'s Workspace`;
+    const parts = input.name.trim().split(/\s+/);
+    const initials = ((parts[0]?.[0] || '') + (parts[1]?.[0] || parts[0]?.[1] || '')).toUpperCase() || 'US';
+    const colors = ['bg-indigo-600', 'bg-emerald-600', 'bg-purple-600', 'bg-rose-600', 'bg-sky-600', 'bg-amber-600'];
+    const color = colors[Math.floor(Math.random() * colors.length)];
+    const hash = hashPassword(input.password);
+    const starterProject = buildStarterProject(projectId, userId, orgName);
+
+    const client = await this.pool.connect();
+    try {
+      await client.query('BEGIN');
+      await client.query(
+        'INSERT INTO organizations (id, name, theme, schema_version, created_at) VALUES ($1, $2, $3, $4, $5)',
+        [orgId, orgName, 'dark', SCHEMA_VERSION, now]
+      );
+      await client.query(
+        `INSERT INTO users (
+          id, org_id, is_super_admin, name, email, password_hash, role, title, department, status,
+          initials, color, hourly_rate, weekly_capacity, pto_dates_json, project_ids_json, notification_prefs_json,
+          created_at, last_login_at, login_count
+        ) VALUES ($1, $2, FALSE, $3, $4, $5, 'admin', $6, 'Administration', 'active', $7, $8, 0, 40, '[]', $9, $10, $11, NULL, 0)`,
+        [
+          userId,
+          orgId,
+          input.name.trim(),
+          input.email.trim().toLowerCase(),
+          hash,
+          input.title?.trim() || 'Workspace Owner',
+          initials,
+          color,
+          JSON.stringify([projectId]),
+          JSON.stringify(DEFAULT_NOTIFICATION_PREFS),
+          now,
+        ]
+      );
+      await client.query(
+        `INSERT INTO projects (id, org_id, key, name, position, revision, webhook_secret, data_json, updated_at)
+         VALUES ($1, $2, $3, $4, 0, 1, '', $5, $6)`,
+        [starterProject.id, orgId, starterProject.key, starterProject.name, JSON.stringify(starterProject), now]
+      );
+      await client.query('COMMIT');
+    } catch (err) {
+      await client.query('ROLLBACK');
+      throw err;
+    } finally {
+      client.release();
+    }
+
+    const user = (await this.getUserById(userId))!;
+    return { orgId, user, project: starterProject };
+  }
+
+  public async getUsers(orgId = this.orgId): Promise<User[]> {
+    await this.ensureReady();
+    const res = await this.pool.query<UserRow>('SELECT * FROM users WHERE org_id = $1 ORDER BY id ASC', [orgId]);
     return res.rows.map((r) => this.mapUser(r));
   }
 
   public async getUserById(id: string): Promise<User | null> {
     await this.ensureReady();
-    const res = await this.pool.query<UserRow>('SELECT * FROM users WHERE id = $1 AND org_id = $2', [id, this.orgId]);
+    const res = await this.pool.query<UserRow>('SELECT * FROM users WHERE id = $1', [id]);
     return res.rows[0] ? this.mapUser(res.rows[0]) : null;
   }
 
   public async getUserAuthByEmail(email: string): Promise<{ user: User; passwordHash: string } | null> {
     await this.ensureReady();
-    const res = await this.pool.query<UserRow>('SELECT * FROM users WHERE email = $1 AND org_id = $2', [
+    const res = await this.pool.query<UserRow>('SELECT * FROM users WHERE LOWER(email) = $1', [
       email.trim().toLowerCase(),
-      this.orgId,
     ]);
     const row = res.rows[0];
     if (!row) return null;
@@ -418,6 +541,8 @@ export class PostgresFlowBoardDB implements FlowBoardStore {
   }
 
   public async createUser(input: {
+    orgId?: string;
+    isSuperAdmin?: boolean;
     name: string;
     email: string;
     password?: string;
@@ -430,6 +555,7 @@ export class PostgresFlowBoardDB implements FlowBoardStore {
     projectIds?: string[];
   }): Promise<{ user: User; inviteToken?: string }> {
     await this.ensureReady();
+    const targetOrgId = input.orgId || this.orgId;
     const id = `u-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
     const parts = input.name.trim().split(/\s+/);
     const initials = ((parts[0]?.[0] || '') + (parts[1]?.[0] || parts[0]?.[1] || '')).toUpperCase() || 'US';
@@ -440,15 +566,18 @@ export class PostgresFlowBoardDB implements FlowBoardStore {
     const rawPassword = input.password || crypto.randomBytes(32).toString('base64url');
     const hash = hashPassword(rawPassword);
     const status: User['status'] = input.status ?? (isInvite ? 'invited' : 'active');
+    const nowIso = new Date().toISOString();
 
     await this.pool.query(
       `INSERT INTO users (
-        id, org_id, name, email, password_hash, role, title, department, status,
-        initials, color, hourly_rate, weekly_capacity, pto_dates_json, project_ids_json, notification_prefs_json
-      ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, '[]', $14, $15)`,
+        id, org_id, is_super_admin, name, email, password_hash, role, title, department, status,
+        initials, color, hourly_rate, weekly_capacity, pto_dates_json, project_ids_json, notification_prefs_json,
+        created_at, last_login_at, login_count
+      ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, '[]', $15, $16, $17, NULL, 0)`,
       [
         id,
-        this.orgId,
+        targetOrgId,
+        Boolean(input.isSuperAdmin),
         input.name.trim(),
         input.email.trim().toLowerCase(),
         hash,
@@ -462,6 +591,7 @@ export class PostgresFlowBoardDB implements FlowBoardStore {
         input.weeklyCapacity ?? 40,
         JSON.stringify(input.projectIds ?? []),
         JSON.stringify(DEFAULT_NOTIFICATION_PREFS),
+        nowIso,
       ]
     );
 
@@ -495,10 +625,10 @@ export class PostgresFlowBoardDB implements FlowBoardStore {
       return null;
     }
     const newHash = hashPassword(newPassword);
-    await this.pool.query(
-      "UPDATE users SET password_hash = $1, status = 'active' WHERE id = $2 AND org_id = $3",
-      [newHash, row.user_id, this.orgId]
-    );
+    await this.pool.query("UPDATE users SET password_hash = $1, status = 'active' WHERE id = $2", [
+      newHash,
+      row.user_id,
+    ]);
     await this.pool.query('DELETE FROM user_invites WHERE token_hash = $1', [tokenHash]);
     return this.getUserById(row.user_id);
   }
@@ -506,11 +636,7 @@ export class PostgresFlowBoardDB implements FlowBoardStore {
   public async setUserPassword(userId: string, newPassword: string): Promise<boolean> {
     await this.ensureReady();
     const newHash = hashPassword(newPassword);
-    const res = await this.pool.query('UPDATE users SET password_hash = $1 WHERE id = $2 AND org_id = $3', [
-      newHash,
-      userId,
-      this.orgId,
-    ]);
+    const res = await this.pool.query('UPDATE users SET password_hash = $1 WHERE id = $2', [newHash, userId]);
     return (res.rowCount ?? 0) > 0;
   }
 
@@ -537,6 +663,7 @@ export class PostgresFlowBoardDB implements FlowBoardStore {
         User,
         | 'name'
         | 'role'
+        | 'isSuperAdmin'
         | 'title'
         | 'department'
         | 'status'
@@ -554,6 +681,7 @@ export class PostgresFlowBoardDB implements FlowBoardStore {
     const merged: User = {
       ...existing,
       ...patch,
+      isSuperAdmin: patch.isSuperAdmin !== undefined ? patch.isSuperAdmin : Boolean(existing.isSuperAdmin),
       hourlyRate: patch.hourlyRate !== undefined ? (patch.hourlyRate ?? 0) : existing.hourlyRate,
       ptoDates: patch.ptoDates ?? existing.ptoDates,
       projectIds: patch.projectIds ?? existing.projectIds,
@@ -562,12 +690,13 @@ export class PostgresFlowBoardDB implements FlowBoardStore {
 
     await this.pool.query(
       `UPDATE users
-       SET name = $1, role = $2, title = $3, department = $4, status = $5,
-           hourly_rate = $6, weekly_capacity = $7, pto_dates_json = $8, project_ids_json = $9, notification_prefs_json = $10
-       WHERE id = $11 AND org_id = $12`,
+       SET name = $1, role = $2, is_super_admin = $3, title = $4, department = $5, status = $6,
+           hourly_rate = $7, weekly_capacity = $8, pto_dates_json = $9, project_ids_json = $10, notification_prefs_json = $11
+       WHERE id = $12`,
       [
         merged.name,
         merged.role,
+        Boolean(merged.isSuperAdmin),
         merged.title,
         merged.department,
         merged.status,
@@ -577,7 +706,6 @@ export class PostgresFlowBoardDB implements FlowBoardStore {
         JSON.stringify(merged.projectIds),
         JSON.stringify(merged.notificationPrefs),
         id,
-        this.orgId,
       ]
     );
 
@@ -590,7 +718,13 @@ export class PostgresFlowBoardDB implements FlowBoardStore {
 
   public async deleteUser(id: string): Promise<boolean> {
     await this.ensureReady();
-    const res = await this.pool.query('DELETE FROM users WHERE id = $1 AND org_id = $2', [id, this.orgId]);
+    const res = await this.pool.query('DELETE FROM users WHERE id = $1', [id]);
+    return (res.rowCount ?? 0) > 0;
+  }
+
+  public async deleteOrganization(orgId: string): Promise<boolean> {
+    await this.ensureReady();
+    const res = await this.pool.query('DELETE FROM organizations WHERE id = $1', [orgId]);
     return (res.rowCount ?? 0) > 0;
   }
 
@@ -604,12 +738,17 @@ export class PostgresFlowBoardDB implements FlowBoardStore {
     const tokenHash = hashSessionToken(token);
     const id = `sess-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
     const now = new Date();
+    const nowIso = now.toISOString();
     const expires = new Date(now.getTime() + SESSION_TTL_MS);
 
     await this.pool.query(
       `INSERT INTO sessions (id, token_hash, user_id, expires_at, ip_address, user_agent, created_at)
        VALUES ($1, $2, $3, $4, $5, $6, $7)`,
-      [id, tokenHash, userId, expires.toISOString(), ipAddress, userAgent.slice(0, 200), now.toISOString()]
+      [id, tokenHash, userId, expires.toISOString(), ipAddress, userAgent.slice(0, 200), nowIso]
+    );
+    await this.pool.query(
+      'UPDATE users SET last_login_at = $1, login_count = COALESCE(login_count, 0) + 1 WHERE id = $2',
+      [nowIso, userId]
     );
 
     return {
@@ -620,7 +759,7 @@ export class PostgresFlowBoardDB implements FlowBoardStore {
         expiresAt: expires.toISOString(),
         ipAddress,
         userAgent: userAgent.slice(0, 200),
-        createdAt: now.toISOString(),
+        createdAt: nowIso,
       },
     };
   }
@@ -705,50 +844,57 @@ export class PostgresFlowBoardDB implements FlowBoardStore {
     };
   }
 
-  public async getProjects(): Promise<Project[]> {
+  public async getProjects(orgId = this.orgId): Promise<Project[]> {
     await this.ensureReady();
     const res = await this.pool.query<ProjectRow>(
       'SELECT id, org_id, revision, updated_at, webhook_secret, data_json FROM projects WHERE org_id = $1 ORDER BY position ASC, id ASC',
-      [this.orgId]
+      [orgId]
     );
     return res.rows.map((r) => this.mapProject(r));
   }
 
-  public async getProjectById(projectId: string): Promise<Project | null> {
+  public async getProjectById(projectId: string, orgId?: string): Promise<Project | null> {
     await this.ensureReady();
-    const res = await this.pool.query<ProjectRow>(
-      'SELECT id, org_id, revision, updated_at, webhook_secret, data_json FROM projects WHERE id = $1 AND org_id = $2',
-      [projectId, this.orgId]
-    );
+    const res = orgId
+      ? await this.pool.query<ProjectRow>(
+          'SELECT id, org_id, revision, updated_at, webhook_secret, data_json FROM projects WHERE id = $1 AND org_id = $2',
+          [projectId, orgId]
+        )
+      : await this.pool.query<ProjectRow>(
+          'SELECT id, org_id, revision, updated_at, webhook_secret, data_json FROM projects WHERE id = $1',
+          [projectId]
+        );
     return res.rows[0] ? this.mapProject(res.rows[0]) : null;
   }
 
   public async getProjectWebhookSecret(projectId: string): Promise<string> {
     await this.ensureReady();
     const res = await this.pool.query<{ webhook_secret: string }>(
-      'SELECT webhook_secret FROM projects WHERE id = $1 AND org_id = $2',
-      [projectId, this.orgId]
+      'SELECT webhook_secret FROM projects WHERE id = $1',
+      [projectId]
     );
     return res.rows[0]?.webhook_secret || '';
   }
 
   public async setProjectWebhookSecret(projectId: string, secret: string): Promise<void> {
     await this.ensureReady();
-    await this.pool.query('UPDATE projects SET webhook_secret = $1 WHERE id = $2 AND org_id = $3', [
-      secret.trim(),
-      projectId,
-      this.orgId,
-    ]);
+    await this.pool.query('UPDATE projects SET webhook_secret = $1 WHERE id = $2', [secret.trim(), projectId]);
   }
 
-  public async saveProject(project: Project, expectedRevision?: number): Promise<Project> {
+  public async saveProject(project: Project, expectedRevision?: number, orgId?: string): Promise<Project> {
     await this.ensureReady();
     const now = new Date().toISOString();
-    const existingRes = await this.pool.query<{ revision: number; webhook_secret: string }>(
-      'SELECT revision, webhook_secret FROM projects WHERE id = $1 AND org_id = $2',
-      [project.id, this.orgId]
-    );
+    const existingRes = orgId
+      ? await this.pool.query<{ org_id: string; revision: number; webhook_secret: string }>(
+          'SELECT org_id, revision, webhook_secret FROM projects WHERE id = $1 AND org_id = $2',
+          [project.id, orgId]
+        )
+      : await this.pool.query<{ org_id: string; revision: number; webhook_secret: string }>(
+          'SELECT org_id, revision, webhook_secret FROM projects WHERE id = $1',
+          [project.id]
+        );
     const existing = existingRes.rows[0];
+    const targetOrgId = orgId ?? existing?.org_id ?? this.orgId;
 
     if (existing) {
       const currentRev = Number(existing.revision);
@@ -769,7 +915,7 @@ export class PostgresFlowBoardDB implements FlowBoardStore {
         `UPDATE projects
          SET key = $1, name = $2, revision = $3, data_json = $4, updated_at = $5
          WHERE id = $6 AND org_id = $7 AND revision = $8`,
-        [toStore.key, toStore.name, nextRevision, JSON.stringify(toStore), now, toStore.id, this.orgId, currentRev]
+        [toStore.key, toStore.name, nextRevision, JSON.stringify(toStore), now, toStore.id, targetOrgId, currentRev]
       );
       if ((upd.rowCount ?? 0) === 0) {
         throw new OptimisticLockError(currentRev + 1);
@@ -779,25 +925,25 @@ export class PostgresFlowBoardDB implements FlowBoardStore {
 
     const cntRes = await this.pool.query<{ cnt: string }>(
       'SELECT COUNT(*)::text as cnt FROM projects WHERE org_id = $1',
-      [this.orgId]
+      [targetOrgId]
     );
     const position = Number(cntRes.rows[0]?.cnt ?? 0);
     const toStore: Project = { ...project, revision: 1, updatedAt: now };
     await this.pool.query(
       `INSERT INTO projects (id, org_id, key, name, position, revision, webhook_secret, data_json, updated_at)
        VALUES ($1, $2, $3, $4, $5, 1, '', $6, $7)`,
-      [toStore.id, this.orgId, toStore.key, toStore.name, position, JSON.stringify(toStore), now]
+      [toStore.id, targetOrgId, toStore.key, toStore.name, position, JSON.stringify(toStore), now]
     );
     return toStore;
   }
 
-  public async deleteProject(projectId: string): Promise<boolean> {
+  public async deleteProject(projectId: string, orgId = this.orgId): Promise<boolean> {
     await this.ensureReady();
-    const res = await this.pool.query('DELETE FROM projects WHERE id = $1 AND org_id = $2', [projectId, this.orgId]);
+    const res = await this.pool.query('DELETE FROM projects WHERE id = $1 AND org_id = $2', [projectId, orgId]);
     return (res.rowCount ?? 0) > 0;
   }
 
-  public async appendAudit(entry: Omit<AuditEntry, 'id' | 'timestamp'>): Promise<AuditEntry> {
+  public async appendAudit(entry: Omit<AuditEntry, 'id' | 'timestamp'>, orgId = this.orgId): Promise<AuditEntry> {
     await this.ensureReady();
     const full: AuditEntry = {
       id: `a-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
@@ -809,7 +955,7 @@ export class PostgresFlowBoardDB implements FlowBoardStore {
        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
       [
         full.id,
-        this.orgId,
+        orgId,
         full.userId,
         full.action,
         full.target,
@@ -823,11 +969,11 @@ export class PostgresFlowBoardDB implements FlowBoardStore {
     return full;
   }
 
-  public async getAuditLogs(limit = 200): Promise<AuditEntry[]> {
+  public async getAuditLogs(limit = 200, orgId = this.orgId): Promise<AuditEntry[]> {
     await this.ensureReady();
     const res = await this.pool.query<AuditRow>(
       'SELECT * FROM audit_logs WHERE org_id = $1 ORDER BY timestamp DESC LIMIT $2',
-      [this.orgId, limit]
+      [orgId, limit]
     );
     return res.rows.map((r) => ({
       id: r.id,
@@ -843,7 +989,8 @@ export class PostgresFlowBoardDB implements FlowBoardStore {
   }
 
   public async addNotification(
-    input: Omit<WorkspaceNotification, 'id' | 'read' | 'createdAt'>
+    input: Omit<WorkspaceNotification, 'id' | 'read' | 'createdAt'>,
+    orgId = this.orgId
   ): Promise<WorkspaceNotification> {
     await this.ensureReady();
     const full: WorkspaceNotification = {
@@ -857,7 +1004,7 @@ export class PostgresFlowBoardDB implements FlowBoardStore {
        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, FALSE, $11)`,
       [
         full.id,
-        this.orgId,
+        orgId,
         full.userId,
         full.type,
         full.title,
@@ -872,11 +1019,11 @@ export class PostgresFlowBoardDB implements FlowBoardStore {
     return full;
   }
 
-  public async getNotifications(limit = 150): Promise<WorkspaceNotification[]> {
+  public async getNotifications(limit = 150, orgId = this.orgId): Promise<WorkspaceNotification[]> {
     await this.ensureReady();
     const res = await this.pool.query<NotificationRow>(
       'SELECT * FROM notifications WHERE org_id = $1 ORDER BY created_at DESC LIMIT $2',
-      [this.orgId, limit]
+      [orgId, limit]
     );
     return res.rows.map((r) => ({
       id: r.id,
@@ -921,14 +1068,14 @@ export class PostgresFlowBoardDB implements FlowBoardStore {
     ]);
   }
 
-  public async saveFileRecord(rec: StoredFileRecord): Promise<void> {
+  public async saveFileRecord(rec: StoredFileRecord, orgId = this.orgId): Promise<void> {
     await this.ensureReady();
     await this.pool.query(
       `INSERT INTO attachments (id, org_id, scope, project_id, task_id, filename, stored_path, mime_type, size, uploaded_by, uploaded_at)
        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
       [
         rec.id,
-        this.orgId,
+        orgId,
         rec.scope,
         rec.projectId,
         rec.entityId,
@@ -942,8 +1089,12 @@ export class PostgresFlowBoardDB implements FlowBoardStore {
     );
   }
 
-  public async getFileRecordById(id: string): Promise<StoredFileRecord | null> {
+  public async getFileRecordById(id: string, orgId?: string): Promise<StoredFileRecord | null> {
     await this.ensureReady();
+    const query = orgId
+      ? 'SELECT * FROM attachments WHERE id = $1 AND org_id = $2'
+      : 'SELECT * FROM attachments WHERE id = $1';
+    const params = orgId ? [id, orgId] : [id];
     const res = await this.pool.query<{
       id: string;
       scope: StoredFileRecord['scope'];
@@ -955,7 +1106,7 @@ export class PostgresFlowBoardDB implements FlowBoardStore {
       size: number;
       uploaded_by: string;
       uploaded_at: string;
-    }>('SELECT * FROM attachments WHERE id = $1 AND org_id = $2', [id, this.orgId]);
+    }>(query, params);
     const row = res.rows[0];
     if (!row) return null;
     return {
@@ -974,6 +1125,184 @@ export class PostgresFlowBoardDB implements FlowBoardStore {
 
   public async deleteFileRecord(id: string): Promise<void> {
     await this.ensureReady();
-    await this.pool.query('DELETE FROM attachments WHERE id = $1 AND org_id = $2', [id, this.orgId]);
+    await this.pool.query('DELETE FROM attachments WHERE id = $1', [id]);
+  }
+
+  public async getSuperAdminOverview(
+    blobStorageMode: 'local' | 'blob',
+    defaultPublicRegistration: boolean
+  ): Promise<SuperAdminOverview> {
+    await this.ensureReady();
+    const nowIso = new Date().toISOString();
+    const [orgsRes, usersRes, sessRes, projRes, fileRes, auditRes, regSetting] = await Promise.all([
+      this.pool.query<{ id: string; name: string; created_at: string }>(
+        'SELECT id, name, created_at FROM organizations ORDER BY created_at DESC'
+      ),
+      this.pool.query<UserRow>('SELECT * FROM users ORDER BY created_at DESC, id ASC'),
+      this.pool.query<{ user_id: string }>('SELECT user_id FROM sessions WHERE expires_at > $1', [nowIso]),
+      this.pool.query<{ id: string; org_id: string; data_json: string; updated_at: string }>(
+        'SELECT id, org_id, data_json, updated_at FROM projects'
+      ),
+      this.pool.query<{ org_id: string; size: number }>('SELECT org_id, size FROM attachments'),
+      this.pool.query<AuditRow & { org_id: string }>(
+        'SELECT * FROM audit_logs ORDER BY timestamp DESC LIMIT 100'
+      ),
+      this.getPlatformSetting('allow_public_registration'),
+    ]);
+
+    const orgNameById = new Map(orgsRes.rows.map((o) => [o.id, o.name]));
+    const userById = new Map(usersRes.rows.map((u) => [u.id, u]));
+    const sessionsByUser = new Map<string, number>();
+    for (const s of sessRes.rows) {
+      sessionsByUser.set(s.user_id, (sessionsByUser.get(s.user_id) || 0) + 1);
+    }
+
+    let totalTasks = 0;
+    const projectsByOrg = new Map<string, { count: number; tasks: number; lastUpdated: string | null }>();
+    for (const p of projRes.rows) {
+      let taskCount = 0;
+      try {
+        const parsed = JSON.parse(p.data_json) as { tasks?: unknown[] };
+        if (Array.isArray(parsed.tasks)) taskCount = parsed.tasks.length;
+      } catch {
+        // leave 0 on malformed JSON
+      }
+      totalTasks += taskCount;
+      const cur = projectsByOrg.get(p.org_id) || { count: 0, tasks: 0, lastUpdated: null };
+      cur.count += 1;
+      cur.tasks += taskCount;
+      if (!cur.lastUpdated || p.updated_at > cur.lastUpdated) cur.lastUpdated = p.updated_at;
+      projectsByOrg.set(p.org_id, cur);
+    }
+
+    let totalStorageBytes = 0;
+    const filesByOrg = new Map<string, { count: number; bytes: number }>();
+    for (const f of fileRes.rows) {
+      const sz = Number(f.size || 0);
+      totalStorageBytes += sz;
+      const cur = filesByOrg.get(f.org_id) || { count: 0, bytes: 0 };
+      cur.count += 1;
+      cur.bytes += sz;
+      filesByOrg.set(f.org_id, cur);
+    }
+
+    const nowMs = Date.now();
+    const sevenDaysMs = 7 * 86_400_000;
+    const oneDayMs = 86_400_000;
+    let activeUsers = 0;
+    let invitedUsers = 0;
+    let disabledUsers = 0;
+    let signupsLast7d = 0;
+    let activeLogins24h = 0;
+
+    const usersByOrg = new Map<string, UserRow[]>();
+    const users = usersRes.rows.map((r) => {
+      const list = usersByOrg.get(r.org_id) || [];
+      list.push(r);
+      usersByOrg.set(r.org_id, list);
+
+      if (r.status === 'active') activeUsers += 1;
+      else if (r.status === 'invited') invitedUsers += 1;
+      else if (r.status === 'disabled') disabledUsers += 1;
+      if (r.created_at && nowMs - Date.parse(r.created_at) <= sevenDaysMs) signupsLast7d += 1;
+      if (r.last_login_at && nowMs - Date.parse(r.last_login_at) <= oneDayMs) activeLogins24h += 1;
+
+      const projectIds = JSON.parse(r.project_ids_json || '[]') as string[];
+      return {
+        id: r.id,
+        orgId: r.org_id,
+        orgName: orgNameById.get(r.org_id) || r.org_id,
+        name: r.name,
+        email: r.email,
+        role: r.role,
+        isSuperAdmin: Boolean(r.is_super_admin),
+        title: r.title,
+        status: r.status,
+        initials: r.initials,
+        color: r.color,
+        createdAt: r.created_at || nowIso,
+        lastLoginAt: r.last_login_at ?? null,
+        loginCount: Number(r.login_count ?? 0),
+        activeSessionCount: sessionsByUser.get(r.id) || 0,
+        projectCount: r.role === 'admin' ? (projectsByOrg.get(r.org_id)?.count ?? projectIds.length) : projectIds.length,
+      };
+    });
+
+    const organizations = orgsRes.rows.map((o) => {
+      const members = usersByOrg.get(o.id) || [];
+      const owner = members.find((m) => m.role === 'admin') || members[0];
+      const pStats = projectsByOrg.get(o.id) || { count: 0, tasks: 0, lastUpdated: null };
+      const fStats = filesByOrg.get(o.id) || { count: 0, bytes: 0 };
+      const lastLogin = members
+        .map((m) => m.last_login_at)
+        .filter((d): d is string => Boolean(d))
+        .sort()
+        .pop();
+      const lastActivityAt =
+        lastLogin && pStats.lastUpdated
+          ? lastLogin > pStats.lastUpdated
+            ? lastLogin
+            : pStats.lastUpdated
+          : lastLogin || pStats.lastUpdated || o.created_at;
+      return {
+        id: o.id,
+        name: o.name,
+        createdAt: o.created_at,
+        ownerName: owner?.name || 'Unassigned',
+        ownerEmail: owner?.email || '',
+        memberCount: members.length,
+        projectCount: pStats.count,
+        taskCount: pStats.tasks,
+        fileCount: fStats.count,
+        storageBytes: fStats.bytes,
+        lastActivityAt,
+      };
+    });
+
+    const recentActivity = auditRes.rows.map((a) => {
+      const actor = userById.get(a.user_id);
+      return {
+        id: a.id,
+        orgId: a.org_id,
+        orgName: orgNameById.get(a.org_id) || a.org_id,
+        userId: a.user_id,
+        actorName: actor?.name || 'System',
+        actorEmail: actor?.email || '',
+        action: a.action,
+        target: a.target,
+        project: a.project,
+        category: a.category,
+        timestamp: a.timestamp,
+        details: a.details ?? undefined,
+      };
+    });
+
+    const allowPublicRegistration =
+      regSetting !== null ? regSetting === 'true' : defaultPublicRegistration;
+
+    return {
+      metrics: {
+        totalUsers: usersRes.rows.length,
+        activeUsers,
+        invitedUsers,
+        disabledUsers,
+        totalOrganizations: orgsRes.rows.length,
+        activeSessions: sessRes.rows.length,
+        totalProjects: projRes.rows.length,
+        totalTasks,
+        totalFiles: fileRes.rows.length,
+        totalStorageBytes,
+        signupsLast7d,
+        activeLogins24h,
+      },
+      settings: {
+        allowPublicRegistration,
+        storageEngine: this.storageEngine,
+        blobStorageMode,
+      },
+      organizations,
+      users,
+      recentActivity,
+    };
   }
 }

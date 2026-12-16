@@ -19,18 +19,30 @@ import { SegmentedControl } from '../common/UIPrimitives';
 
 type PreviewTab = 'board' | 'timeline' | 'metrics';
 
+function getInitialInviteFromUrl(): string {
+  if (typeof window === 'undefined') return '';
+  try {
+    return (new URLSearchParams(window.location.search).get('invite') || '').trim();
+  } catch {
+    return '';
+  }
+}
+
 export function AuthScreen() {
   const { data, toggleTheme, allowDemoLogin, allowPublicRegistration, demoUsers, login, register, acceptInvite, demoLogin } =
     useWorkspace();
-  const [mode, setMode] = useState<'login' | 'invite' | 'register'>('login');
+  const initialInvite = getInitialInviteFromUrl();
+  const [mode, setMode] = useState<'login' | 'invite' | 'register'>(() => (initialInvite ? 'invite' : 'login'));
   const [previewTab, setPreviewTab] = useState<PreviewTab>('board');
+  const [orgName, setOrgName] = useState('');
   const [name, setName] = useState('');
   const [title, setTitle] = useState('');
-  const [inviteToken, setInviteToken] = useState('');
+  const [inviteToken, setInviteToken] = useState(initialInvite);
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [submitting, setSubmitting] = useState(false);
 
+  const orgNameId = useId();
   const nameId = useId();
   const titleId = useId();
   const inviteId = useId();
@@ -47,7 +59,13 @@ export function AuthScreen() {
       } else if (mode === 'invite') {
         await acceptInvite(inviteToken.trim(), password);
       } else {
-        await register({ name, email, password, title });
+        await register({
+          name,
+          email,
+          password,
+          title: title.trim() || undefined,
+          orgName: orgName.trim() || undefined,
+        });
       }
     } finally {
       setSubmitting(false);
@@ -260,8 +278,8 @@ export function AuthScreen() {
               {mode === 'login'
                 ? 'Enter your workspace credentials to continue'
                 : mode === 'invite'
-                ? 'Paste the single-use invitation token from your administrator'
-                : 'Register a team account with password authentication'}
+                ? 'Set your password to activate your team invitation'
+                : 'Create your own isolated team workspace and invite members'}
             </p>
           </div>
 
@@ -299,6 +317,21 @@ export function AuthScreen() {
             {mode === 'register' && (
               <>
                 <div>
+                  <label htmlFor={orgNameId} className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
+                    Team / Workspace name
+                  </label>
+                  <input
+                    id={orgNameId}
+                    type="text"
+                    minLength={2}
+                    maxLength={80}
+                    value={orgName}
+                    onChange={(e) => setOrgName(e.target.value)}
+                    placeholder="Acme Product Studio"
+                    className="w-full h-10 px-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:border-indigo-500 transition-colors"
+                  />
+                </div>
+                <div>
                   <label htmlFor={nameId} className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
                     Full name
                   </label>
@@ -322,7 +355,7 @@ export function AuthScreen() {
                     type="text"
                     value={title}
                     onChange={(e) => setTitle(e.target.value)}
-                    placeholder="Senior Software Engineer"
+                    placeholder="Workspace Owner"
                     className="w-full h-10 px-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:border-indigo-500 transition-colors"
                   />
                 </div>

@@ -10,6 +10,7 @@ import {
   ChevronLeft,
   ChevronRight,
   ClipboardList,
+  Crown,
   DollarSign,
   FileText,
   GitBranch,
@@ -343,6 +344,18 @@ export function Sidebar({
                 collapsed={collapsed}
                 onClick={() => {
                   setNavMode('team');
+                  setMobileOpen(false);
+                }}
+              />
+            )}
+            {currentUser.isSuperAdmin && (
+              <SidebarBtn
+                icon={Crown}
+                label="Platform Admin"
+                active={navMode === 'superadmin'}
+                collapsed={collapsed}
+                onClick={() => {
+                  setNavMode('superadmin');
                   setMobileOpen(false);
                 }}
               />

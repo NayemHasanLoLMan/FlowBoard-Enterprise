@@ -1,5 +1,5 @@
 import React, { useEffect, useId, useState } from 'react';
-import { Ban, CheckCircle2, KeyRound, Lock, Monitor, Plus, Shield, Trash2, UserPlus } from 'lucide-react';
+import { Ban, Check, CheckCircle2, Copy, KeyRound, Link2, Lock, Monitor, Plus, Shield, Trash2, UserPlus } from 'lucide-react';
 import { ROLES } from '../../constants/rbac';
 import { api, type SessionInfo } from '../../services/api';
 import type { Project, RoleId, User } from '../../types';
@@ -24,7 +24,7 @@ interface TeamPermissionsViewProps {
     hourlyRate: number;
     weeklyCapacity: number;
     projectIds: string[];
-  }) => Promise<void>;
+  }) => Promise<{ inviteToken?: string; user?: User } | void>;
   onDeleteUser: (userId: string) => Promise<void>;
   onToast: (msg: string, type?: 'info' | 'success' | 'error') => void;
 }
@@ -46,13 +46,17 @@ export function TeamPermissionsView({
   const [role, setRole] = useState<RoleId>('dev');
   const [hourlyRate, setHourlyRate] = useState('130');
   const [weeklyCapacity, setWeeklyCapacity] = useState('40');
+  const [selectedProjectIds, setSelectedProjectIds] = useState<string[]>(() => projects.slice(0, 1).map((p) => p.id));
 
   const [sessions, setSessions] = useState<SessionInfo[]>([]);
   const [currentSessionId, setCurrentSessionId] = useState<string>('');
   const [currentPassword, setCurrentPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [changingPw, setChangingPw] = useState(false);
+  const [issuedInvite, setIssuedInvite] = useState<{ name: string; email: string; role: RoleId; token: string } | null>(null);
+  const [copiedInvite, setCopiedInvite] = useState(false);
   const [issuedResetToken, setIssuedResetToken] = useState<{ email: string; token: string } | null>(null);
+  const [copiedReset, setCopiedReset] = useState(false);
 
   const nameId = useId();
   const emailId = useId();
@@ -71,10 +75,36 @@ export function TeamPermissionsView({
     })();
   }, []);
 
+  const toggleInviteProject = (projectId: string) => {
+    setSelectedProjectIds((prev) =>
+      prev.includes(projectId) ? prev.filter((id) => id !== projectId) : [...prev, projectId]
+    );
+  };
+
+  const buildInviteLink = (token: string) =>
+    typeof window !== 'undefined' ? `${window.location.origin}/?invite=${encodeURIComponent(token)}` : token;
+
+  const copyLink = async (token: string, kind: 'invite' | 'reset') => {
+    try {
+      await navigator.clipboard.writeText(buildInviteLink(token));
+      if (kind === 'invite') setCopiedInvite(true);
+      else setCopiedReset(true);
+      onToast(kind === 'invite' ? 'Invite link copied to clipboard' : 'Reset link copied to clipboard', 'success');
+    } catch {
+      onToast('Copy failed — copy the link manually below', 'error');
+    }
+  };
+
   const handleInviteSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!name.trim() || !email.trim()) return;
-    await onInviteUser({
+    const assignedProjects =
+      role === 'admin'
+        ? projects.map((p) => p.id)
+        : selectedProjectIds.length > 0
+        ? selectedProjectIds
+        : projects.slice(0, 1).map((p) => p.id);
+    const res = await onInviteUser({
       name: name.trim(),
       email: email.trim(),
       title: title.trim() || 'Team Member',
@@ -82,8 +112,12 @@ export function TeamPermissionsView({
       role,
       hourlyRate: Math.max(0, Number(hourlyRate) || 0),
       weeklyCapacity: Math.max(1, Number(weeklyCapacity) || 40),
-      projectIds: projects.slice(0, 1).map((p) => p.id),
+      projectIds: assignedProjects,
     });
+    if (res?.inviteToken) {
+      setIssuedInvite({ name: name.trim(), email: email.trim(), role, token: res.inviteToken });
+      setCopiedInvite(false);
+    }
     setName('');
     setEmail('');
     setTitle('');
@@ -246,7 +280,7 @@ export function TeamPermissionsView({
                 type="submit"
                 className="flex-1 inline-flex items-center justify-center gap-1 px-3 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold"
               >
-                <Plus className="w-3.5 h-3.5" /> Create User
+                <Plus className="w-3.5 h-3.5" /> Generate Invite Link
               </button>
               <button
                 type="button"
@@ -256,26 +290,94 @@ export function TeamPermissionsView({
                 Cancel
               </button>
             </div>
+            {projects.length > 0 && role !== 'admin' && (
+              <div className="sm:col-span-3 pt-2 border-t border-slate-200/70 dark:border-slate-700/70">
+                <div className="text-[11px] font-semibold text-slate-500 mb-1.5">
+                  Project access ({selectedProjectIds.length} selected)
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  {projects.map((p) => {
+                    const checked = selectedProjectIds.includes(p.id);
+                    return (
+                      <button
+                        key={p.id}
+                        type="button"
+                        onClick={() => toggleInviteProject(p.id)}
+                        className={`px-2.5 py-1 rounded-lg text-[11px] font-medium border transition-colors ${
+                          checked
+                            ? 'bg-indigo-500/15 border-indigo-500/40 text-indigo-700 dark:text-indigo-300'
+                            : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-700 text-slate-500'
+                        }`}
+                      >
+                        <span className="font-mono mr-1">{p.key}</span>
+                        {p.name}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
           </form>
+        )}
+
+        {issuedInvite && (
+          <div className="mb-4 p-4 rounded-xl bg-emerald-50 dark:bg-emerald-500/10 border border-emerald-200 dark:border-emerald-500/30 flex flex-wrap items-center justify-between gap-3 text-xs">
+            <div className="min-w-0 space-y-1">
+              <div className="font-semibold text-emerald-900 dark:text-emerald-200 flex items-center gap-1.5">
+                <Link2 className="w-3.5 h-3.5" />
+                Share this one-click invite link with {issuedInvite.name} ({ROLES[issuedInvite.role].label})
+              </div>
+              <code className="block font-mono text-[11px] break-all text-emerald-800 dark:text-emerald-300">
+                {buildInviteLink(issuedInvite.token)}
+              </code>
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => void copyLink(issuedInvite.token, 'invite')}
+                className="fb-btn-primary !h-8 !px-3 !text-xs"
+              >
+                {copiedInvite ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                {copiedInvite ? 'Copied' : 'Copy invite link'}
+              </button>
+              <button
+                type="button"
+                onClick={() => setIssuedInvite(null)}
+                className="px-2.5 py-1 rounded-lg border border-emerald-300 dark:border-emerald-500/40 text-emerald-900 dark:text-emerald-200 font-semibold"
+              >
+                Dismiss
+              </button>
+            </div>
+          </div>
         )}
 
         {issuedResetToken && (
           <div className="mb-4 p-3.5 rounded-xl bg-amber-50 dark:bg-amber-500/10 border border-amber-200 dark:border-amber-500/30 flex flex-wrap items-center justify-between gap-2 text-xs">
             <div className="min-w-0">
               <div className="font-semibold text-amber-900 dark:text-amber-200">
-                Single-use reset token for {issuedResetToken.email} (valid 72h, existing sessions revoked)
+                Single-use reset link for {issuedResetToken.email} (valid 72h, existing sessions revoked)
               </div>
               <code className="block mt-1 font-mono text-[11px] break-all text-amber-800 dark:text-amber-300">
-                {issuedResetToken.token}
+                {buildInviteLink(issuedResetToken.token)}
               </code>
             </div>
-            <button
-              type="button"
-              onClick={() => setIssuedResetToken(null)}
-              className="px-2.5 py-1 rounded-lg border border-amber-300 dark:border-amber-500/40 text-amber-900 dark:text-amber-200 font-semibold"
-            >
-              Dismiss
-            </button>
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => void copyLink(issuedResetToken.token, 'reset')}
+                className="fb-btn-primary !h-8 !px-3 !text-xs"
+              >
+                {copiedReset ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                {copiedReset ? 'Copied' : 'Copy link'}
+              </button>
+              <button
+                type="button"
+                onClick={() => setIssuedResetToken(null)}
+                className="px-2.5 py-1 rounded-lg border border-amber-300 dark:border-amber-500/40 text-amber-900 dark:text-amber-200 font-semibold"
+              >
+                Dismiss
+              </button>
+            </div>
           </div>
         )}
 

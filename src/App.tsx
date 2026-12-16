@@ -61,6 +61,7 @@ const loadProjectTimelineTab = () => import('./components/project/ProjectTimelin
 const loadCalendarView = () => import('./components/views/CalendarView');
 const loadMyWorkView = () => import('./components/views/MyWorkView');
 const loadTeamPermissionsView = () => import('./components/views/TeamPermissionsView');
+const loadSuperAdminView = () => import('./components/views/SuperAdminView');
 
 const TaskDetailDrawer = lazy(() => loadTaskDetailDrawer().then((m) => ({ default: m.TaskDetailDrawer })));
 const ProjectAutomationsTab = lazy(() => loadProjectAutomationsTab().then((m) => ({ default: m.ProjectAutomationsTab })));
@@ -80,6 +81,7 @@ const ProjectTimelineTab = lazy(() => loadProjectTimelineTab().then((m) => ({ de
 const CalendarView = lazy(() => loadCalendarView().then((m) => ({ default: m.CalendarView })));
 const MyWorkView = lazy(() => loadMyWorkView().then((m) => ({ default: m.MyWorkView })));
 const TeamPermissionsView = lazy(() => loadTeamPermissionsView().then((m) => ({ default: m.TeamPermissionsView })));
+const SuperAdminView = lazy(() => loadSuperAdminView().then((m) => ({ default: m.SuperAdminView })));
 
 const TAB_LOADERS: Record<ProjectTabId, () => Promise<unknown>> = {
   overview: loadProjectOverviewTab,
@@ -479,6 +481,14 @@ function WorkspaceApp() {
             />
           )}
 
+          {navMode === 'superadmin' && currentUser.isSuperAdmin && (
+            <SuperAdminView
+              currentUserId={currentUser.id}
+              onToast={addToast}
+              onConfirm={setConfirmDialog}
+            />
+          )}
+
           {navMode === 'mywork' && (
             <MyWorkView projects={accessibleProjects} currentUser={currentUser} onOpenTask={openTaskInProject} />
           )}
@@ -497,16 +507,19 @@ function WorkspaceApp() {
                 });
               }}
               onInviteUser={async (payload) => {
+                let result: { inviteToken?: string; user?: typeof currentUser } | undefined;
                 await runAction(async () => {
                   const res = await api.createUser(payload);
                   applyWorkspace(res.workspace);
+                  result = { inviteToken: res.inviteToken, user: res.user };
                   addToast(
                     res.inviteToken
-                      ? `Invited ${res.user.name} (status: invited — single-use token generated)`
+                      ? `Invite link ready for ${res.user.name} — copy & share below`
                       : `Created ${res.user.name}`,
                     'success'
                   );
                 });
+                return result;
               }}
               onDeleteUser={async (userId) => {
                 setConfirmDialog({
@@ -524,6 +537,14 @@ function WorkspaceApp() {
                 });
               }}
               onToast={addToast}
+            />
+          )}
+
+          {navMode === 'superadmin' && currentUser.isSuperAdmin && (
+            <SuperAdminView
+              currentUserId={currentUser.id}
+              onToast={addToast}
+              onConfirm={setConfirmDialog}
             />
           )}
 

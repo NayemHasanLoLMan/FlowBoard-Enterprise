@@ -713,4 +713,190 @@ describe('FlowBoard Enterprise Backend API & RBAC Integration Suite', () => {
       await cleanInst.db.close();
     }
   });
+
+  it('isolates multi-tenant teams, enforces invite & role access, and grants Platform Super Admin full telemetry and governance', async () => {
+    const mtInst = createServerApp({
+      dbPath: ':memory:',
+      uploadsDir: path.join(os.tmpdir(), `flowboard-mt-uploads-${Date.now()}`),
+      seedMode: 'clean',
+      allowDemoLogin: false,
+      allowPublicRegistration: true,
+      useWebSocket: false,
+      adminConfig: {
+        email: 'super@flowboard.io',
+        name: 'Platform Owner',
+        password: 'SuperAdminPassword#2026',
+        orgName: 'FlowBoard HQ',
+      },
+    });
+
+    const cookieFrom = (res: { headers: Record<string, unknown> }) => {
+      const raw = res.headers['set-cookie'];
+      return (Array.isArray(raw) ? raw[0] : String(raw || '')).split(';')[0];
+    };
+
+    try {
+      // 1. Platform Super Admin signs in
+      const superLogin = await injectRequest(mtInst.app, {
+        method: 'POST',
+        url: '/api/v1/auth/login',
+        body: { email: 'super@flowboard.io', password: 'SuperAdminPassword#2026' },
+      });
+      expect(superLogin.status).toBe(200);
+      const superCookie = cookieFrom(superLogin);
+      const hqProjectId = (superLogin.body.workspace as { projects: Array<{ id: string }> }).projects[0].id;
+      const superUserId = (superLogin.body.user as { id: string; isSuperAdmin?: boolean }).id;
+      expect((superLogin.body.user as { isSuperAdmin?: boolean }).isSuperAdmin).toBe(true);
+
+      // 2. External user self-registers and gets an isolated Team B workspace
+      const teamBReg = await injectRequest(mtInst.app, {
+        method: 'POST',
+        url: '/api/v1/auth/register',
+        body: {
+          orgName: 'Orbit Design Studio',
+          name: 'Nora Vance',
+          email: 'nora@orbitstudio.dev',
+          password: 'OrbitPassword#2026',
+          title: 'Head of Delivery',
+        },
+      });
+      expect(teamBReg.status).toBe(201);
+      const teamBCookie = cookieFrom(teamBReg);
+      const teamBUser = teamBReg.body.user as { id: string; role: string; isSuperAdmin?: boolean };
+      const teamBWs = teamBReg.body.workspace as {
+        organizationName: string;
+        users: Array<{ email: string }>;
+        projects: Array<{ id: string }>;
+      };
+      expect(teamBUser.role).toBe('admin');
+      expect(Boolean(teamBUser.isSuperAdmin)).toBe(false);
+      expect(teamBWs.organizationName).toBe('Orbit Design Studio');
+      expect(teamBWs.users.map((u) => u.email)).toEqual(['nora@orbitstudio.dev']);
+      expect(teamBWs.projects).toHaveLength(1);
+      const teamBProjectId = teamBWs.projects[0].id;
+
+      // 3. Strict tenant isolation: Team B admin CANNOT touch HQ project or HQ users
+      const crossProjectPatch = await injectRequest(mtInst.app, {
+        method: 'PATCH',
+        url: `/api/v1/projects/${hqProjectId}`,
+        headers: { Cookie: teamBCookie },
+        body: { name: 'Hijacked HQ' },
+      });
+      expect(crossProjectPatch.status).toBe(404);
+
+      const crossUserPatch = await injectRequest(mtInst.app, {
+        method: 'PATCH',
+        url: `/api/v1/users/${superUserId}`,
+        headers: { Cookie: teamBCookie },
+        body: { status: 'disabled' },
+      });
+      expect(crossUserPatch.status).toBe(404);
+
+      // 4. Team B admin invites a Client Viewer with invite token + project scope
+      const inviteRes = await injectRequest(mtInst.app, {
+        method: 'POST',
+        url: '/api/v1/users',
+        headers: { Cookie: teamBCookie },
+        body: {
+          name: 'Sam Client',
+          email: 'sam@client.io',
+          role: 'viewer',
+          title: 'Stakeholder',
+          projectIds: [teamBProjectId],
+        },
+      });
+      expect(inviteRes.status).toBe(201);
+      const inviteToken = String(inviteRes.body.inviteToken || '');
+      expect(inviteToken.length).toBeGreaterThan(15);
+
+      const acceptRes = await injectRequest(mtInst.app, {
+        method: 'POST',
+        url: '/api/v1/auth/accept-invite',
+        body: { token: inviteToken, password: 'ViewerPassword#2026' },
+      });
+      expect(acceptRes.status).toBe(200);
+      const viewerCookie = cookieFrom(acceptRes);
+      const viewerUserId = (acceptRes.body.user as { id: string }).id;
+
+      // Viewer cannot invite users or create expenses (403)
+      const viewerInviteBlocked = await injectRequest(mtInst.app, {
+        method: 'POST',
+        url: '/api/v1/users',
+        headers: { Cookie: viewerCookie },
+        body: { name: 'Nope', email: 'nope@client.io', role: 'dev', title: 'Dev' },
+      });
+      expect(viewerInviteBlocked.status).toBe(403);
+
+      const viewerExpenseBlocked = await injectRequest(mtInst.app, {
+        method: 'POST',
+        url: `/api/v1/projects/${teamBProjectId}/expenses`,
+        headers: { Cookie: viewerCookie },
+        body: { title: 'Unauth', category: 'Ops', amount: 50 },
+      });
+      expect(viewerExpenseBlocked.status).toBe(403);
+
+      // 5. Team B admin is blocked from Super Admin API (403)
+      const nonSuperBlocked = await injectRequest(mtInst.app, {
+        method: 'GET',
+        url: '/api/v1/super-admin/overview',
+        headers: { Cookie: teamBCookie },
+      });
+      expect(nonSuperBlocked.status).toBe(403);
+
+      // 6. Platform Super Admin inspects all accounts, orgs, login telemetry, and moderates
+      const overviewRes = await injectRequest(mtInst.app, {
+        method: 'GET',
+        url: '/api/v1/super-admin/overview',
+        headers: { Cookie: superCookie },
+      });
+      expect(overviewRes.status).toBe(200);
+      const overview = overviewRes.body as {
+        settings: { allowPublicRegistration: boolean };
+        metrics: { totalUsers: number; totalOrganizations: number; activeSessions: number };
+        users: Array<{ email: string; loginCount: number; lastLoginAt: string | null }>;
+        organizations: Array<{ name: string }>;
+      };
+      expect(overview.settings.allowPublicRegistration).toBe(true);
+      expect(overview.metrics.totalOrganizations).toBe(2);
+      expect(overview.metrics.totalUsers).toBe(3);
+      expect(overview.metrics.activeSessions).toBe(3);
+      const noraRow = overview.users.find((u) => u.email === 'nora@orbitstudio.dev');
+      expect(noraRow?.loginCount).toBeGreaterThanOrEqual(1);
+      expect(noraRow?.lastLoginAt).toBeTruthy();
+
+      // Super Admin toggles public registration OFF live -> subsequent signup blocked (403)
+      const toggleOff = await injectRequest(mtInst.app, {
+        method: 'PATCH',
+        url: '/api/v1/super-admin/settings',
+        headers: { Cookie: superCookie },
+        body: { allowPublicRegistration: false },
+      });
+      expect(toggleOff.status).toBe(200);
+
+      const blockedSignup = await injectRequest(mtInst.app, {
+        method: 'POST',
+        url: '/api/v1/auth/register',
+        body: { name: 'Late User', email: 'late@example.com', password: 'LatePassword#2026' },
+      });
+      expect(blockedSignup.status).toBe(403);
+
+      // Super Admin suspends Team B's viewer -> viewer's active session immediately becomes 401
+      const suspendRes = await injectRequest(mtInst.app, {
+        method: 'PATCH',
+        url: `/api/v1/super-admin/users/${viewerUserId}`,
+        headers: { Cookie: superCookie },
+        body: { status: 'disabled' },
+      });
+      expect(suspendRes.status).toBe(200);
+
+      const viewerAfterSuspend = await injectRequest(mtInst.app, {
+        method: 'GET',
+        url: '/api/v1/auth/me',
+        headers: { Cookie: viewerCookie },
+      });
+      expect(viewerAfterSuspend.status).toBe(401);
+    } finally {
+      await mtInst.db.close();
+    }
+  });
 });

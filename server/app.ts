@@ -191,6 +191,7 @@ export function createServerApp(options: ServerOptions = {}) {
       ? new VercelBlobStorage()
       : new LocalDiskStorage(options.uploadsDir ?? path.resolve(process.cwd(), 'data', 'uploads')));
 
+  const storageMode: 'local' | 'blob' = storage.mode === 'blob' ? 'blob' : 'local';
   const emailTransport = createEmailTransport();
   const db: FlowBoardStore = databaseUrl
     ? new PostgresFlowBoardDB({ connectionString: databaseUrl, seedMode, adminConfig })
@@ -203,21 +204,30 @@ export function createServerApp(options: ServerOptions = {}) {
   // Scoped WebSocket real-time hub (disabled in stateless serverless functions)
   const useWebSocket = options.useWebSocket ?? !process.env.VERCEL;
   const wss = useWebSocket ? new WebSocketServer({ server, path: '/ws' }) : null;
-  const clientsByUser = new Map<string, Set<WebSocket>>();
+  const clientsByUser = new Map<string, { orgId: string; sockets: Set<WebSocket> }>();
 
-  function getOnlineUserIds(): string[] {
-    return Array.from(clientsByUser.keys());
+  function getOnlineUserIds(orgId?: string): string[] {
+    const out: string[] = [];
+    for (const [uid, entry] of clientsByUser.entries()) {
+      if (!orgId || entry.orgId === orgId) out.push(uid);
+    }
+    return out;
   }
 
-  async function broadcastEvent(payload: Record<string, unknown>, projectId?: string | null): Promise<void> {
+  async function broadcastEvent(
+    payload: Record<string, unknown>,
+    projectId?: string | null,
+    orgId?: string | null
+  ): Promise<void> {
     if (!wss || clientsByUser.size === 0) return;
     const message = JSON.stringify(payload);
-    for (const [userId, sockets] of clientsByUser.entries()) {
+    for (const [userId, entry] of clientsByUser.entries()) {
+      if (orgId && entry.orgId !== orgId) continue;
       if (projectId) {
         const u = await db.getUserById(userId);
         if (!u || !userCanAccessProject(u, projectId)) continue;
       }
-      for (const ws of sockets) {
+      for (const ws of entry.sockets) {
         if (ws.readyState === WebSocket.OPEN) {
           ws.send(message);
         }
@@ -235,35 +245,38 @@ export function createServerApp(options: ServerOptions = {}) {
     }
 
     const userId = auth.user.id;
-    let set = clientsByUser.get(userId);
-    if (!set) {
-      set = new Set();
-      clientsByUser.set(userId, set);
+    const orgId = auth.user.orgId || db.orgId;
+    let entry = clientsByUser.get(userId);
+    if (!entry) {
+      entry = { orgId, sockets: new Set() };
+      clientsByUser.set(userId, entry);
     }
-    set.add(ws);
-    void broadcastEvent({ type: 'presence', onlineUserIds: getOnlineUserIds() });
+    entry.sockets.add(ws);
+    void broadcastEvent({ type: 'presence', onlineUserIds: getOnlineUserIds(orgId) }, null, orgId);
 
     ws.on('close', () => {
-      const s = clientsByUser.get(userId);
-      if (s) {
-        s.delete(ws);
-        if (s.size === 0) clientsByUser.delete(userId);
+      const current = clientsByUser.get(userId);
+      if (current) {
+        current.sockets.delete(ws);
+        if (current.sockets.size === 0) clientsByUser.delete(userId);
       }
-      void broadcastEvent({ type: 'presence', onlineUserIds: getOnlineUserIds() });
+      void broadcastEvent({ type: 'presence', onlineUserIds: getOnlineUserIds(orgId) }, null, orgId);
     });
   });
 
-  function notifyWorkspaceUpdated(actorId: string, event: string, projectId?: string): void {
+  function notifyWorkspaceUpdated(actorId: string, event: string, projectId?: string, orgId?: string): void {
+    const targetOrgId = orgId ?? clientsByUser.get(actorId)?.orgId ?? null;
     void broadcastEvent(
       {
         type: 'workspace_updated',
         actorId,
         event,
         projectId: projectId ?? null,
-        onlineUserIds: getOnlineUserIds(),
+        onlineUserIds: getOnlineUserIds(targetOrgId ?? undefined),
         timestamp: new Date().toISOString(),
       },
-      projectId ?? null
+      projectId ?? null,
+      targetOrgId
     );
   }
 
@@ -354,9 +367,28 @@ export function createServerApp(options: ServerOptions = {}) {
     };
   }
 
+  function userOrgId(user?: User): string {
+    return user?.orgId || db.orgId;
+  }
+
+  async function getEffectivePublicRegistration(): Promise<boolean> {
+    const persisted = await db.getPlatformSetting('allow_public_registration');
+    if (persisted === 'true') return true;
+    if (persisted === 'false') return false;
+    return allowPublicRegistration;
+  }
+
+  function requireSuperAdmin(req: AuthenticatedRequest, res: Response, next: NextFunction): void {
+    if (!req.user?.isSuperAdmin) {
+      res.status(403).json({ error: 'Forbidden: Platform Super Admin privilege required' });
+      return;
+    }
+    next();
+  }
+
   async function getAuthorizedProject(req: AuthenticatedRequest, res: Response): Promise<Project | null> {
     const projectId = String(req.params.projectId || req.params.id || '');
-    const project = await db.getProjectById(projectId);
+    const project = await db.getProjectById(projectId, userOrgId(req.user));
     if (!project) {
       res.status(404).json({ error: 'Project not found' });
       return null;
@@ -380,17 +412,20 @@ export function createServerApp(options: ServerOptions = {}) {
   }
 
   async function buildSanitizedWorkspace(actor: User) {
-    const meta = await db.getOrgMeta();
+    const orgId = userOrgId(actor);
+    const meta = await db.getOrgMeta(orgId);
+    const orgUsers = await db.getUsers(orgId);
+    const orgUserIds = new Set(orgUsers.map((u) => u.id));
     return sanitizeWorkspaceForUser(
       {
         schemaVersion: meta.schemaVersion,
         organizationName: meta.name,
         theme: meta.theme,
-        users: await db.getUsers(),
-        projects: await db.getProjects(),
-        auditLog: await db.getAuditLogs(200),
-        notifications: await db.getNotifications(150),
-        onlineUserIds: getOnlineUserIds(),
+        users: orgUsers,
+        projects: await db.getProjects(orgId),
+        auditLog: await db.getAuditLogs(200, orgId),
+        notifications: await db.getNotifications(150, orgId),
+        onlineUserIds: getOnlineUserIds().filter((id) => orgUserIds.has(id)),
         allowDemoLogin,
       },
       actor
@@ -403,7 +438,7 @@ export function createServerApp(options: ServerOptions = {}) {
    */
   async function saveProjectWithLock(req: AuthenticatedRequest, res: Response, project: Project): Promise<Project | null> {
     try {
-      return await db.saveProject(project, getExpectedRevision(req));
+      return await db.saveProject(project, getExpectedRevision(req), userOrgId(req.user));
     } catch (err) {
       if (err instanceof OptimisticLockError) {
         res.status(409).json({
@@ -421,28 +456,35 @@ export function createServerApp(options: ServerOptions = {}) {
   async function dispatchAutomationSideEffects(
     project: Project,
     outcome: ReturnType<typeof evaluateAutomations>,
-    actorId: string
+    actorId: string,
+    orgId?: string
   ): Promise<void> {
     for (const notif of outcome.notifications) {
-      await db.addNotification({
-        userId: notif.userId,
-        type: 'automation',
-        title: notif.title,
-        body: notif.body,
-        projectId: project.id,
-        taskId: notif.taskId,
-        targetTab: notif.taskId ? 'board' : 'automations',
-      });
+      await db.addNotification(
+        {
+          userId: notif.userId,
+          type: 'automation',
+          title: notif.title,
+          body: notif.body,
+          projectId: project.id,
+          taskId: notif.taskId,
+          targetTab: notif.taskId ? 'board' : 'automations',
+        },
+        orgId
+      );
     }
     if (outcome.triggered.length > 0) {
-      await db.appendAudit({
-        userId: actorId,
-        action: 'triggered automation',
-        target: outcome.triggered.join(', '),
-        project: project.name,
-        projectId: project.id,
-        category: 'automation',
-      });
+      await db.appendAudit(
+        {
+          userId: actorId,
+          action: 'triggered automation',
+          target: outcome.triggered.join(', '),
+          project: project.name,
+          projectId: project.id,
+          category: 'automation',
+        },
+        orgId
+      );
     }
   }
 
@@ -452,6 +494,7 @@ export function createServerApp(options: ServerOptions = {}) {
   app.get('/api/v1/health', async (_req, res) => {
     try {
       const meta = await db.getOrgMeta();
+      const effectivePublicReg = await getEffectivePublicRegistration();
       res.json({
         status: 'ok',
         organization: meta.name,
@@ -461,6 +504,7 @@ export function createServerApp(options: ServerOptions = {}) {
         mode: isProd ? 'production' : 'development',
         emailProvider: emailTransport.providerName,
         allowDemoLogin,
+        allowPublicRegistration: effectivePublicReg,
         timestamp: new Date().toISOString(),
       });
     } catch (err) {
@@ -475,6 +519,7 @@ export function createServerApp(options: ServerOptions = {}) {
   });
 
   app.get('/api/v1/auth/config', async (_req, res) => {
+    const effectivePublicReg = await getEffectivePublicRegistration();
     const demoUsers = allowDemoLogin
       ? (await db.getUsers()).map((u) => ({
           id: u.id,
@@ -486,7 +531,7 @@ export function createServerApp(options: ServerOptions = {}) {
           color: u.color,
         }))
       : [];
-    res.json({ allowDemoLogin, allowPublicRegistration, demoUsers });
+    res.json({ allowDemoLogin, allowPublicRegistration: effectivePublicReg, demoUsers });
   });
 
   // --- Auth Routes ---
@@ -503,23 +548,26 @@ export function createServerApp(options: ServerOptions = {}) {
     }
     const { token } = await db.createSession(found.user.id, getClientIp(req), req.headers['user-agent'] || '');
     setSessionCookie(res, token);
-    await db.appendAudit({
-      userId: found.user.id,
-      action: 'signed in',
-      target: found.user.email,
-      project: 'Workspace',
-      projectId: null,
-      category: 'auth',
-      details: `IP: ${getClientIp(req)}`,
-    });
+    await db.appendAudit(
+      {
+        userId: found.user.id,
+        action: 'signed in',
+        target: found.user.email,
+        project: 'Workspace',
+        projectId: null,
+        category: 'auth',
+        details: `IP: ${getClientIp(req)}`,
+      },
+      userOrgId(found.user)
+    );
     const workspace = await buildSanitizedWorkspace(found.user);
     const safeUser = workspace.users.find((u) => u.id === found.user.id) ?? found.user;
     res.json({ user: safeUser, workspace });
   });
 
   app.post('/api/v1/auth/register', authRateLimiter, async (req, res) => {
-    if (!allowPublicRegistration) {
-      res.status(403).json({ error: 'Registration is invitation-only. Ask a workspace admin for an invite token.' });
+    if (!(await getEffectivePublicRegistration())) {
+      res.status(403).json({ error: 'Registration is invitation-only. Ask a workspace admin for an invite link or token.' });
       return;
     }
     const parsed = z.object({
@@ -527,6 +575,7 @@ export function createServerApp(options: ServerOptions = {}) {
       email: z.string().email(),
       password: z.string().min(8).max(128),
       title: z.string().trim().max(80).optional(),
+      orgName: z.string().trim().min(2).max(80).optional(),
     }).safeParse(req.body);
     if (!parsed.success) {
       res.status(400).json({ error: 'Name (2+ chars), valid email, and password (8+ chars) are required' });
@@ -536,24 +585,27 @@ export function createServerApp(options: ServerOptions = {}) {
       res.status(409).json({ error: 'An account with this email already exists' });
       return;
     }
-    const { user: created } = await db.createUser({
+    const orgName = parsed.data.orgName || `${parsed.data.name}'s Workspace`;
+    const { user: created, orgId } = await db.createOrganizationWithAdmin({
+      orgName,
       name: parsed.data.name,
       email: parsed.data.email,
       password: parsed.data.password,
-      role: 'dev',
-      title: parsed.data.title || 'Team Member',
-      projectIds: [],
+      title: parsed.data.title || 'Workspace Owner',
     });
     const { token } = await db.createSession(created.id, getClientIp(req), req.headers['user-agent'] || '');
     setSessionCookie(res, token);
-    await db.appendAudit({
-      userId: created.id,
-      action: 'registered account',
-      target: created.email,
-      project: 'Workspace',
-      projectId: null,
-      category: 'auth',
-    });
+    await db.appendAudit(
+      {
+        userId: created.id,
+        action: 'created team workspace',
+        target: `${orgName} (${created.email})`,
+        project: 'Workspace',
+        projectId: null,
+        category: 'auth',
+      },
+      orgId
+    );
     const workspace = await buildSanitizedWorkspace(created);
     res.status(201).json({ user: workspace.users.find((u) => u.id === created.id) ?? created, workspace });
   });
@@ -574,6 +626,17 @@ export function createServerApp(options: ServerOptions = {}) {
     }
     const { token } = await db.createSession(activated.id, getClientIp(req), req.headers['user-agent'] || '');
     setSessionCookie(res, token);
+    await db.appendAudit(
+      {
+        userId: activated.id,
+        action: 'accepted team invite',
+        target: activated.email,
+        project: 'Workspace',
+        projectId: null,
+        category: 'auth',
+      },
+      userOrgId(activated)
+    );
     const workspace = await buildSanitizedWorkspace(activated);
     res.json({ user: workspace.users.find((u) => u.id === activated.id) ?? activated, workspace });
   });
@@ -591,14 +654,17 @@ export function createServerApp(options: ServerOptions = {}) {
     }
     const { token } = await db.createSession(user.id, getClientIp(req), req.headers['user-agent'] || '');
     setSessionCookie(res, token);
-    await db.appendAudit({
-      userId: user.id,
-      action: 'signed in (demo)',
-      target: `${user.name} (${ROLES[user.role].label})`,
-      project: 'Workspace',
-      projectId: null,
-      category: 'auth',
-    });
+    await db.appendAudit(
+      {
+        userId: user.id,
+        action: 'signed in (demo)',
+        target: `${user.name} (${ROLES[user.role].label})`,
+        project: 'Workspace',
+        projectId: null,
+        category: 'auth',
+      },
+      userOrgId(user)
+    );
     const workspace = await buildSanitizedWorkspace(user);
     res.json({ user: workspace.users.find((u) => u.id === user.id) ?? user, workspace });
   });
@@ -608,14 +674,17 @@ export function createServerApp(options: ServerOptions = {}) {
     if (token && typeof token === 'string') {
       const resolved = await db.getUserBySessionToken(token);
       if (resolved) {
-        await db.appendAudit({
-          userId: resolved.user.id,
-          action: 'signed out',
-          target: resolved.user.email,
-          project: 'Workspace',
-          projectId: null,
-          category: 'auth',
-        });
+        await db.appendAudit(
+          {
+            userId: resolved.user.id,
+            action: 'signed out',
+            target: resolved.user.email,
+            project: 'Workspace',
+            projectId: null,
+            category: 'auth',
+          },
+          userOrgId(resolved.user)
+        );
       }
       await db.revokeSessionByToken(token);
     }
@@ -643,14 +712,17 @@ export function createServerApp(options: ServerOptions = {}) {
 
   app.post('/api/v1/auth/sessions/revoke-others', requireAuth, async (req: AuthenticatedRequest, res) => {
     const revoked = await db.revokeOtherSessions(req.user!.id, req.sessionId || '');
-    await db.appendAudit({
-      userId: req.user!.id,
-      action: 'revoked other sessions',
-      target: `${revoked} session(s)`,
-      project: 'Workspace',
-      projectId: null,
-      category: 'auth',
-    });
+    await db.appendAudit(
+      {
+        userId: req.user!.id,
+        action: 'revoked other sessions',
+        target: `${revoked} session(s)`,
+        project: 'Workspace',
+        projectId: null,
+        category: 'auth',
+      },
+      userOrgId(req.user)
+    );
     res.json({ ok: true, revoked });
   });
 
@@ -672,14 +744,17 @@ export function createServerApp(options: ServerOptions = {}) {
     }
     await db.setUserPassword(req.user!.id, parsed.data.newPassword);
     await db.revokeOtherSessions(req.user!.id, req.sessionId || '');
-    await db.appendAudit({
-      userId: req.user!.id,
-      action: 'changed password',
-      target: req.user!.email,
-      project: 'Workspace',
-      projectId: null,
-      category: 'auth',
-    });
+    await db.appendAudit(
+      {
+        userId: req.user!.id,
+        action: 'changed password',
+        target: req.user!.email,
+        project: 'Workspace',
+        projectId: null,
+        category: 'auth',
+      },
+      userOrgId(req.user)
+    );
     res.json({ ok: true });
   });
 
@@ -698,31 +773,39 @@ export function createServerApp(options: ServerOptions = {}) {
 
   app.patch('/api/v1/workspace/theme', requireAuth, async (req: AuthenticatedRequest, res) => {
     const theme = req.body?.theme === 'dark' ? 'dark' : 'light';
-    await db.setTheme(theme);
+    await db.setTheme(theme, userOrgId(req.user));
     res.json({ theme });
   });
 
   app.post('/api/v1/workspace/reset', requireAuth, requirePerm('canResetWorkspace'), async (req: AuthenticatedRequest, res) => {
+    if (!req.user?.isSuperAdmin && userOrgId(req.user) !== db.orgId) {
+      res.status(403).json({ error: 'Only the Platform Super Admin can reset the platform workspace' });
+      return;
+    }
     const currentTheme = (await db.getOrgMeta()).theme;
     const actorEmail = req.user!.email;
     await db.seedFresh(currentTheme);
     const refreshed = (await db.getUserAuthByEmail(actorEmail))?.user ?? (await db.getUsers())[0];
     const { token } = await db.createSession(refreshed.id, getClientIp(req), req.headers['user-agent'] || '');
     setSessionCookie(res, token);
-    await db.appendAudit({
-      userId: refreshed.id,
-      action: 'reset workspace data',
-      target: 'Enterprise seed defaults',
-      project: 'Workspace',
-      projectId: null,
-      category: 'rbac',
-    });
+    await db.appendAudit(
+      {
+        userId: refreshed.id,
+        action: 'reset workspace data',
+        target: 'Enterprise seed defaults',
+        project: 'Workspace',
+        projectId: null,
+        category: 'rbac',
+      },
+      userOrgId(refreshed)
+    );
     notifyWorkspaceUpdated(refreshed.id, 'workspace_reset');
     res.json({ user: refreshed, workspace: await buildSanitizedWorkspace(refreshed) });
   });
 
-  // --- Users & RBAC (Real Invite Token Flow!) ---
+  // --- Users & RBAC (Tenant-Scoped Invite Token Flow!) ---
   app.post('/api/v1/users', requireAuth, requirePerm('canManageUsers'), async (req: AuthenticatedRequest, res) => {
+    const orgId = userOrgId(req.user);
     const parsed = z.object({
       name: z.string().trim().min(2).max(80),
       email: z.string().email(),
@@ -742,7 +825,13 @@ export function createServerApp(options: ServerOptions = {}) {
       res.status(409).json({ error: 'Email already exists' });
       return;
     }
-    const { user: created, inviteToken } = await db.createUser(parsed.data);
+    const orgProjectIds = new Set((await db.getProjects(orgId)).map((p) => p.id));
+    const scopedProjectIds = (parsed.data.projectIds || []).filter((pid) => orgProjectIds.has(pid));
+    const { user: created, inviteToken } = await db.createUser({
+      ...parsed.data,
+      orgId,
+      projectIds: scopedProjectIds,
+    });
     if (inviteToken) {
       await emailTransport.send({
         to: created.email,
@@ -750,14 +839,17 @@ export function createServerApp(options: ServerOptions = {}) {
         text: `Hi ${created.name}, accept your invitation with token: ${inviteToken}`,
       });
     }
-    await db.appendAudit({
-      userId: req.user!.id,
-      action: inviteToken ? 'invited user' : 'created user',
-      target: `${created.name} (${ROLES[created.role].label})`,
-      project: 'Workspace',
-      projectId: null,
-      category: 'rbac',
-    });
+    await db.appendAudit(
+      {
+        userId: req.user!.id,
+        action: inviteToken ? 'invited user' : 'created user',
+        target: `${created.name} (${ROLES[created.role].label})`,
+        project: 'Workspace',
+        projectId: null,
+        category: 'rbac',
+      },
+      orgId
+    );
     notifyWorkspaceUpdated(req.user!.id, 'user_created');
     res.status(201).json({
       user: created,
@@ -767,6 +859,7 @@ export function createServerApp(options: ServerOptions = {}) {
   });
 
   app.patch('/api/v1/users/:userId', requireAuth, requirePerm('canManageUsers'), async (req: AuthenticatedRequest, res) => {
+    const orgId = userOrgId(req.user);
     const targetId = String(req.params.userId);
     const parsed = z.object({
       name: z.string().trim().min(2).max(80).optional(),
@@ -784,7 +877,7 @@ export function createServerApp(options: ServerOptions = {}) {
       return;
     }
     const existing = await db.getUserById(targetId);
-    if (!existing) {
+    if (!existing || userOrgId(existing) !== orgId) {
       res.status(404).json({ error: 'User not found' });
       return;
     }
@@ -792,29 +885,41 @@ export function createServerApp(options: ServerOptions = {}) {
       existing.role === 'admin' &&
       ((parsed.data.role && parsed.data.role !== 'admin') || parsed.data.status === 'disabled')
     ) {
-      const otherAdmins = (await db.getUsers()).filter((u) => u.id !== targetId && u.role === 'admin' && u.status === 'active');
+      const otherAdmins = (await db.getUsers(orgId)).filter((u) => u.id !== targetId && u.role === 'admin' && u.status === 'active');
       if (otherAdmins.length === 0) {
         res.status(400).json({ error: 'Cannot demote or disable the last active Workspace Admin' });
         return;
       }
     }
-    const updated = (await db.updateUser(targetId, parsed.data))!;
-    await db.appendAudit({
-      userId: req.user!.id,
-      action: parsed.data.role ? 'changed user role' : 'updated user access',
-      target: `${updated.name} (${ROLES[updated.role].label})`,
-      project: 'Workspace',
-      projectId: null,
-      category: 'rbac',
-    });
+    const patch = { ...parsed.data };
+    if (patch.projectIds) {
+      const orgProjectIds = new Set((await db.getProjects(orgId)).map((p) => p.id));
+      patch.projectIds = patch.projectIds.filter((pid) => orgProjectIds.has(pid));
+    }
+    const updated = (await db.updateUser(targetId, patch))!;
+    if (patch.status === 'disabled') {
+      await db.revokeAllSessionsForUser(targetId);
+    }
+    await db.appendAudit(
+      {
+        userId: req.user!.id,
+        action: parsed.data.role ? 'changed user role' : 'updated user access',
+        target: `${updated.name} (${ROLES[updated.role].label})`,
+        project: 'Workspace',
+        projectId: null,
+        category: 'rbac',
+      },
+      orgId
+    );
     notifyWorkspaceUpdated(req.user!.id, 'user_updated');
     res.json({ user: updated, workspace: await buildSanitizedWorkspace(req.user!) });
   });
 
   app.post('/api/v1/users/:userId/reset-password', requireAuth, requirePerm('canManageUsers'), async (req: AuthenticatedRequest, res) => {
+    const orgId = userOrgId(req.user);
     const targetId = String(req.params.userId);
     const target = await db.getUserById(targetId);
-    if (!target) {
+    if (!target || userOrgId(target) !== orgId) {
       res.status(404).json({ error: 'User not found' });
       return;
     }
@@ -829,39 +934,217 @@ export function createServerApp(options: ServerOptions = {}) {
       subject: 'Your FlowBoard password reset token',
       text: `Hi ${target.name}, use this single-use token on the Accept Invite tab to set a new password: ${resetToken}`,
     });
-    await db.appendAudit({
-      userId: req.user!.id,
-      action: 'generated password reset',
-      target: target.email,
-      project: 'Workspace',
-      projectId: null,
-      category: 'rbac',
-    });
+    await db.appendAudit(
+      {
+        userId: req.user!.id,
+        action: 'generated password reset',
+        target: target.email,
+        project: 'Workspace',
+        projectId: null,
+        category: 'rbac',
+      },
+      orgId
+    );
     res.json({ ok: true, resetToken, workspace: await buildSanitizedWorkspace(req.user!) });
   });
 
   app.delete('/api/v1/users/:userId', requireAuth, requirePerm('canManageUsers'), async (req: AuthenticatedRequest, res) => {
+    const orgId = userOrgId(req.user);
     const targetId = String(req.params.userId);
     if (targetId === req.user!.id) {
       res.status(400).json({ error: 'You cannot delete your own account' });
       return;
     }
     const target = await db.getUserById(targetId);
-    if (!target) {
+    if (!target || userOrgId(target) !== orgId) {
       res.status(404).json({ error: 'User not found' });
       return;
     }
     await db.deleteUser(targetId);
-    await db.appendAudit({
-      userId: req.user!.id,
-      action: 'removed user',
-      target: target.name,
-      project: 'Workspace',
-      projectId: null,
-      category: 'rbac',
-    });
+    await db.appendAudit(
+      {
+        userId: req.user!.id,
+        action: 'removed user',
+        target: target.name,
+        project: 'Workspace',
+        projectId: null,
+        category: 'rbac',
+      },
+      orgId
+    );
     notifyWorkspaceUpdated(req.user!.id, 'user_deleted');
     res.json({ ok: true, workspace: await buildSanitizedWorkspace(req.user!) });
+  });
+
+  // --- Platform Super Admin Routes (Cross-Tenant Governance & Telemetry) ---
+  app.get('/api/v1/super-admin/overview', requireAuth, requireSuperAdmin, async (_req: AuthenticatedRequest, res) => {
+    const overview = await db.getSuperAdminOverview(storageMode, allowPublicRegistration);
+    res.json(overview);
+  });
+
+  app.patch('/api/v1/super-admin/settings', requireAuth, requireSuperAdmin, async (req: AuthenticatedRequest, res) => {
+    const parsed = z.object({ allowPublicRegistration: z.boolean() }).safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Invalid platform settings payload' });
+      return;
+    }
+    await db.setPlatformSetting('allow_public_registration', String(parsed.data.allowPublicRegistration));
+    await db.appendAudit(
+      {
+        userId: req.user!.id,
+        action: parsed.data.allowPublicRegistration ? 'enabled public registration' : 'restricted registration to invite-only',
+        target: 'Platform Governance',
+        project: 'Platform',
+        projectId: null,
+        category: 'rbac',
+      },
+      userOrgId(req.user)
+    );
+    const overview = await db.getSuperAdminOverview(storageMode, allowPublicRegistration);
+    res.json({ overview });
+  });
+
+  app.patch('/api/v1/super-admin/users/:userId', requireAuth, requireSuperAdmin, async (req: AuthenticatedRequest, res) => {
+    const targetId = String(req.params.userId);
+    const parsed = z.object({
+      role: z.enum(['admin', 'pm', 'dev', 'viewer']).optional(),
+      status: z.enum(['active', 'invited', 'disabled']).optional(),
+      isSuperAdmin: z.boolean().optional(),
+    }).safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Invalid user moderation update' });
+      return;
+    }
+    const existing = await db.getUserById(targetId);
+    if (!existing) {
+      res.status(404).json({ error: 'User not found' });
+      return;
+    }
+    if (targetId === req.user!.id && (parsed.data.status === 'disabled' || parsed.data.isSuperAdmin === false)) {
+      res.status(400).json({ error: 'You cannot suspend or remove Super Admin privilege from your own account' });
+      return;
+    }
+    const updated = (await db.updateUser(targetId, parsed.data))!;
+    if (parsed.data.status === 'disabled') {
+      await db.revokeAllSessionsForUser(targetId);
+    }
+    await db.appendAudit(
+      {
+        userId: req.user!.id,
+        action: parsed.data.status === 'disabled' ? 'suspended account' : parsed.data.status === 'active' ? 'reactivated account' : 'moderated account',
+        target: `${updated.name} (${updated.email})`,
+        project: 'Platform',
+        projectId: null,
+        category: 'rbac',
+      },
+      userOrgId(existing)
+    );
+    const overview = await db.getSuperAdminOverview(storageMode, allowPublicRegistration);
+    res.json({ user: updated, overview });
+  });
+
+  app.post('/api/v1/super-admin/users/:userId/revoke-sessions', requireAuth, requireSuperAdmin, async (req: AuthenticatedRequest, res) => {
+    const targetId = String(req.params.userId);
+    const existing = await db.getUserById(targetId);
+    if (!existing) {
+      res.status(404).json({ error: 'User not found' });
+      return;
+    }
+    await db.revokeAllSessionsForUser(targetId);
+    await db.appendAudit(
+      {
+        userId: req.user!.id,
+        action: 'revoked all sessions (super admin)',
+        target: existing.email,
+        project: 'Platform',
+        projectId: null,
+        category: 'auth',
+      },
+      userOrgId(existing)
+    );
+    const overview = await db.getSuperAdminOverview(storageMode, allowPublicRegistration);
+    res.json({ ok: true, overview });
+  });
+
+  app.post('/api/v1/super-admin/users/:userId/reset-password', requireAuth, requireSuperAdmin, async (req: AuthenticatedRequest, res) => {
+    const targetId = String(req.params.userId);
+    const existing = await db.getUserById(targetId);
+    if (!existing) {
+      res.status(404).json({ error: 'User not found' });
+      return;
+    }
+    const resetToken = await db.createPasswordResetInvite(targetId);
+    if (!resetToken) {
+      res.status(404).json({ error: 'User not found' });
+      return;
+    }
+    await db.revokeAllSessionsForUser(targetId);
+    await db.appendAudit(
+      {
+        userId: req.user!.id,
+        action: 'issued password reset (super admin)',
+        target: existing.email,
+        project: 'Platform',
+        projectId: null,
+        category: 'rbac',
+      },
+      userOrgId(existing)
+    );
+    const overview = await db.getSuperAdminOverview(storageMode, allowPublicRegistration);
+    res.json({ ok: true, resetToken, overview });
+  });
+
+  app.delete('/api/v1/super-admin/users/:userId', requireAuth, requireSuperAdmin, async (req: AuthenticatedRequest, res) => {
+    const targetId = String(req.params.userId);
+    if (targetId === req.user!.id) {
+      res.status(400).json({ error: 'You cannot delete your own Super Admin account' });
+      return;
+    }
+    const existing = await db.getUserById(targetId);
+    if (!existing) {
+      res.status(404).json({ error: 'User not found' });
+      return;
+    }
+    await db.deleteUser(targetId);
+    await db.appendAudit(
+      {
+        userId: req.user!.id,
+        action: 'deleted account (super admin)',
+        target: `${existing.name} (${existing.email})`,
+        project: 'Platform',
+        projectId: null,
+        category: 'rbac',
+      },
+      userOrgId(req.user)
+    );
+    const overview = await db.getSuperAdminOverview(storageMode, allowPublicRegistration);
+    res.json({ ok: true, overview });
+  });
+
+  app.delete('/api/v1/super-admin/organizations/:orgId', requireAuth, requireSuperAdmin, async (req: AuthenticatedRequest, res) => {
+    const targetOrgId = String(req.params.orgId);
+    if (targetOrgId === userOrgId(req.user) || targetOrgId === db.orgId) {
+      res.status(400).json({ error: 'Cannot delete the primary platform organization' });
+      return;
+    }
+    const deleted = await db.deleteOrganization(targetOrgId);
+    if (!deleted) {
+      res.status(404).json({ error: 'Organization not found' });
+      return;
+    }
+    await db.appendAudit(
+      {
+        userId: req.user!.id,
+        action: 'deleted organization',
+        target: targetOrgId,
+        project: 'Platform',
+        projectId: null,
+        category: 'rbac',
+      },
+      userOrgId(req.user)
+    );
+    const overview = await db.getSuperAdminOverview(storageMode, allowPublicRegistration);
+    res.json({ ok: true, overview });
   });
 
   // --- Projects (with Starter Templates!) ---
@@ -879,7 +1162,7 @@ export function createServerApp(options: ServerOptions = {}) {
       res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid project data' });
       return;
     }
-    if ((await db.getProjects()).some((p) => p.key.toUpperCase() === parsed.data.key.toUpperCase())) {
+    if ((await db.getProjects(userOrgId(req.user))).some((p) => p.key.toUpperCase() === parsed.data.key.toUpperCase())) {
       res.status(409).json({ error: `Project key "${parsed.data.key}" already exists` });
       return;
     }
@@ -980,19 +1263,22 @@ export function createServerApp(options: ServerOptions = {}) {
       automationLogs: [],
     };
 
-    await db.saveProject(newProject);
+    await db.saveProject(newProject, undefined, userOrgId(req.user));
     const creator = (await db.getUserById(req.user!.id))!;
     if (!creator.projectIds.includes(id)) {
       await db.updateUser(creator.id, { projectIds: [...creator.projectIds, id] });
     }
-    await db.appendAudit({
-      userId: req.user!.id,
-      action: 'created project',
-      target: `${newProject.name} (${newProject.key})`,
-      project: newProject.name,
-      projectId: newProject.id,
-      category: 'project',
-    });
+    await db.appendAudit(
+      {
+        userId: req.user!.id,
+        action: 'created project',
+        target: `${newProject.name} (${newProject.key})`,
+        project: newProject.name,
+        projectId: newProject.id,
+        category: 'project',
+      },
+      userOrgId(req.user)
+    );
     notifyWorkspaceUpdated(req.user!.id, 'project_created', id);
     res.status(201).json({ project: newProject, workspace: await buildSanitizedWorkspace((await db.getUserById(req.user!.id))!) });
   });
@@ -1013,14 +1299,17 @@ export function createServerApp(options: ServerOptions = {}) {
     }
     const saved = await saveProjectWithLock(req, res, { ...project, ...parsed.data });
     if (!saved) return;
-    await db.appendAudit({
-      userId: req.user!.id,
-      action: parsed.data.health ? 'updated project health' : 'updated project settings',
-      target: parsed.data.health ? `${project.name} → ${parsed.data.health}` : project.name,
-      project: project.name,
-      projectId: project.id,
-      category: 'project',
-    });
+    await db.appendAudit(
+      {
+        userId: req.user!.id,
+        action: parsed.data.health ? 'updated project health' : 'updated project settings',
+        target: parsed.data.health ? `${project.name} → ${parsed.data.health}` : project.name,
+        project: project.name,
+        projectId: project.id,
+        category: 'project',
+      },
+      userOrgId(req.user)
+    );
     notifyWorkspaceUpdated(req.user!.id, 'project_updated', project.id);
     res.json({ project: saved, workspace: await buildSanitizedWorkspace(req.user!) });
   });
@@ -1028,15 +1317,18 @@ export function createServerApp(options: ServerOptions = {}) {
   app.delete('/api/v1/projects/:projectId', requireAuth, requirePerm('canDeleteProject'), async (req: AuthenticatedRequest, res) => {
     const project = await getAuthorizedProject(req, res);
     if (!project) return;
-    await db.deleteProject(project.id);
-    await db.appendAudit({
-      userId: req.user!.id,
-      action: 'deleted project',
-      target: project.name,
-      project: project.name,
-      projectId: null,
-      category: 'project',
-    });
+    await db.deleteProject(project.id, userOrgId(req.user));
+    await db.appendAudit(
+      {
+        userId: req.user!.id,
+        action: 'deleted project',
+        target: project.name,
+        project: project.name,
+        projectId: null,
+        category: 'project',
+      },
+      userOrgId(req.user)
+    );
     notifyWorkspaceUpdated(req.user!.id, 'project_deleted');
     res.json({ ok: true, workspace: await buildSanitizedWorkspace(req.user!) });
   });
@@ -1172,14 +1464,17 @@ export function createServerApp(options: ServerOptions = {}) {
     };
     const saved = await saveProjectWithLock(req, res, { ...project, releases: [release, ...(project.releases || [])] });
     if (!saved) return;
-    await db.appendAudit({
-      userId: req.user!.id,
-      action: 'created release version',
-      target: release.name,
-      project: project.name,
-      projectId: project.id,
-      category: 'project',
-    });
+    await db.appendAudit(
+      {
+        userId: req.user!.id,
+        action: 'created release version',
+        target: release.name,
+        project: project.name,
+        projectId: project.id,
+        category: 'project',
+      },
+      userOrgId(req.user)
+    );
     notifyWorkspaceUpdated(req.user!.id, 'release_created', project.id);
     res.status(201).json({ release, workspace: await buildSanitizedWorkspace(req.user!) });
   });
@@ -1211,14 +1506,17 @@ export function createServerApp(options: ServerOptions = {}) {
     });
     if (!saved) return;
     if (parsed.data.status && parsed.data.status !== existing.status) {
-      await db.appendAudit({
-        userId: req.user!.id,
-        action: `marked release ${parsed.data.status}`,
-        target: updated.name,
-        project: project.name,
-        projectId: project.id,
-        category: 'project',
-      });
+      await db.appendAudit(
+        {
+          userId: req.user!.id,
+          action: `marked release ${parsed.data.status}`,
+          target: updated.name,
+          project: project.name,
+          projectId: project.id,
+          category: 'project',
+        },
+        userOrgId(req.user)
+      );
     }
     notifyWorkspaceUpdated(req.user!.id, 'release_updated', project.id);
     res.json({ release: updated, workspace: await buildSanitizedWorkspace(req.user!) });
@@ -1443,14 +1741,17 @@ export function createServerApp(options: ServerOptions = {}) {
       deliverables: [deliverable, ...(project.deliverables || [])],
     });
     if (!saved) return;
-    await db.appendAudit({
-      userId: req.user!.id,
-      action: 'created deliverable',
-      target: deliverable.name,
-      project: project.name,
-      projectId: project.id,
-      category: 'project',
-    });
+    await db.appendAudit(
+      {
+        userId: req.user!.id,
+        action: 'created deliverable',
+        target: deliverable.name,
+        project: project.name,
+        projectId: project.id,
+        category: 'project',
+      },
+      userOrgId(req.user)
+    );
     notifyWorkspaceUpdated(req.user!.id, 'deliverable_created', project.id);
     res.status(201).json({ deliverable, workspace: await buildSanitizedWorkspace(req.user!) });
   });
@@ -1500,14 +1801,17 @@ export function createServerApp(options: ServerOptions = {}) {
     });
     if (!saved) return;
     if (parsed.data.status && parsed.data.status !== existing.status) {
-      await db.appendAudit({
-        userId: req.user!.id,
-        action: `marked deliverable ${parsed.data.status}`,
-        target: existing.name,
-        project: project.name,
-        projectId: project.id,
-        category: 'project',
-      });
+      await db.appendAudit(
+        {
+          userId: req.user!.id,
+          action: `marked deliverable ${parsed.data.status}`,
+          target: existing.name,
+          project: project.name,
+          projectId: project.id,
+          category: 'project',
+        },
+        userOrgId(req.user)
+      );
     }
     notifyWorkspaceUpdated(req.user!.id, 'deliverable_updated', project.id);
     res.json({ deliverable: updatedDel, workspace: await buildSanitizedWorkspace(req.user!) });
@@ -1574,14 +1878,17 @@ export function createServerApp(options: ServerOptions = {}) {
       requirements: [requirement, ...(project.requirements || [])],
     });
     if (!saved) return;
-    await db.appendAudit({
-      userId: req.user!.id,
-      action: 'created requirement',
-      target: `${requirement.key}: ${requirement.title}`,
-      project: project.name,
-      projectId: project.id,
-      category: 'requirement',
-    });
+    await db.appendAudit(
+      {
+        userId: req.user!.id,
+        action: 'created requirement',
+        target: `${requirement.key}: ${requirement.title}`,
+        project: project.name,
+        projectId: project.id,
+        category: 'requirement',
+      },
+      userOrgId(req.user)
+    );
     notifyWorkspaceUpdated(req.user!.id, 'requirement_created', project.id);
     res.status(201).json({ requirement, workspace: await buildSanitizedWorkspace(req.user!) });
   });
@@ -1636,23 +1943,29 @@ export function createServerApp(options: ServerOptions = {}) {
     if (!saved) return;
 
     if (parsed.data.status === 'approved' && existing.status !== 'approved') {
-      await db.addNotification({
-        userId: existing.ownerId,
-        type: 'requirement',
-        title: `${existing.key} approved`,
-        body: `${req.user!.name} approved "${existing.title}" in ${project.name}.`,
-        projectId: project.id,
-        targetTab: 'requirements',
-        targetEntityId: existing.id,
-      });
-      await db.appendAudit({
-        userId: req.user!.id,
-        action: 'approved requirement',
-        target: `${existing.key}: ${existing.title}`,
-        project: project.name,
-        projectId: project.id,
-        category: 'requirement',
-      });
+      await db.addNotification(
+        {
+          userId: existing.ownerId,
+          type: 'requirement',
+          title: `${existing.key} approved`,
+          body: `${req.user!.name} approved "${existing.title}" in ${project.name}.`,
+          projectId: project.id,
+          targetTab: 'requirements',
+          targetEntityId: existing.id,
+        },
+        userOrgId(req.user)
+      );
+      await db.appendAudit(
+        {
+          userId: req.user!.id,
+          action: 'approved requirement',
+          target: `${existing.key}: ${existing.title}`,
+          project: project.name,
+          projectId: project.id,
+          category: 'requirement',
+        },
+        userOrgId(req.user)
+      );
     }
     notifyWorkspaceUpdated(req.user!.id, 'requirement_updated', project.id);
     res.json({ requirement: updatedReq, workspace: await buildSanitizedWorkspace(req.user!) });
@@ -1789,18 +2102,21 @@ export function createServerApp(options: ServerOptions = {}) {
         linkedMeetingId,
       };
 
-      await db.saveFileRecord({
-        id,
-        scope: 'project_file',
-        projectId: project.id,
-        entityId: folder,
-        filename: req.file.originalname,
-        storedPath,
-        mimeType: checked.detectedMime,
-        size: req.file.size,
-        uploadedBy: req.user!.id,
-        uploadedAt: nowIso,
-      });
+      await db.saveFileRecord(
+        {
+          id,
+          scope: 'project_file',
+          projectId: project.id,
+          entityId: folder,
+          filename: req.file.originalname,
+          storedPath,
+          mimeType: checked.detectedMime,
+          size: req.file.size,
+          uploadedBy: req.user!.id,
+          uploadedAt: nowIso,
+        },
+        userOrgId(req.user)
+      );
 
       const saved = await saveProjectWithLock(req, res, {
         ...project,
@@ -1812,14 +2128,17 @@ export function createServerApp(options: ServerOptions = {}) {
           : project.requirements,
       });
       if (!saved) return;
-      await db.appendAudit({
-        userId: req.user!.id,
-        action: 'uploaded project document',
-        target: `${projectFile.filename} (v${nextVersion} • ${folder})`,
-        project: project.name,
-        projectId: project.id,
-        category: 'doc',
-      });
+      await db.appendAudit(
+        {
+          userId: req.user!.id,
+          action: 'uploaded project document',
+          target: `${projectFile.filename} (v${nextVersion} • ${folder})`,
+          project: project.name,
+          projectId: project.id,
+          category: 'doc',
+        },
+        userOrgId(req.user)
+      );
       notifyWorkspaceUpdated(req.user!.id, 'file_uploaded', project.id);
       res.status(201).json({ file: projectFile, workspace: await buildSanitizedWorkspace(req.user!) });
     }
@@ -1862,24 +2181,30 @@ export function createServerApp(options: ServerOptions = {}) {
     if (!saved) return;
     if (parsed.data.status && parsed.data.status !== existing.status) {
       if (existing.uploadedBy !== req.user!.id) {
-        await db.addNotification({
-          userId: existing.uploadedBy,
-          type: 'approval',
-          title: `Document ${parsed.data.status}: ${existing.filename}`,
-          body: `${req.user!.name} marked "${existing.filename}" as ${parsed.data.status} in ${project.name}.`,
-          projectId: project.id,
-          targetTab: 'docs',
-          targetEntityId: existing.id,
-        });
+        await db.addNotification(
+          {
+            userId: existing.uploadedBy,
+            type: 'approval',
+            title: `Document ${parsed.data.status}: ${existing.filename}`,
+            body: `${req.user!.name} marked "${existing.filename}" as ${parsed.data.status} in ${project.name}.`,
+            projectId: project.id,
+            targetTab: 'docs',
+            targetEntityId: existing.id,
+          },
+          userOrgId(req.user)
+        );
       }
-      await db.appendAudit({
-        userId: req.user!.id,
-        action: `marked document ${parsed.data.status}`,
-        target: `${existing.filename} (v${existing.version})`,
-        project: project.name,
-        projectId: project.id,
-        category: 'doc',
-      });
+      await db.appendAudit(
+        {
+          userId: req.user!.id,
+          action: `marked document ${parsed.data.status}`,
+          target: `${existing.filename} (v${existing.version})`,
+          project: project.name,
+          projectId: project.id,
+          category: 'doc',
+        },
+        userOrgId(req.user)
+      );
     }
     notifyWorkspaceUpdated(req.user!.id, 'file_updated', project.id);
     res.json({ file: updatedFile, workspace: await buildSanitizedWorkspace(req.user!) });
@@ -1889,7 +2214,7 @@ export function createServerApp(options: ServerOptions = {}) {
     const project = await getAuthorizedProject(req, res);
     if (!project) return;
     const fileId = String(req.params.fileId);
-    const rec = await db.getFileRecordById(fileId);
+    const rec = await db.getFileRecordById(fileId, userOrgId(req.user));
     if (rec && rec.projectId === project.id) {
       await storage.remove(rec.storedPath);
       await db.deleteFileRecord(fileId);
@@ -1906,7 +2231,7 @@ export function createServerApp(options: ServerOptions = {}) {
   // Safe authenticated download endpoint for task attachments, project vault files, and meeting recordings
   const serveStoredFile = async (req: AuthenticatedRequest, res: Response) => {
     const id = String(req.params.fileId || req.params.attId);
-    const rec = await db.getFileRecordById(id);
+    const rec = await db.getFileRecordById(id, userOrgId(req.user));
     if (!rec) {
       res.status(404).json({ error: 'File not found' });
       return;
@@ -1985,8 +2310,9 @@ export function createServerApp(options: ServerOptions = {}) {
       res.status(400).json({ error: 'Due date cannot be earlier than start date' });
       return;
     }
+    const orgId = userOrgId(req.user);
     const assignee = await db.getUserById(parsed.data.assigneeId);
-    if (!assignee || assignee.role === 'viewer') {
+    if (!assignee || userOrgId(assignee) !== orgId || assignee.role === 'viewer') {
       res.status(400).json({ error: 'Tasks can only be assigned to non-viewer team members' });
       return;
     }
@@ -2015,30 +2341,36 @@ export function createServerApp(options: ServerOptions = {}) {
       nextSeq: project.nextSeq + 1,
       tasks: [newTask, ...project.tasks.map((t) => (t.columnId === newTask.columnId ? { ...t, position: t.position + 1 } : t))],
     };
-    const outcome = evaluateAutomations(withTask, { trigger: 'task_created', taskId: newTask.id, actorId: req.user!.id }, await db.getUsers());
+    const outcome = evaluateAutomations(withTask, { trigger: 'task_created', taskId: newTask.id, actorId: req.user!.id }, await db.getUsers(orgId));
     const saved = await saveProjectWithLock(req, res, outcome.project);
     if (!saved) return;
-    await dispatchAutomationSideEffects(saved, outcome, req.user!.id);
+    await dispatchAutomationSideEffects(saved, outcome, req.user!.id, orgId);
 
     if (parsed.data.assigneeId !== req.user!.id) {
-      await db.addNotification({
-        userId: parsed.data.assigneeId,
-        type: 'assignment',
-        title: `Assigned ${key}`,
-        body: `${req.user!.name} assigned "${newTask.title}" to you.`,
-        projectId: project.id,
-        taskId: newTask.id,
-        targetTab: 'board',
-      });
+      await db.addNotification(
+        {
+          userId: parsed.data.assigneeId,
+          type: 'assignment',
+          title: `Assigned ${key}`,
+          body: `${req.user!.name} assigned "${newTask.title}" to you.`,
+          projectId: project.id,
+          taskId: newTask.id,
+          targetTab: 'board',
+        },
+        orgId
+      );
     }
-    await db.appendAudit({
-      userId: req.user!.id,
-      action: 'created task',
-      target: `${key}: ${newTask.title}`,
-      project: project.name,
-      projectId: project.id,
-      category: 'task',
-    });
+    await db.appendAudit(
+      {
+        userId: req.user!.id,
+        action: 'created task',
+        target: `${key}: ${newTask.title}`,
+        project: project.name,
+        projectId: project.id,
+        category: 'task',
+      },
+      orgId
+    );
     notifyWorkspaceUpdated(req.user!.id, 'task_created', project.id);
     res.status(201).json({ task: newTask, triggered: outcome.triggered, workspace: await buildSanitizedWorkspace(req.user!) });
   });
@@ -2068,9 +2400,10 @@ export function createServerApp(options: ServerOptions = {}) {
       res.status(400).json({ error: 'Due date cannot be earlier than start date' });
       return;
     }
+    const orgId = userOrgId(req.user);
     if (patch.assigneeId && patch.assigneeId !== existing.assigneeId) {
       const targetUser = await db.getUserById(patch.assigneeId);
-      if (!targetUser || targetUser.role === 'viewer') {
+      if (!targetUser || userOrgId(targetUser) !== orgId || targetUser.role === 'viewer') {
         res.status(400).json({ error: 'Cannot assign tasks to a Viewer account' });
         return;
       }
@@ -2115,10 +2448,10 @@ export function createServerApp(options: ServerOptions = {}) {
           return;
         }
       }
-      const outcome = applyTaskMoveAutomations(updatedProject, taskId, patch.columnId!, await db.getUsers());
+      const outcome = applyTaskMoveAutomations(updatedProject, taskId, patch.columnId!, await db.getUsers(orgId));
       updatedProject = outcome.project;
       triggered = outcome.triggered;
-      await dispatchAutomationSideEffects(updatedProject, outcome, req.user!.id);
+      await dispatchAutomationSideEffects(updatedProject, outcome, req.user!.id, orgId);
     }
 
     const saved = await saveProjectWithLock(req, res, updatedProject);
@@ -2179,23 +2512,27 @@ export function createServerApp(options: ServerOptions = {}) {
       }),
     };
 
+    const orgId = userOrgId(req.user);
     const outcome =
       task.columnId !== targetCol.id
-        ? applyTaskMoveAutomations(updatedProject, taskId, targetCol.id, await db.getUsers())
+        ? applyTaskMoveAutomations(updatedProject, taskId, targetCol.id, await db.getUsers(orgId))
         : { project: updatedProject, triggered: [], notifications: [], webhooks: [] };
 
     const saved = await saveProjectWithLock(req, res, outcome.project);
     if (!saved) return;
-    await dispatchAutomationSideEffects(saved, outcome, req.user!.id);
+    await dispatchAutomationSideEffects(saved, outcome, req.user!.id, orgId);
     if (task.columnId !== targetCol.id) {
-      await db.appendAudit({
-        userId: req.user!.id,
-        action: 'moved task',
-        target: `${task.key} → ${targetCol.name}`,
-        project: project.name,
-        projectId: project.id,
-        category: 'task',
-      });
+      await db.appendAudit(
+        {
+          userId: req.user!.id,
+          action: 'moved task',
+          target: `${task.key} → ${targetCol.name}`,
+          project: project.name,
+          projectId: project.id,
+          category: 'task',
+        },
+        orgId
+      );
     }
     notifyWorkspaceUpdated(req.user!.id, 'task_moved', project.id);
     res.json({ triggered: outcome.triggered, workspace: await buildSanitizedWorkspace(req.user!) });
@@ -2239,7 +2576,7 @@ export function createServerApp(options: ServerOptions = {}) {
       case 'assignee':
         if (parsed.data.value) {
           const u = await db.getUserById(parsed.data.value);
-          if (!u || u.role === 'viewer') {
+          if (!u || userOrgId(u) !== userOrgId(req.user) || u.role === 'viewer') {
             res.status(400).json({ error: 'Cannot bulk assign to a Viewer' });
             return;
           }
@@ -2272,14 +2609,17 @@ export function createServerApp(options: ServerOptions = {}) {
         .map((t) => ({ ...t, blockedBy: (t.blockedBy || []).filter((k) => k !== task.key) })),
     });
     if (!saved) return;
-    await db.appendAudit({
-      userId: req.user!.id,
-      action: 'deleted task',
-      target: `${task.key}: ${task.title}`,
-      project: project.name,
-      projectId: project.id,
-      category: 'task',
-    });
+    await db.appendAudit(
+      {
+        userId: req.user!.id,
+        action: 'deleted task',
+        target: `${task.key}: ${task.title}`,
+        project: project.name,
+        projectId: project.id,
+        category: 'task',
+      },
+      userOrgId(req.user)
+    );
     notifyWorkspaceUpdated(req.user!.id, 'task_deleted', project.id);
     res.json({ ok: true, workspace: await buildSanitizedWorkspace(req.user!) });
   });
@@ -2318,14 +2658,17 @@ export function createServerApp(options: ServerOptions = {}) {
       tasks: [cloned, ...project.tasks.map((t) => (t.columnId === cloned.columnId ? { ...t, position: t.position + 1 } : t))],
     });
     if (!saved) return;
-    await db.appendAudit({
-      userId: req.user!.id,
-      action: 'cloned task',
-      target: `${source.key} → ${cloned.key}`,
-      project: project.name,
-      projectId: project.id,
-      category: 'task',
-    });
+    await db.appendAudit(
+      {
+        userId: req.user!.id,
+        action: 'cloned task',
+        target: `${source.key} → ${cloned.key}`,
+        project: project.name,
+        projectId: project.id,
+        category: 'task',
+      },
+      userOrgId(req.user)
+    );
     notifyWorkspaceUpdated(req.user!.id, 'task_cloned', project.id);
     res.status(201).json({ task: cloned, workspace: await buildSanitizedWorkspace(req.user!) });
   });
@@ -2352,20 +2695,24 @@ export function createServerApp(options: ServerOptions = {}) {
     });
     if (!saved) return;
 
-    const allUsers = await db.getUsers();
+    const orgId = userOrgId(req.user);
+    const allUsers = await db.getUsers(orgId);
     for (const u of allUsers) {
       if (u.status !== 'active' || !userCanAccessProject(u, project.id)) continue;
       const firstName = u.name.split(' ')[0].toLowerCase();
       if (text.toLowerCase().includes(`@${firstName}`) && u.id !== req.user!.id) {
-        await db.addNotification({
-          userId: u.id,
-          type: 'mention',
-          title: `${req.user!.name} mentioned you on ${task.key}`,
-          body: text.slice(0, 140),
-          projectId: project.id,
-          taskId: task.id,
-          targetTab: 'board',
-        });
+        await db.addNotification(
+          {
+            userId: u.id,
+            type: 'mention',
+            title: `${req.user!.name} mentioned you on ${task.key}`,
+            body: text.slice(0, 140),
+            projectId: project.id,
+            taskId: task.id,
+            targetTab: 'board',
+          },
+          orgId
+        );
       }
     }
     notifyWorkspaceUpdated(req.user!.id, 'comment_created', project.id);
@@ -2399,10 +2746,11 @@ export function createServerApp(options: ServerOptions = {}) {
       ...project,
       tasks: project.tasks.map((t) => (t.id === taskId ? { ...t, timeLogs: [...t.timeLogs, log] } : t)),
     };
-    const outcome = applyBudgetAutomations(updatedProject, await db.getUsers(), 'time_logged');
+    const orgId = userOrgId(req.user);
+    const outcome = applyBudgetAutomations(updatedProject, await db.getUsers(orgId), 'time_logged');
     const saved = await saveProjectWithLock(req, res, outcome.project);
     if (!saved) return;
-    await dispatchAutomationSideEffects(saved, outcome, req.user!.id);
+    await dispatchAutomationSideEffects(saved, outcome, req.user!.id, orgId);
     notifyWorkspaceUpdated(req.user!.id, 'timelog_created', project.id);
     res.status(201).json({ timeLog: log, triggered: outcome.triggered, workspace: await buildSanitizedWorkspace(req.user!) });
   });
@@ -2461,18 +2809,21 @@ export function createServerApp(options: ServerOptions = {}) {
         uploadedBy: req.user!.id,
         uploadedAt: nowIso,
       };
-      await db.saveFileRecord({
-        id,
-        scope: 'task',
-        projectId: project.id,
-        entityId: task.id,
-        filename: req.file.originalname,
-        storedPath,
-        mimeType: checked.detectedMime,
-        size: req.file.size,
-        uploadedBy: req.user!.id,
-        uploadedAt: nowIso,
-      });
+      await db.saveFileRecord(
+        {
+          id,
+          scope: 'task',
+          projectId: project.id,
+          entityId: task.id,
+          filename: req.file.originalname,
+          storedPath,
+          mimeType: checked.detectedMime,
+          size: req.file.size,
+          uploadedBy: req.user!.id,
+          uploadedAt: nowIso,
+        },
+        userOrgId(req.user)
+      );
       const saved = await saveProjectWithLock(req, res, {
         ...project,
         tasks: project.tasks.map((t) =>
@@ -2508,11 +2859,12 @@ export function createServerApp(options: ServerOptions = {}) {
     const seq = project.nextIssueSeq || 100 + project.issues.length + 1;
     const newIssue: Issue = { id: `iss-${Date.now()}`, key: `${prefix}-${seq}`, status: 'Open', createdAt: new Date().toISOString(), ...parsed.data };
     const withIssue: Project = { ...project, nextIssueSeq: seq + 1, issues: [newIssue, ...project.issues] };
-    const outcome = applyIssueAutomations(withIssue, newIssue, await db.getUsers());
+    const orgId = userOrgId(req.user);
+    const outcome = applyIssueAutomations(withIssue, newIssue, await db.getUsers(orgId));
     const saved = await saveProjectWithLock(req, res, outcome.project);
     if (!saved) return;
-    await dispatchAutomationSideEffects(saved, outcome, req.user!.id);
-    await db.appendAudit({ userId: req.user!.id, action: 'logged issue', target: `${newIssue.key}: ${newIssue.title}`, project: project.name, projectId: project.id, category: 'issue' });
+    await dispatchAutomationSideEffects(saved, outcome, req.user!.id, orgId);
+    await db.appendAudit({ userId: req.user!.id, action: 'logged issue', target: `${newIssue.key}: ${newIssue.title}`, project: project.name, projectId: project.id, category: 'issue' }, orgId);
     notifyWorkspaceUpdated(req.user!.id, 'issue_created', project.id);
     res.status(201).json({ issue: newIssue, triggered: outcome.triggered, workspace: await buildSanitizedWorkspace(req.user!) });
   });
@@ -2583,7 +2935,7 @@ export function createServerApp(options: ServerOptions = {}) {
     };
     const saved = await saveProjectWithLock(req, res, { ...project, docs: [doc, ...project.docs] });
     if (!saved) return;
-    await db.appendAudit({ userId: req.user!.id, action: 'created doc', target: `${doc.title} (${doc.version})`, project: project.name, projectId: project.id, category: 'doc' });
+    await db.appendAudit({ userId: req.user!.id, action: 'created doc', target: `${doc.title} (${doc.version})`, project: project.name, projectId: project.id, category: 'doc' }, userOrgId(req.user));
     notifyWorkspaceUpdated(req.user!.id, 'doc_created', project.id);
     res.status(201).json({ doc, workspace: await buildSanitizedWorkspace(req.user!) });
   });
@@ -2619,7 +2971,7 @@ export function createServerApp(options: ServerOptions = {}) {
     };
     const saved = await saveProjectWithLock(req, res, { ...project, docs: project.docs.map((d) => (d.id === docId ? updatedDoc : d)) });
     if (!saved) return;
-    await db.appendAudit({ userId: req.user!.id, action: 'published doc', target: `${updatedDoc.title} (${updatedDoc.version})`, project: project.name, projectId: project.id, category: 'doc' });
+    await db.appendAudit({ userId: req.user!.id, action: 'published doc', target: `${updatedDoc.title} (${updatedDoc.version})`, project: project.name, projectId: project.id, category: 'doc' }, userOrgId(req.user));
     notifyWorkspaceUpdated(req.user!.id, 'doc_updated', project.id);
     res.json({ doc: updatedDoc, workspace: await buildSanitizedWorkspace(req.user!) });
   });
@@ -2659,7 +3011,7 @@ export function createServerApp(options: ServerOptions = {}) {
     const saved = await saveProjectWithLock(req, res, { ...project, docs: project.docs.filter((d) => d.id !== docId) });
     if (!saved) return;
     if (doc) {
-      await db.appendAudit({ userId: req.user!.id, action: 'deleted doc', target: doc.title, project: project.name, projectId: project.id, category: 'doc' });
+      await db.appendAudit({ userId: req.user!.id, action: 'deleted doc', target: doc.title, project: project.name, projectId: project.id, category: 'doc' }, userOrgId(req.user));
     }
     notifyWorkspaceUpdated(req.user!.id, 'doc_deleted', project.id);
     res.json({ ok: true, workspace: await buildSanitizedWorkspace(req.user!) });
@@ -2693,7 +3045,8 @@ export function createServerApp(options: ServerOptions = {}) {
     const saved = await saveProjectWithLock(req, res, { ...project, expenses: [newExp, ...project.expenses] });
     if (!saved) return;
 
-    const approvers = (await db.getUsers()).filter(
+    const orgId = userOrgId(req.user);
+    const approvers = (await db.getUsers(orgId)).filter(
         (u) =>
           u.status === 'active' &&
           (u.role === 'admin' || u.role === 'pm') &&
@@ -2701,17 +3054,20 @@ export function createServerApp(options: ServerOptions = {}) {
           userCanAccessProject(u, project.id)
       );
     for (const appr of approvers) {
-      await db.addNotification({
-        userId: appr.id,
-        type: 'approval',
-        title: 'Expense approval requested',
-        body: `${req.user!.name} submitted "${newExp.title}" ($${newExp.amount.toFixed(2)}) in ${project.name}.`,
-        projectId: project.id,
-        targetTab: 'budget',
-        targetEntityId: newExp.id,
-      });
+      await db.addNotification(
+        {
+          userId: appr.id,
+          type: 'approval',
+          title: 'Expense approval requested',
+          body: `${req.user!.name} submitted "${newExp.title}" ($${newExp.amount.toFixed(2)}) in ${project.name}.`,
+          projectId: project.id,
+          targetTab: 'budget',
+          targetEntityId: newExp.id,
+        },
+        orgId
+      );
     }
-    await db.appendAudit({ userId: req.user!.id, action: 'submitted expense', target: `${newExp.title} ($${newExp.amount.toFixed(2)})`, project: project.name, projectId: project.id, category: 'budget' });
+    await db.appendAudit({ userId: req.user!.id, action: 'submitted expense', target: `${newExp.title} ($${newExp.amount.toFixed(2)})`, project: project.name, projectId: project.id, category: 'budget' }, orgId);
     notifyWorkspaceUpdated(req.user!.id, 'expense_created', project.id);
     res.status(201).json({ expense: newExp, workspace: await buildSanitizedWorkspace(req.user!) });
   });
@@ -2730,7 +3086,8 @@ export function createServerApp(options: ServerOptions = {}) {
       res.status(400).json({ error: 'Invalid expense decision' });
       return;
     }
-    const otherApprovers = (await db.getUsers()).filter(
+    const orgId = userOrgId(req.user);
+    const otherApprovers = (await db.getUsers(orgId)).filter(
         (u) =>
           u.status === 'active' &&
           (u.role === 'admin' || u.role === 'pm') &&
@@ -2748,11 +3105,11 @@ export function createServerApp(options: ServerOptions = {}) {
         e.id === expId ? { ...e, status: parsed.data.status, approvedBy: req.user!.id, approvedAt: new Date().toISOString(), rejectionReason: parsed.data.rejectionReason } : e
       ),
     };
-    const outcome = parsed.data.status === 'Approved' ? applyBudgetAutomations(updated, await db.getUsers(), 'expense_approved') : { project: updated, triggered: [], notifications: [], webhooks: [] };
+    const outcome = parsed.data.status === 'Approved' ? applyBudgetAutomations(updated, await db.getUsers(orgId), 'expense_approved') : { project: updated, triggered: [], notifications: [], webhooks: [] };
     const saved = await saveProjectWithLock(req, res, outcome.project);
     if (!saved) return;
-    await dispatchAutomationSideEffects(saved, outcome, req.user!.id);
-    await db.appendAudit({ userId: req.user!.id, action: `${parsed.data.status.toLowerCase()} expense`, target: `${exp.title} ($${exp.amount.toFixed(2)})`, project: project.name, projectId: project.id, category: 'budget' });
+    await dispatchAutomationSideEffects(saved, outcome, req.user!.id, orgId);
+    await db.appendAudit({ userId: req.user!.id, action: `${parsed.data.status.toLowerCase()} expense`, target: `${exp.title} ($${exp.amount.toFixed(2)})`, project: project.name, projectId: project.id, category: 'budget' }, orgId);
     notifyWorkspaceUpdated(req.user!.id, 'expense_decided', project.id);
     res.json({ triggered: outcome.triggered, workspace: await buildSanitizedWorkspace(req.user!) });
   });
@@ -2800,22 +3157,26 @@ export function createServerApp(options: ServerOptions = {}) {
     const saved = await saveProjectWithLock(req, res, { ...project, meetings: [meeting, ...project.meetings] });
     if (!saved) return;
 
-    const usersById = new Map((await db.getUsers()).map((u) => [u.id, u]));
+    const orgId = userOrgId(req.user);
+    const usersById = new Map((await db.getUsers(orgId)).map((u) => [u.id, u]));
     for (const uid of attendeeIds) {
       if (uid === req.user!.id) continue;
       const member = usersById.get(uid);
       if (!member || member.status !== 'active' || !userCanAccessProject(member, project.id)) continue;
-      await db.addNotification({
-        userId: uid,
-        type: 'meeting',
-        title: `Invited to "${meeting.title}"`,
-        body: `${meeting.date} at ${meeting.startTime} (${meeting.timezone}) in ${project.name}.`,
-        projectId: project.id,
-        targetTab: 'meetings',
-        targetEntityId: meeting.id,
-      });
+      await db.addNotification(
+        {
+          userId: uid,
+          type: 'meeting',
+          title: `Invited to "${meeting.title}"`,
+          body: `${meeting.date} at ${meeting.startTime} (${meeting.timezone}) in ${project.name}.`,
+          projectId: project.id,
+          targetTab: 'meetings',
+          targetEntityId: meeting.id,
+        },
+        orgId
+      );
     }
-    await db.appendAudit({ userId: req.user!.id, action: 'scheduled meeting', target: meeting.title, project: project.name, projectId: project.id, category: 'meeting' });
+    await db.appendAudit({ userId: req.user!.id, action: 'scheduled meeting', target: meeting.title, project: project.name, projectId: project.id, category: 'meeting' }, orgId);
     notifyWorkspaceUpdated(req.user!.id, 'meeting_created', project.id);
     res.status(201).json({ meeting, workspace: await buildSanitizedWorkspace(req.user!) });
   });
@@ -2883,18 +3244,21 @@ export function createServerApp(options: ServerOptions = {}) {
       const id = `rec-${Date.now()}-${crypto.randomBytes(4).toString('hex')}`;
       const nowIso = new Date().toISOString();
       const storedPath = await persistUploadedFile(req.file, checked.detectedMime);
-      await db.saveFileRecord({
-        id,
-        scope: 'meeting_media',
-        projectId: project.id,
-        entityId: meetingId,
-        filename: req.file.originalname,
-        storedPath,
-        mimeType: checked.detectedMime,
-        size: req.file.size,
-        uploadedBy: req.user!.id,
-        uploadedAt: nowIso,
-      });
+      await db.saveFileRecord(
+        {
+          id,
+          scope: 'meeting_media',
+          projectId: project.id,
+          entityId: meetingId,
+          filename: req.file.originalname,
+          storedPath,
+          mimeType: checked.detectedMime,
+          size: req.file.size,
+          uploadedBy: req.user!.id,
+          uploadedAt: nowIso,
+        },
+        userOrgId(req.user)
+      );
 
       const saved = await saveProjectWithLock(req, res, {
         ...project,
@@ -3051,7 +3415,7 @@ export function createServerApp(options: ServerOptions = {}) {
     };
     const saved = await saveProjectWithLock(req, res, { ...project, repo: nextRepo });
     if (!saved) return;
-    await db.appendAudit({ userId: req.user!.id, action: 'configured repository remote', target: `${nextRepo.provider}:${nextRepo.name}`, project: project.name, projectId: project.id, category: 'repo' });
+    await db.appendAudit({ userId: req.user!.id, action: 'configured repository remote', target: `${nextRepo.provider}:${nextRepo.name}`, project: project.name, projectId: project.id, category: 'repo' }, userOrgId(req.user));
     notifyWorkspaceUpdated(req.user!.id, 'repo_configured', project.id);
     res.json({ workspace: await buildSanitizedWorkspace(req.user!) });
   });
@@ -3109,12 +3473,13 @@ export function createServerApp(options: ServerOptions = {}) {
     // Recompute honest DORA (remains null if no real deployments recorded!)
     nextRepo.dora = computeRealDora(nextRepo);
 
+    const orgId = userOrgId(req.user);
     const withMerge: Project = { ...project, repo: nextRepo };
-    const outcome = applyPRMergeAutomations(withMerge, { ...pr, status: 'Merged', mergedAt: nowIso }, await db.getUsers());
+    const outcome = applyPRMergeAutomations(withMerge, { ...pr, status: 'Merged', mergedAt: nowIso }, await db.getUsers(orgId));
     const saved = await saveProjectWithLock(req, res, outcome.project);
     if (!saved) return;
-    await dispatchAutomationSideEffects(saved, outcome, req.user!.id);
-    await db.appendAudit({ userId: req.user!.id, action: `merged PR #${pr.number}`, target: pr.title, project: project.name, projectId: project.id, category: 'repo' });
+    await dispatchAutomationSideEffects(saved, outcome, req.user!.id, orgId);
+    await db.appendAudit({ userId: req.user!.id, action: `merged PR #${pr.number}`, target: pr.title, project: project.name, projectId: project.id, category: 'repo' }, orgId);
     notifyWorkspaceUpdated(req.user!.id, 'pr_merged', project.id);
     res.json({ triggered: outcome.triggered, workspace: await buildSanitizedWorkspace(req.user!) });
   });
@@ -3315,7 +3680,7 @@ export function createServerApp(options: ServerOptions = {}) {
     };
     const saved = await saveProjectWithLock(req, res, { ...project, automations: [rule, ...project.automations] });
     if (!saved) return;
-    await db.appendAudit({ userId: req.user!.id, action: 'created automation rule', target: rule.name, project: project.name, projectId: project.id, category: 'automation' });
+    await db.appendAudit({ userId: req.user!.id, action: 'created automation rule', target: rule.name, project: project.name, projectId: project.id, category: 'automation' }, userOrgId(req.user));
     notifyWorkspaceUpdated(req.user!.id, 'automation_created', project.id);
     res.status(201).json({ rule, workspace: await buildSanitizedWorkspace(req.user!) });
   });
@@ -3370,7 +3735,7 @@ export function createServerApp(options: ServerOptions = {}) {
   });
 
   app.post('/api/v1/reminders/run', requireAuth, async (req: AuthenticatedRequest, res) => {
-    const count = await runReminderSweep(db, emailTransport);
+    const count = await runReminderSweep(db, emailTransport, userOrgId(req.user));
     res.json({ created: count, workspace: await buildSanitizedWorkspace(req.user!) });
   });
 

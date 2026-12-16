@@ -2,7 +2,7 @@ export type RoleId = 'admin' | 'pm' | 'dev' | 'viewer';
 export type PriorityId = 'urgent' | 'high' | 'medium' | 'low';
 export type HealthStatus = 'on-track' | 'at-risk' | 'off-track';
 export type ThemeMode = 'light' | 'dark';
-export type NavMode = 'today' | 'portfolio' | 'calendar' | 'mywork' | 'team' | 'project';
+export type NavMode = 'today' | 'portfolio' | 'calendar' | 'mywork' | 'team' | 'superadmin' | 'project';
 export type BoardSubView = 'kanban' | 'list';
 export type SwimlaneMode = 'none' | 'assignee' | 'priority' | 'epic';
 export type ColumnCategory = 'backlog' | 'todo' | 'in_progress' | 'review' | 'done';
@@ -89,6 +89,8 @@ export interface Permissions {
 
 export interface User {
   id: string;
+  orgId?: string;
+  isSuperAdmin?: boolean;
   name: string;
   email: string;
   role: RoleId;
@@ -103,6 +105,9 @@ export interface User {
   ptoDates: string[];
   projectIds: string[];
   notificationPrefs: NotificationPreferences;
+  createdAt?: string;
+  lastLoginAt?: string | null;
+  loginCount?: number;
 }
 
 export interface AuditEntry {
@@ -627,4 +632,77 @@ export interface ConfirmDialogState {
   confirmLabel?: string;
   variant?: 'danger' | 'primary';
   onConfirm: () => void;
+}
+
+export interface SuperAdminUserSummary {
+  id: string;
+  orgId: string;
+  orgName: string;
+  name: string;
+  email: string;
+  role: RoleId;
+  isSuperAdmin: boolean;
+  title: string;
+  status: User['status'];
+  initials: string;
+  color: string;
+  createdAt: string;
+  lastLoginAt: string | null;
+  loginCount: number;
+  activeSessionCount: number;
+  projectCount: number;
+}
+
+export interface SuperAdminOrgSummary {
+  id: string;
+  name: string;
+  createdAt: string;
+  ownerName: string;
+  ownerEmail: string;
+  memberCount: number;
+  projectCount: number;
+  taskCount: number;
+  fileCount: number;
+  storageBytes: number;
+  lastActivityAt: string | null;
+}
+
+export interface SuperAdminAuditRow {
+  id: string;
+  orgId: string;
+  orgName: string;
+  userId: string;
+  actorName: string;
+  actorEmail: string;
+  action: string;
+  target: string;
+  project: string;
+  category: AuditEntry['category'];
+  timestamp: string;
+  details?: string;
+}
+
+export interface SuperAdminOverview {
+  metrics: {
+    totalUsers: number;
+    activeUsers: number;
+    invitedUsers: number;
+    disabledUsers: number;
+    totalOrganizations: number;
+    activeSessions: number;
+    totalProjects: number;
+    totalTasks: number;
+    totalFiles: number;
+    totalStorageBytes: number;
+    signupsLast7d: number;
+    activeLogins24h: number;
+  };
+  settings: {
+    allowPublicRegistration: boolean;
+    storageEngine: 'sqlite' | 'postgres';
+    blobStorageMode: 'local' | 'blob';
+  };
+  organizations: SuperAdminOrgSummary[];
+  users: SuperAdminUserSummary[];
+  recentActivity: SuperAdminAuditRow[];
 }

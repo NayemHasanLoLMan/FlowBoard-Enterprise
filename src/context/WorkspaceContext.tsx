@@ -65,6 +65,7 @@ function parseUrlRoute(): {
   if (p === '/calendar') return { navMode: 'calendar' };
   if (p === '/my-work') return { navMode: 'mywork' };
   if (p === '/team') return { navMode: 'team' };
+  if (p === '/super-admin') return { navMode: 'superadmin' };
   const taskMatch = /^\/projects\/([^/]+)\/tasks\/([^/]+)$/.exec(p);
   if (taskMatch) {
     return { navMode: 'project', projectId: decodeURIComponent(taskMatch[1]), projectTab: 'board', taskId: decodeURIComponent(taskMatch[2]) };
@@ -113,7 +114,7 @@ interface WorkspaceContextValue {
   refreshWorkspace: () => Promise<void>;
   toggleTheme: () => Promise<void>;
   login: (email: string, password: string) => Promise<boolean>;
-  register: (payload: { name: string; email: string; password: string; title?: string }) => Promise<boolean>;
+  register: (payload: { name: string; email: string; password: string; title?: string; orgName?: string }) => Promise<boolean>;
   acceptInvite: (token: string, password: string) => Promise<boolean>;
   demoLogin: (userId: string) => Promise<void>;
   logout: () => Promise<void>;
@@ -293,7 +294,10 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
 
   const perms = useMemo(() => getPermissions(currentUser?.role ?? 'viewer'), [currentUser?.role]);
 
-  const safeNavMode: NavMode = navMode === 'team' && !perms.canViewUsers ? 'today' : navMode;
+  const safeNavMode: NavMode =
+    (navMode === 'team' && !perms.canViewUsers) || (navMode === 'superadmin' && !currentUser?.isSuperAdmin)
+      ? 'today'
+      : navMode;
   const safeProjectTab: ProjectTabId =
     (projectTab === 'budget' && !perms.canViewBudget) ||
     (projectTab === 'repo' && !perms.canViewRepo) ||
@@ -310,6 +314,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
     else if (safeNavMode === 'calendar') nextPath = '/calendar';
     else if (safeNavMode === 'mywork') nextPath = '/my-work';
     else if (safeNavMode === 'team') nextPath = '/team';
+    else if (safeNavMode === 'superadmin') nextPath = '/super-admin';
     else if (safeNavMode === 'project' && activeProjectId) {
       nextPath = activeTaskId
         ? `/projects/${encodeURIComponent(activeProjectId)}/tasks/${encodeURIComponent(activeTaskId)}`
@@ -372,13 +377,13 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
   );
 
   const register = useCallback(
-    async (payload: { name: string; email: string; password: string; title?: string }): Promise<boolean> => {
+    async (payload: { name: string; email: string; password: string; title?: string; orgName?: string }): Promise<boolean> => {
       try {
         const res = await api.register(payload);
         setCurrentUser(res.user);
         setData({ ...res.workspace, theme: getStoredTheme() });
         setNavMode('today');
-        addToast(`Welcome to FlowBoard, ${res.user.name}`, 'success');
+        addToast(`Workspace "${res.workspace.organizationName}" created. Welcome, ${res.user.name}`, 'success');
         return true;
       } catch (err) {
         addToast(err instanceof Error ? err.message : 'Registration failed', 'error');

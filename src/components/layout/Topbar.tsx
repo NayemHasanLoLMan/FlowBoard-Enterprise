@@ -126,6 +126,9 @@ export function Topbar({ onOpenMobileMenu, onOpenCommandPalette, onNewTask, isBu
         {navMode === 'team' && (
           <h1 className="text-[15px] font-medium text-slate-900 dark:text-slate-100 truncate">Team &amp; access</h1>
         )}
+        {navMode === 'superadmin' && (
+          <h1 className="text-[15px] font-medium text-slate-900 dark:text-slate-100 truncate">Platform Admin</h1>
+        )}
         {navMode === 'project' && activeProject && (
           <div className="flex items-center gap-2.5 min-w-0">
             <span className="hidden sm:inline text-xs text-slate-400">Projects</span>

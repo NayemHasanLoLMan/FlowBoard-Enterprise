@@ -10,11 +10,11 @@ import type { FlowBoardStore } from './store.js';
  * - Active sprints ending within 24 hours
  * - Upcoming meetings scheduled for today
  */
-export async function runReminderSweep(db: FlowBoardStore, emailTransport: EmailTransport): Promise<number> {
+export async function runReminderSweep(db: FlowBoardStore, emailTransport: EmailTransport, orgId?: string): Promise<number> {
   const today = relDate(0);
-  const users = await db.getUsers();
+  const users = await db.getUsers(orgId);
   const userMap = new Map(users.map((u) => [u.id, u]));
-  const projects = await db.getProjects();
+  const projects = await db.getProjects(orgId);
   let createdCount = 0;
 
   for (const p of projects) {
@@ -45,7 +45,7 @@ export async function runReminderSweep(db: FlowBoardStore, emailTransport: Email
             projectId: p.id,
             taskId: t.id,
             targetTab: 'board',
-          });
+          }, orgId);
           await db.markReminderSent(dedupeKey);
           createdCount++;
           if (assignee.notificationPrefs.email) {
@@ -65,7 +65,7 @@ export async function runReminderSweep(db: FlowBoardStore, emailTransport: Email
             projectId: p.id,
             taskId: t.id,
             targetTab: 'board',
-          });
+          }, orgId);
           await db.markReminderSent(dedupeKey);
           createdCount++;
         }
@@ -95,7 +95,7 @@ export async function runReminderSweep(db: FlowBoardStore, emailTransport: Email
               projectId: p.id,
               targetTab: 'sprints',
               targetEntityId: sp.id,
-            });
+            }, orgId);
             await db.markReminderSent(dedupeKey);
             createdCount++;
           }
@@ -126,7 +126,7 @@ export async function runReminderSweep(db: FlowBoardStore, emailTransport: Email
             projectId: p.id,
             targetTab: 'meetings',
             targetEntityId: mt.id,
-          });
+          }, orgId);
           await db.markReminderSent(dedupeKey);
           createdCount++;
         }

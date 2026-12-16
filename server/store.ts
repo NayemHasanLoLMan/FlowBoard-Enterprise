@@ -5,6 +5,7 @@ import type {
   AuditEntry,
   Project,
   RoleId,
+  SuperAdminOverview,
   ThemeMode,
   User,
   WorkspaceNotification,
@@ -58,60 +59,28 @@ export interface StoredFileRecord {
   uploadedAt: string;
 }
 
-export function buildCleanProductionSeed(admin: AdminBootstrapConfig): {
-  organizationName: string;
-  theme: ThemeMode;
-  adminPassword: string;
-  users: User[];
-  projects: Project[];
-  auditLog: AuditEntry[];
-  notifications: WorkspaceNotification[];
-} {
+export function buildStarterProject(projectId: string, adminUserId: string, orgName: string): Project {
   const now = new Date().toISOString();
-  const orgName = admin.orgName?.trim() || 'FlowBoard Enterprise';
-  const email = (admin.email || process.env.ADMIN_EMAIL || 'admin@flowboard.io').trim().toLowerCase();
-  const name = (admin.name || process.env.ADMIN_NAME || 'Workspace Admin').trim();
-  const parts = name.split(/\s+/);
-  const initials = ((parts[0]?.[0] || '') + (parts[1]?.[0] || parts[0]?.[1] || '')).toUpperCase() || 'AD';
-  const adminPassword = admin.password || DEFAULT_SEED_PASSWORD;
-
-  const adminUser: User = {
-    id: 'u-admin',
-    name,
-    email,
-    role: 'admin',
-    title: 'Workspace Administrator',
-    department: 'Administration',
-    status: 'active',
-    initials,
-    color: 'bg-indigo-600',
-    hourlyRate: 0,
-    weeklyCapacity: 40,
-    ptoDates: [],
-    projectIds: ['p1'],
-    notificationPrefs: { ...DEFAULT_NOTIFICATION_PREFS },
-  };
-
-  const starterProject: Project = {
-    id: 'p1',
+  return {
+    id: projectId,
     key: 'FB',
     name: 'Main Workspace',
-    color: '#0052CC',
+    color: '#c85225',
     currency: 'USD',
     health: 'on-track',
-    charter: 'Organize initiatives, plan sprints, and track delivery across your team.',
+    charter: `Organize initiatives, plan sprints, and track delivery across ${orgName}.`,
     totalBudget: 0,
     revision: 1,
     updatedAt: now,
     nextSeq: 1,
     nextIssueSeq: 1,
     nextReqSeq: 1,
-    columns: createDefaultColumns('p1'),
+    columns: createDefaultColumns(projectId),
     savedViews: [],
     epics: [],
     sprints: [
       {
-        id: 'sp-1',
+        id: `sp-${projectId}-1`,
         name: 'Sprint 1',
         goal: 'Initial project planning and kickoff',
         startDate: relDate(0),
@@ -129,14 +98,14 @@ export function buildCleanProductionSeed(admin: AdminBootstrapConfig): {
     issues: [],
     docs: [
       {
-        id: 'doc-welcome',
+        id: `doc-${projectId}-welcome`,
         title: 'Workspace Runbook',
         category: 'Getting Started',
-        authorId: adminUser.id,
+        authorId: adminUserId,
         updatedAt: now,
         version: 'v1.0',
         content:
-          '# Welcome to FlowBoard Enterprise\n\nUse **Team & RBAC** to invite teammates with single-use invite tokens, assign roles (`Admin`, `PM`, `Developer`, `Client Viewer`), and control project access.',
+          '# Welcome to FlowBoard Enterprise\n\nUse **Team & access** to invite teammates with one-click invite links, assign roles (`Admin`, `PM`, `Developer`, `Client Viewer`), and control project access.',
         versions: [],
       },
     ],
@@ -159,10 +128,52 @@ export function buildCleanProductionSeed(admin: AdminBootstrapConfig): {
     automations: [],
     automationLogs: [],
   };
+}
+
+export function buildCleanProductionSeed(admin: AdminBootstrapConfig): {
+  organizationName: string;
+  theme: ThemeMode;
+  adminPassword: string;
+  users: User[];
+  projects: Project[];
+  auditLog: AuditEntry[];
+  notifications: WorkspaceNotification[];
+} {
+  const now = new Date().toISOString();
+  const orgName = admin.orgName?.trim() || 'FlowBoard Enterprise';
+  const email = (admin.email || process.env.ADMIN_EMAIL || 'admin@flowboard.io').trim().toLowerCase();
+  const name = (admin.name || process.env.ADMIN_NAME || 'Workspace Admin').trim();
+  const parts = name.split(/\s+/);
+  const initials = ((parts[0]?.[0] || '') + (parts[1]?.[0] || parts[0]?.[1] || '')).toUpperCase() || 'AD';
+  const adminPassword = admin.password || DEFAULT_SEED_PASSWORD;
+
+  const adminUser: User = {
+    id: 'u-admin',
+    orgId: 'org_default',
+    isSuperAdmin: true,
+    name,
+    email,
+    role: 'admin',
+    title: 'Workspace Administrator',
+    department: 'Administration',
+    status: 'active',
+    initials,
+    color: 'bg-indigo-600',
+    hourlyRate: 0,
+    weeklyCapacity: 40,
+    ptoDates: [],
+    projectIds: ['p1'],
+    notificationPrefs: { ...DEFAULT_NOTIFICATION_PREFS },
+    createdAt: now,
+    lastLoginAt: null,
+    loginCount: 0,
+  };
+
+  const starterProject = buildStarterProject('p1', adminUser.id, orgName);
 
   return {
     organizationName: orgName,
-    theme: 'light',
+    theme: 'dark',
     adminPassword,
     users: [adminUser],
     projects: [starterProject],
@@ -190,13 +201,25 @@ export interface FlowBoardStore {
   close(): Promise<void>;
   seedFresh(preserveTheme?: ThemeMode): Promise<void>;
 
-  getOrgMeta(): Promise<{ name: string; theme: ThemeMode; schemaVersion: number }>;
-  setTheme(theme: ThemeMode): Promise<void>;
+  getOrgMeta(orgId?: string): Promise<{ name: string; theme: ThemeMode; schemaVersion: number }>;
+  setTheme(theme: ThemeMode, orgId?: string): Promise<void>;
+  getPlatformSetting(key: string): Promise<string | null>;
+  setPlatformSetting(key: string, value: string): Promise<void>;
 
-  getUsers(): Promise<User[]>;
+  createOrganizationWithAdmin(input: {
+    orgName: string;
+    name: string;
+    email: string;
+    password: string;
+    title?: string;
+  }): Promise<{ orgId: string; user: User; project: Project }>;
+
+  getUsers(orgId?: string): Promise<User[]>;
   getUserById(id: string): Promise<User | null>;
   getUserAuthByEmail(email: string): Promise<{ user: User; passwordHash: string } | null>;
   createUser(input: {
+    orgId?: string;
+    isSuperAdmin?: boolean;
     name: string;
     email: string;
     password?: string;
@@ -218,6 +241,7 @@ export interface FlowBoardStore {
         User,
         | 'name'
         | 'role'
+        | 'isSuperAdmin'
         | 'title'
         | 'department'
         | 'status'
@@ -230,6 +254,7 @@ export interface FlowBoardStore {
     >
   ): Promise<User | null>;
   deleteUser(id: string): Promise<boolean>;
+  deleteOrganization(orgId: string): Promise<boolean>;
 
   createSession(userId: string, ipAddress: string, userAgent: string): Promise<{ token: string; session: StoredSession }>;
   getUserBySessionToken(token: string): Promise<{ user: User; sessionId: string } | null>;
@@ -239,25 +264,30 @@ export interface FlowBoardStore {
   revokeOtherSessions(userId: string, keepSessionId: string): Promise<number>;
   revokeAllSessionsForUser(userId: string): Promise<void>;
 
-  getProjects(): Promise<Project[]>;
-  getProjectById(projectId: string): Promise<Project | null>;
+  getProjects(orgId?: string): Promise<Project[]>;
+  getProjectById(projectId: string, orgId?: string): Promise<Project | null>;
   getProjectWebhookSecret(projectId: string): Promise<string>;
   setProjectWebhookSecret(projectId: string, secret: string): Promise<void>;
-  saveProject(project: Project, expectedRevision?: number): Promise<Project>;
-  deleteProject(projectId: string): Promise<boolean>;
+  saveProject(project: Project, expectedRevision?: number, orgId?: string): Promise<Project>;
+  deleteProject(projectId: string, orgId?: string): Promise<boolean>;
 
-  appendAudit(entry: Omit<AuditEntry, 'id' | 'timestamp'>): Promise<AuditEntry>;
-  getAuditLogs(limit?: number): Promise<AuditEntry[]>;
+  appendAudit(entry: Omit<AuditEntry, 'id' | 'timestamp'>, orgId?: string): Promise<AuditEntry>;
+  getAuditLogs(limit?: number, orgId?: string): Promise<AuditEntry[]>;
 
-  addNotification(input: Omit<WorkspaceNotification, 'id' | 'read' | 'createdAt'>): Promise<WorkspaceNotification>;
-  getNotifications(limit?: number): Promise<WorkspaceNotification[]>;
+  addNotification(input: Omit<WorkspaceNotification, 'id' | 'read' | 'createdAt'>, orgId?: string): Promise<WorkspaceNotification>;
+  getNotifications(limit?: number, orgId?: string): Promise<WorkspaceNotification[]>;
   markNotificationRead(id: string, userId: string): Promise<boolean>;
   markAllNotificationsRead(userId: string): Promise<void>;
 
   hasSentReminder(dedupeKey: string): Promise<boolean>;
   markReminderSent(dedupeKey: string): Promise<void>;
 
-  saveFileRecord(rec: StoredFileRecord): Promise<void>;
-  getFileRecordById(id: string): Promise<StoredFileRecord | null>;
+  saveFileRecord(rec: StoredFileRecord, orgId?: string): Promise<void>;
+  getFileRecordById(id: string, orgId?: string): Promise<StoredFileRecord | null>;
   deleteFileRecord(id: string): Promise<void>;
+
+  getSuperAdminOverview(
+    blobStorageMode: 'local' | 'blob',
+    defaultPublicRegistration: boolean
+  ): Promise<SuperAdminOverview>;
 }

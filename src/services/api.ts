@@ -18,6 +18,7 @@ import type {
   RequirementType,
   RoleId,
   SavedBoardView,
+  SuperAdminOverview,
   SwimlaneMode,
   Task,
   ThemeMode,
@@ -117,7 +118,7 @@ export const api = {
   me: () => request<AuthResponse>('/api/v1/auth/me'),
   login: (email: string, password: string) =>
     request<AuthResponse>('/api/v1/auth/login', { method: 'POST', body: JSON.stringify({ email, password }) }),
-  register: (payload: { name: string; email: string; password: string; title?: string }) =>
+  register: (payload: { name: string; email: string; password: string; title?: string; orgName?: string }) =>
     request<AuthResponse>('/api/v1/auth/register', { method: 'POST', body: JSON.stringify(payload) }),
   acceptInvite: (token: string, password: string) =>
     request<AuthResponse>('/api/v1/auth/accept-invite', { method: 'POST', body: JSON.stringify({ token, password }) }),
@@ -774,4 +775,46 @@ export const api = {
 
   markAllNotificationsRead: () =>
     request<{ workspace: WorkspaceData }>('/api/v1/notifications/read-all', { method: 'PATCH' }),
+
+  // Platform Super Admin
+  getSuperAdminOverview: () => request<SuperAdminOverview>('/api/v1/super-admin/overview'),
+
+  updatePlatformSettings: (payload: { allowPublicRegistration: boolean }) =>
+    request<{ overview: SuperAdminOverview }>('/api/v1/super-admin/settings', {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    }),
+
+  superAdminUpdateUser: (
+    userId: string,
+    patch: Partial<{ role: RoleId; status: User['status']; isSuperAdmin: boolean }>
+  ) =>
+    request<{ user: User; overview: SuperAdminOverview }>(
+      `/api/v1/super-admin/users/${encodeURIComponent(userId)}`,
+      { method: 'PATCH', body: JSON.stringify(patch) }
+    ),
+
+  superAdminRevokeUserSessions: (userId: string) =>
+    request<{ ok: boolean; overview: SuperAdminOverview }>(
+      `/api/v1/super-admin/users/${encodeURIComponent(userId)}/revoke-sessions`,
+      { method: 'POST' }
+    ),
+
+  superAdminResetUserPassword: (userId: string) =>
+    request<{ ok: boolean; resetToken: string; overview: SuperAdminOverview }>(
+      `/api/v1/super-admin/users/${encodeURIComponent(userId)}/reset-password`,
+      { method: 'POST' }
+    ),
+
+  superAdminDeleteUser: (userId: string) =>
+    request<{ ok: boolean; overview: SuperAdminOverview }>(
+      `/api/v1/super-admin/users/${encodeURIComponent(userId)}`,
+      { method: 'DELETE' }
+    ),
+
+  superAdminDeleteOrg: (orgId: string) =>
+    request<{ ok: boolean; overview: SuperAdminOverview }>(
+      `/api/v1/super-admin/organizations/${encodeURIComponent(orgId)}`,
+      { method: 'DELETE' }
+    ),
 };
