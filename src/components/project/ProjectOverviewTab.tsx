@@ -80,7 +80,9 @@ export function ProjectOverviewTab({
 }: ProjectOverviewTabProps) {
   const [newTitle, setNewTitle] = useState('');
   const [newDue, setNewDue] = useState(() => relDate(14));
+  const [showMilestoneForm, setShowMilestoneForm] = useState(false);
   const [showSprintForm, setShowSprintForm] = useState(false);
+  const [showDeliverableForm, setShowDeliverableForm] = useState(false);
   const [sprintName, setSprintName] = useState('');
   const [sprintGoal, setSprintGoal] = useState('');
   const [sprintStart, setSprintStart] = useState(() => relDate(0));
@@ -771,43 +773,72 @@ export function ProjectOverviewTab({
         </div>
 
         {perms.canEditTasks && (
-          <form onSubmit={handleAddMilestone} className="flex flex-wrap gap-2 pt-3 border-t border-slate-100 dark:border-slate-800">
-            <label htmlFor={mTitleId} className="sr-only">New milestone title</label>
-            <input
-              id={mTitleId}
-              required
-              value={newTitle}
-              onChange={(e) => setNewTitle(e.target.value)}
-              placeholder="Add milestone title..."
-              className="flex-1 min-w-[200px] px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs"
-            />
-            <label htmlFor={mDueId} className="sr-only">Milestone due date</label>
-            <input
-              id={mDueId}
-              type="date"
-              required
-              value={newDue}
-              onChange={(e) => setNewDue(e.target.value)}
-              className="px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs"
-            />
+          <div className="pt-2 border-t border-slate-100 dark:border-slate-800 space-y-3">
             <button
-              type="submit"
-              className="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold"
+              type="button"
+              aria-expanded={showMilestoneForm}
+              onClick={() => setShowMilestoneForm((v) => !v)}
+              className="fb-btn-glass !h-9 !px-3.5 !text-xs"
             >
-              Add Milestone
+              <Plus className="w-3.5 h-3.5 text-indigo-400" aria-hidden="true" />
+              {showMilestoneForm ? 'Hide milestone form' : 'Add milestone'}
             </button>
-          </form>
+            <div className="fb-collapse" data-open={showMilestoneForm}>
+              <div className="fb-collapse-inner">
+                <form
+                  onSubmit={(e) => {
+                    handleAddMilestone(e);
+                    setShowMilestoneForm(false);
+                  }}
+                  className="flex flex-wrap gap-2 pt-1"
+                >
+                  <label htmlFor={mTitleId} className="sr-only">New milestone title</label>
+                  <input
+                    id={mTitleId}
+                    required
+                    value={newTitle}
+                    onChange={(e) => setNewTitle(e.target.value)}
+                    placeholder="Milestone title..."
+                    className="flex-1 min-w-[200px] h-10 px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs"
+                  />
+                  <label htmlFor={mDueId} className="sr-only">Milestone due date</label>
+                  <input
+                    id={mDueId}
+                    type="date"
+                    required
+                    value={newDue}
+                    onChange={(e) => setNewDue(e.target.value)}
+                    className="h-10 px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs"
+                  />
+                  <button type="submit" className="fb-btn-primary !h-10 !px-4 !text-xs">
+                    Save milestone
+                  </button>
+                </form>
+              </div>
+            </div>
+          </div>
         )}
       </div>
 
       {/* Deliverables & Sign-Offs + Project Activity Feed */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
         <div className="lg:col-span-7 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-6 space-y-4">
-          <div className="flex items-center justify-between">
-            <h3 className="text-sm font-bold flex items-center gap-2">
+          <div className="flex items-center justify-between gap-2">
+            <h3 className="text-sm font-medium flex items-center gap-2">
               <PackageCheck className="w-4 h-4 text-indigo-500" aria-hidden="true" />
               Deliverables &amp; Approvals ({project.deliverables?.length || 0})
             </h3>
+            {perms.canEditTasks && onCreateDeliverable && (
+              <button
+                type="button"
+                aria-expanded={showDeliverableForm}
+                onClick={() => setShowDeliverableForm((v) => !v)}
+                className="fb-btn-glass !h-9 !px-3.5 !text-xs"
+              >
+                <Plus className="w-3.5 h-3.5 text-indigo-400" aria-hidden="true" />
+                {showDeliverableForm ? 'Close' : 'Add deliverable'}
+              </button>
+            )}
           </div>
 
           <div className="space-y-2.5">
@@ -904,26 +935,29 @@ export function ProjectOverviewTab({
           </div>
 
           {perms.canEditTasks && onCreateDeliverable && (
-            <form
-              onSubmit={(e) => {
-                e.preventDefault();
-                if (!delName.trim() || !delDue) return;
-                void onCreateDeliverable({
-                  name: delName.trim(),
-                  dueDate: delDue,
-                  ownerId: delOwner || undefined,
-                  requirementId: delReqId || undefined,
-                  fileId: delFileId || undefined,
-                  evidence: delEvidence.trim() || undefined,
-                }).then(() => {
-                  setDelName('');
-                  setDelEvidence('');
-                  setDelReqId('');
-                  setDelFileId('');
-                });
-              }}
-              className="pt-3 border-t border-slate-100 dark:border-slate-800 grid grid-cols-1 sm:grid-cols-12 gap-2 text-xs"
-            >
+            <div className="fb-collapse" data-open={showDeliverableForm}>
+              <div className="fb-collapse-inner">
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    if (!delName.trim() || !delDue) return;
+                    void onCreateDeliverable({
+                      name: delName.trim(),
+                      dueDate: delDue,
+                      ownerId: delOwner || undefined,
+                      requirementId: delReqId || undefined,
+                      fileId: delFileId || undefined,
+                      evidence: delEvidence.trim() || undefined,
+                    }).then(() => {
+                      setDelName('');
+                      setDelEvidence('');
+                      setDelReqId('');
+                      setDelFileId('');
+                      setShowDeliverableForm(false);
+                    });
+                  }}
+                  className="pt-3 border-t border-slate-100 dark:border-slate-800 grid grid-cols-1 sm:grid-cols-12 gap-2 text-xs"
+                >
               <input
                 required
                 aria-label="Deliverable name"
@@ -982,11 +1016,13 @@ export function ProjectOverviewTab({
               />
               <button
                 type="submit"
-                className="sm:col-span-2 px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white font-semibold"
+                className="sm:col-span-2 fb-btn-primary !h-9 !px-3 !text-xs"
               >
                 Add
               </button>
-            </form>
+                </form>
+              </div>
+            </div>
           )}
         </div>
 

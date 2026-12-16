@@ -20,7 +20,7 @@ import { ROLES } from './constants/rbac';
 import { TimerProvider, useTimer } from './context/TimerContext';
 import { WorkspaceProvider, useWorkspace } from './context/WorkspaceContext';
 import { api, ApiError } from './services/api';
-import type { BoardSubView, ProjectTabGroup, ProjectTabId } from './types';
+import type { BoardSubView, ProjectTabId } from './types';
 import { getProjectFinancials } from './utils/financials';
 import { relDate } from './utils/dates';
 import { CommandPalette } from './components/common/CommandPalette';
@@ -98,19 +98,20 @@ const TAB_LOADERS: Record<ProjectTabId, () => Promise<unknown>> = {
   automations: loadProjectAutomationsTab,
 };
 
+type SubNavGroup = 'planning' | 'delivery' | 'operations';
+
 interface TabDef {
   id: ProjectTabId;
-  group: ProjectTabGroup;
+  group: SubNavGroup;
   label: string;
   icon: React.ComponentType<{ className?: string }>;
   restricted?: boolean;
 }
 
-const GROUP_LABELS: Record<ProjectTabGroup, string> = {
-  plan: 'Plan',
-  work: 'Work',
-  knowledge: 'Knowledge',
-  control: 'Control',
+const GROUP_LABELS: Record<SubNavGroup, string> = {
+  planning: 'Planning',
+  delivery: 'Delivery',
+  operations: 'Knowledge & ops',
 };
 
 function WorkspaceApp() {
@@ -245,24 +246,24 @@ function WorkspaceApp() {
   }
 
   const allTabs: TabDef[] = [
-    { id: 'overview', group: 'plan', label: 'Summary', icon: LayoutDashboard },
-    { id: 'requirements', group: 'plan', label: 'Requirements', icon: ClipboardList },
-    { id: 'sprints', group: 'plan', label: 'Backlog', icon: Layers },
-    { id: 'board', group: 'work', label: 'Board', icon: Kanban },
-    { id: 'timeline', group: 'work', label: 'Timeline', icon: Calendar },
-    { id: 'releases', group: 'work', label: 'Releases', icon: Rocket },
-    { id: 'reports', group: 'work', label: 'Reports', icon: BarChart3 },
-    { id: 'issues', group: 'work', label: 'Issues & Risks', icon: AlertTriangle },
-    { id: 'docs', group: 'knowledge', label: 'Pages & Files', icon: FileText },
-    { id: 'meetings', group: 'knowledge', label: 'Meetings', icon: Video },
-    { id: 'resources', group: 'control', label: 'People', icon: Users },
-    { id: 'budget', group: 'control', label: 'Budget', icon: DollarSign, restricted: !perms.canViewBudget },
-    { id: 'repo', group: 'control', label: 'Code', icon: GitBranch, restricted: !perms.canViewRepo },
-    { id: 'automations', group: 'control', label: 'Automation', icon: Zap, restricted: !perms.canManageAutomations },
+    { id: 'overview', group: 'planning', label: 'Summary', icon: LayoutDashboard },
+    { id: 'timeline', group: 'planning', label: 'Timeline', icon: Calendar },
+    { id: 'sprints', group: 'planning', label: 'Backlog', icon: Layers },
+    { id: 'board', group: 'planning', label: 'Board', icon: Kanban },
+    { id: 'requirements', group: 'planning', label: 'Requirements', icon: ClipboardList },
+    { id: 'releases', group: 'delivery', label: 'Releases', icon: Rocket },
+    { id: 'reports', group: 'delivery', label: 'Reports', icon: BarChart3 },
+    { id: 'issues', group: 'delivery', label: 'Issues & risks', icon: AlertTriangle },
+    { id: 'repo', group: 'delivery', label: 'Code', icon: GitBranch, restricted: !perms.canViewRepo },
+    { id: 'docs', group: 'operations', label: 'Pages & files', icon: FileText },
+    { id: 'meetings', group: 'operations', label: 'Meetings', icon: Video },
+    { id: 'resources', group: 'operations', label: 'People', icon: Users },
+    { id: 'budget', group: 'operations', label: 'Budget', icon: DollarSign, restricted: !perms.canViewBudget },
+    { id: 'automations', group: 'operations', label: 'Automation', icon: Zap, restricted: !perms.canManageAutomations },
   ];
 
   const currentTabDef = allTabs.find((t) => t.id === projectTab) || allTabs[0];
-  const activeGroup: ProjectTabGroup = currentTabDef.group;
+  const activeGroup: SubNavGroup = currentTabDef.group;
   const subTabs = allTabs.filter((t) => t.group === activeGroup);
 
   const openTaskByKey = (taskKey: string) => {
@@ -360,8 +361,8 @@ function WorkspaceApp() {
               sidebarCollapsed ? 'flex' : 'flex lg:hidden'
             } bg-white dark:bg-slate-900 border-b border-slate-200/80 dark:border-slate-800 px-4 lg:px-6 py-2 flex-wrap items-center justify-between gap-2 shrink-0`}
           >
-            <div className="inline-flex rounded-xl bg-slate-100 dark:bg-slate-800 p-0.5">
-              {(['plan', 'work', 'knowledge', 'control'] as const).map((grp) => {
+            <div className="inline-flex rounded-xl bg-slate-100 dark:bg-slate-800/80 p-1">
+              {(['planning', 'delivery', 'operations'] as const).map((grp) => {
                 const isGrp = activeGroup === grp;
                 return (
                   <button

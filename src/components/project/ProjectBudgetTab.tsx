@@ -85,37 +85,47 @@ export function ProjectBudgetTab({
       />
       {/* Primary Financial KPIs */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 fb-stagger">
-        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5">
+        <div className="fb-glass fb-spotlight border border-slate-200/80 dark:border-white/10 rounded-2xl p-5">
           <div className="text-xs text-slate-500">Total Budget</div>
-          <div className="text-2xl font-bold mt-1">{formatCurrency(project.totalBudget, currency)}</div>
-          <div className="text-xs text-slate-400 mt-1">EAC Forecast: {formatCurrency(financials.eac, currency)}</div>
+          <div className="text-2xl font-medium tabular-nums mt-1.5">{formatCurrency(project.totalBudget, currency)}</div>
+          <div
+            title="Estimate at Completion — projected total project cost based on current burn efficiency"
+            className="text-xs text-slate-400 mt-1.5 cursor-help"
+          >
+            EAC Forecast: {formatCurrency(financials.eac, currency)}
+          </div>
         </div>
-        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5">
+        <div className="fb-glass fb-spotlight border border-slate-200/80 dark:border-white/10 rounded-2xl p-5">
           <div className="text-xs text-slate-500">Actual Spend (AC)</div>
-          <div className="text-2xl font-bold mt-1 text-indigo-600 dark:text-indigo-400">
+          <div className="text-2xl font-medium tabular-nums mt-1.5 text-indigo-600 dark:text-indigo-400">
             {formatCurrency(financials.actualSpend, currency, true)}
           </div>
-          <div className="text-xs text-slate-400 mt-1">
+          <div className="text-xs text-slate-400 mt-1.5">
             Labor {formatCurrency(financials.laborSpend, currency)} + Exp {formatCurrency(financials.approvedExpenses, currency)}
           </div>
         </div>
-        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5">
+        <div className="fb-glass fb-spotlight border border-slate-200/80 dark:border-white/10 rounded-2xl p-5">
           <div className="text-xs text-slate-500">Remaining Budget</div>
-          <div className={`text-2xl font-bold mt-1 ${financials.remaining < 0 ? 'text-rose-500' : 'text-emerald-600'}`}>
+          <div className={`text-2xl font-medium tabular-nums mt-1.5 ${financials.remaining < 0 ? 'text-rose-500' : 'text-emerald-600'}`}>
             {formatCurrency(financials.remaining, currency, true)}
           </div>
-          <div className="text-xs text-slate-400 mt-1">
+          <div className="text-xs text-slate-400 mt-1.5">
             Pending approval: {formatCurrency(financials.pendingExpenses, currency, true)}
           </div>
         </div>
-        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5">
+        <div className="fb-glass fb-spotlight border border-slate-200/80 dark:border-white/10 rounded-2xl p-5">
           <div className="text-xs text-slate-500">Utilization &amp; EVM Health</div>
-          <div className={`text-2xl font-bold mt-1 ${financials.burnRate >= 85 ? 'text-rose-500' : ''}`}>
+          <div className={`text-2xl font-medium tabular-nums mt-1.5 ${financials.burnRate >= 85 ? 'text-rose-500' : ''}`}>
             {financials.burnRate}%
           </div>
-          <div className="text-xs text-slate-400 mt-1">
-            CPI: <strong className={financials.cpi < 0.9 ? 'text-rose-500' : 'text-emerald-600'}>{financials.cpi.toFixed(2)}</strong> • SPI:{' '}
-            <strong className={financials.spi < 0.9 ? 'text-amber-500' : 'text-emerald-600'}>{financials.spi.toFixed(2)}</strong>
+          <div className="text-xs text-slate-400 mt-1.5">
+            <span title="Cost Performance Index: 1.0+ means under or on budget" className="cursor-help">
+              CPI: <strong className={financials.cpi < 0.9 ? 'text-rose-500' : 'text-emerald-600'}>{financials.cpi.toFixed(2)}</strong>
+            </span>{' '}
+            •{' '}
+            <span title="Schedule Performance Index: 1.0+ means ahead of or on schedule" className="cursor-help">
+              SPI: <strong className={financials.spi < 0.9 ? 'text-amber-500' : 'text-emerald-600'}>{financials.spi.toFixed(2)}</strong>
+            </span>
           </div>
         </div>
       </div>
@@ -150,32 +160,15 @@ export function ProjectBudgetTab({
 
       {/* Expense Ledger */}
       <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl overflow-hidden">
-        <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2">
+        <div className="px-5 py-4 border-b border-slate-200/80 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2">
           <div>
-            <h3 className="text-sm font-bold">Expense Ledger &amp; Two-Step Approvals</h3>
+            <h3 className="text-sm font-medium text-slate-900 dark:text-slate-100">Expense Ledger &amp; Two-Step Approvals</h3>
             <p className="text-[11px] text-slate-400 flex items-center gap-1 mt-0.5">
               <ShieldCheck className="w-3.5 h-3.5 text-emerald-500" aria-hidden="true" />
               Separation of duties enforced server-side • CSV formula injection protected
             </p>
           </div>
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={handleExportCSV}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-medium hover:bg-slate-50 dark:hover:bg-slate-800"
-            >
-              <Download className="w-3.5 h-3.5" aria-hidden="true" /> Export CSV
-            </button>
-            {perms.canAddExpense && (
-              <button
-                type="button"
-                onClick={onAddExpense}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold"
-              >
-                <Plus className="w-3.5 h-3.5" aria-hidden="true" /> Add Expense
-              </button>
-            )}
-          </div>
+          <span className="font-mono text-xs text-slate-400 tabular-nums">{project.expenses.length} item(s)</span>
         </div>
 
         <div className="divide-y divide-slate-100 dark:divide-slate-800">

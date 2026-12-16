@@ -161,11 +161,11 @@ export function Topbar({ onOpenMobileMenu, onOpenCommandPalette, onNewTask, isBu
           type="button"
           onClick={onOpenCommandPalette}
           aria-label="Open global command palette"
-          className="fb-btn-glass !h-10 !px-3.5 !text-xs w-40 sm:w-56 !justify-between text-slate-500 dark:text-slate-300"
+          className="fb-btn-glass !h-10 !w-10 !p-0 sm:!w-56 sm:!px-3.5 !text-xs sm:!justify-between text-slate-500 dark:text-slate-300"
         >
           <span className="inline-flex items-center gap-2 truncate">
             <Search className="w-4 h-4 text-slate-400 shrink-0" strokeWidth={1.6} aria-hidden="true" />
-            <span className="truncate">Search</span>
+            <span className="hidden sm:inline truncate">Search</span>
           </span>
           <kbd className="fb-keycap hidden sm:inline-flex">{isMac ? '⌘K' : 'Ctrl K'}</kbd>
         </button>

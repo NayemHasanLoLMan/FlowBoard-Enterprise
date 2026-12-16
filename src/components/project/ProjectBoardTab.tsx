@@ -373,6 +373,7 @@ export function ProjectBoardTab({
   const [savingViewName, setSavingViewName] = useState('');
   const [showSaveView, setShowSaveView] = useState(false);
   const [showFilters, setShowFilters] = useState(false);
+  const [showQuickAdd, setShowQuickAdd] = useState(false);
 
   const activeFilterCount =
     (priorityFilter !== 'all' ? 1 : 0) +
@@ -680,7 +681,7 @@ export function ProjectBoardTab({
               type="button"
               aria-expanded={showFilters}
               onClick={() => setShowFilters((v) => !v)}
-              className={`inline-flex items-center gap-1.5 h-8 px-2.5 rounded-lg text-xs font-medium border transition-colors ${
+              className={`inline-flex items-center gap-1.5 h-9 px-3 rounded-xl text-xs font-medium border transition-colors ${
                 showFilters || activeFilterCount > 0
                   ? 'bg-indigo-500/12 text-indigo-600 dark:text-indigo-300 border-indigo-500/35'
                   : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800'
@@ -694,6 +695,22 @@ export function ProjectBoardTab({
                 </span>
               )}
             </button>
+
+            {perms.canEditTasks && onQuickCreateTask && nonViewers.length > 0 && (
+              <button
+                type="button"
+                aria-expanded={showQuickAdd}
+                onClick={() => setShowQuickAdd((v) => !v)}
+                className={`inline-flex items-center gap-1.5 h-9 px-3 rounded-xl text-xs font-medium border transition-colors ${
+                  showQuickAdd
+                    ? 'bg-indigo-500/12 text-indigo-600 dark:text-indigo-300 border-indigo-500/35'
+                    : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800'
+                }`}
+              >
+                <Plus className="w-3.5 h-3.5" strokeWidth={1.8} aria-hidden="true" />
+                <span>Quick add</span>
+              </button>
+            )}
 
             {hasActiveFilters && (
               <button
@@ -777,45 +794,49 @@ export function ProjectBoardTab({
         </div>
       </div>
 
-      {/* Inline Quick Task Creation Bar (Title -> Assignee -> Deadline -> Save) */}
+      {/* Collapsible Inline Quick Task Creation Bar (reclaims 56px vertical board space when closed) */}
       {perms.canEditTasks && onQuickCreateTask && nonViewers.length > 0 && (
-        <form
-          onSubmit={(e) => void handleQuickAdd(e)}
-          className="px-4 lg:px-6 py-2 bg-slate-50/80 dark:bg-slate-900/50 border-b border-slate-200/70 dark:border-slate-800 flex flex-wrap items-center gap-2 text-xs shrink-0"
-        >
-          <Plus className="w-3.5 h-3.5 text-indigo-500 shrink-0" aria-hidden="true" />
-          <input
-            aria-label="Quick add task title"
-            value={quickTitle}
-            onChange={(e) => setQuickTitle(e.target.value)}
-            placeholder="Quick add task — type title and press Enter..."
-            className="flex-1 min-w-[200px] px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs focus:outline-none focus:ring-2 focus:ring-indigo-500"
-          />
-          <select
-            aria-label="Quick task assignee"
-            value={quickAssignee || nonViewers[0]?.id || ''}
-            onChange={(e) => setQuickAssignee(e.target.value)}
-            className="px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs"
-          >
-            {nonViewers.map((u) => (
-              <option key={u.id} value={u.id}>{u.name}</option>
-            ))}
-          </select>
-          <input
-            type="date"
-            aria-label="Quick task due date"
-            value={quickDue}
-            onChange={(e) => setQuickDue(e.target.value)}
-            className="px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs"
-          />
-          <button
-            type="submit"
-            disabled={!quickTitle.trim() || quickSaving}
-            className="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white font-semibold"
-          >
-            {quickSaving ? 'Adding...' : 'Quick Add'}
-          </button>
-        </form>
+        <div className="fb-collapse shrink-0" data-open={showQuickAdd}>
+          <div className="fb-collapse-inner">
+            <form
+              onSubmit={(e) => void handleQuickAdd(e)}
+              className="px-4 lg:px-6 py-2.5 bg-slate-50/80 dark:bg-slate-900/60 border-b border-slate-200/70 dark:border-slate-800 flex flex-wrap items-center gap-2 text-xs"
+            >
+              <Plus className="w-4 h-4 text-indigo-500 shrink-0" aria-hidden="true" />
+              <input
+                aria-label="Quick add task title"
+                value={quickTitle}
+                onChange={(e) => setQuickTitle(e.target.value)}
+                placeholder="Quick add task — type title and press Enter..."
+                className="flex-1 min-w-[200px] h-9 px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs focus:outline-none focus:ring-2 focus:ring-indigo-500"
+              />
+              <select
+                aria-label="Quick task assignee"
+                value={quickAssignee || nonViewers[0]?.id || ''}
+                onChange={(e) => setQuickAssignee(e.target.value)}
+                className="h-9 px-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs"
+              >
+                {nonViewers.map((u) => (
+                  <option key={u.id} value={u.id}>{u.name}</option>
+                ))}
+              </select>
+              <input
+                type="date"
+                aria-label="Quick task due date"
+                value={quickDue}
+                onChange={(e) => setQuickDue(e.target.value)}
+                className="h-9 px-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs"
+              />
+              <button
+                type="submit"
+                disabled={!quickTitle.trim() || quickSaving}
+                className="fb-btn-primary !h-9 !px-4 !text-xs"
+              >
+                {quickSaving ? 'Adding...' : 'Quick Add'}
+              </button>
+            </form>
+          </div>
+        </div>
       )}
 
       {/* Bulk Action Bar */}

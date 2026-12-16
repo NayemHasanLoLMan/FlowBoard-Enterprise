@@ -55,6 +55,7 @@
 }
 
 :root {
+  color-scheme: light;
   --fb-ease-out: cubic-bezier(0.22, 1, 0.36, 1);
   --fb-ease-spring: cubic-bezier(0.34, 1.35, 0.64, 1);
   --fb-ease: cubic-bezier(0.25, 1, 0.5, 1);
@@ -73,6 +74,7 @@
 }
 
 .dark {
+  color-scheme: dark;
   --fb-bg: #111110;
   --fb-surface: #181716;
   --fb-raised: #22211f;
@@ -117,6 +119,11 @@
   select,
   textarea {
     transition-timing-function: var(--fb-ease-out);
+  }
+
+  .dark select option {
+    background-color: #191817;
+    color: #efebe4;
   }
 }
 

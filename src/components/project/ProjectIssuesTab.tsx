@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react';
 import { AlertTriangle, Plus, Search, ShieldAlert, Trash2 } from 'lucide-react';
 import type { Issue, IssueSeverity, IssueStatus, IssueType, Permissions, Project, User } from '../../types';
 import { formatRelativeTime } from '../../utils/dates';
-import { PageHeader } from '../common/UIPrimitives';
+import { EmptyState, PageHeader } from '../common/UIPrimitives';
 
 interface ProjectIssuesTabProps {
   project: Project;
@@ -62,13 +62,13 @@ export function ProjectIssuesTab({
         title={`Issues & risks (${project.issues.length})`}
         subtitle="Track bugs, delivery risks, security findings, and blockers with likelihood × impact scoring"
         actions={
-          perms.canEditTasks ? (
+          perms.canManageIssues ? (
             <button
               type="button"
               onClick={onNewIssue}
               className="fb-btn-primary"
             >
-              <Plus className="w-3.5 h-3.5" aria-hidden="true" /> Log issue / risk
+              <Plus className="w-4 h-4" aria-hidden="true" /> Log issue / risk
             </button>
           ) : undefined
         }
@@ -107,7 +107,7 @@ export function ProjectIssuesTab({
             aria-label="Filter by severity"
             value={sevFilter}
             onChange={(e) => setSevFilter(e.target.value as 'All' | IssueSeverity)}
-            className="text-xs px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
+            className="text-xs h-9 px-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
           >
             <option value="All">All Severities</option>
             <option value="critical">Critical</option>
@@ -115,21 +115,19 @@ export function ProjectIssuesTab({
             <option value="medium">Medium</option>
             <option value="low">Low</option>
           </select>
-          {perms.canManageIssues && (
-            <button
-              type="button"
-              onClick={onNewIssue}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold"
-            >
-              <Plus className="w-3.5 h-3.5" aria-hidden="true" /> Report Issue / Risk
-            </button>
-          )}
         </div>
       </div>
 
       <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl overflow-hidden">
         {filtered.length === 0 ? (
-          <div className="p-10 text-center text-xs text-slate-400">No matching issues or RAID risks in this project.</div>
+          <div className="p-6">
+            <EmptyState
+              compact
+              illustration="general"
+              title="No matching issues or risks"
+              description="Adjust your filters or log a new bug, delivery risk, or blocker from the button above."
+            />
+          </div>
         ) : (
           <div className="divide-y divide-slate-100 dark:divide-slate-800">
             {filtered.map((i: Issue) => {

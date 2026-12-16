@@ -49,6 +49,7 @@ export function NewTaskModal({ project, users, defaultCol, onClose, onCreate }: 
   const [dueDate, setDueDate] = useState(relDate(7));
   const [storyPoints, setStoryPoints] = useState(3);
   const [tagsText, setTagsText] = useState('');
+  const [showMore, setShowMore] = useState(false);
   const [error, setError] = useState('');
 
   const ids = {
@@ -98,38 +99,38 @@ export function NewTaskModal({ project, users, defaultCol, onClose, onCreate }: 
 
   return (
     <ModalShell title={`Create Task in ${project.name}`} onClose={onClose}>
-      <form onSubmit={handleSubmit} className="space-y-3">
-        {error && <div className="p-2.5 rounded-lg bg-rose-50 dark:bg-rose-500/10 text-rose-600 text-xs font-medium">{error}</div>}
+      <form onSubmit={handleSubmit} className="space-y-4">
+        {error && <div className="p-3 rounded-xl bg-rose-500/12 border border-rose-500/25 text-rose-500 text-xs font-medium">{error}</div>}
         <div>
-          <label htmlFor={ids.title} className="block text-[11px] font-semibold text-slate-500 mb-1">Title</label>
+          <label htmlFor={ids.title} className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1.5">Title</label>
           <input
             id={ids.title}
             required
             value={title}
             onChange={(e) => setTitle(e.target.value)}
             placeholder="e.g. Implement OAuth token refresh"
-            className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs"
+            className="w-full h-11 px-3.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-sm"
           />
         </div>
         <div>
-          <label htmlFor={ids.desc} className="block text-[11px] font-semibold text-slate-500 mb-1">Description</label>
+          <label htmlFor={ids.desc} className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1.5">Description</label>
           <textarea
             id={ids.desc}
             value={description}
             onChange={(e) => setDescription(e.target.value)}
             rows={2}
-            placeholder="Acceptance criteria & technical details..."
-            className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs"
+            placeholder="Acceptance criteria or key context (optional)..."
+            className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-sm"
           />
         </div>
         <div className="grid grid-cols-2 gap-3">
           <div>
-            <label htmlFor={ids.col} className="block text-[11px] font-semibold text-slate-500 mb-1">Column</label>
+            <label htmlFor={ids.col} className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1.5">Status</label>
             <select
               id={ids.col}
               value={columnId}
               onChange={(e) => setColumnId(e.target.value)}
-              className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs"
+              className="w-full h-10 px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-xs"
             >
               {project.columns.map((c) => (
                 <option key={c.id} value={c.id}>{c.name}</option>
@@ -137,26 +138,12 @@ export function NewTaskModal({ project, users, defaultCol, onClose, onCreate }: 
             </select>
           </div>
           <div>
-            <label htmlFor={ids.type} className="block text-[11px] font-semibold text-slate-500 mb-1">Work Item Type</label>
-            <select
-              id={ids.type}
-              value={issueType}
-              onChange={(e) => setIssueType(e.target.value as TaskIssueType)}
-              className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs"
-            >
-              <option value="task">Task</option>
-              <option value="story">User Story</option>
-              <option value="bug">Bug</option>
-              <option value="epic">Epic</option>
-            </select>
-          </div>
-          <div>
-            <label htmlFor={ids.priority} className="block text-[11px] font-semibold text-slate-500 mb-1">Priority</label>
+            <label htmlFor={ids.priority} className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1.5">Priority</label>
             <select
               id={ids.priority}
               value={priority}
               onChange={(e) => setPriority(e.target.value as PriorityId)}
-              className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs"
+              className="w-full h-10 px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-xs"
             >
               <option value="urgent">Urgent</option>
               <option value="high">High</option>
@@ -165,12 +152,12 @@ export function NewTaskModal({ project, users, defaultCol, onClose, onCreate }: 
             </select>
           </div>
           <div>
-            <label htmlFor={ids.assignee} className="block text-[11px] font-semibold text-slate-500 mb-1">Assignee</label>
+            <label htmlFor={ids.assignee} className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1.5">Assignee</label>
             <select
               id={ids.assignee}
               value={assigneeId}
               onChange={(e) => setAssigneeId(e.target.value)}
-              className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs"
+              className="w-full h-10 px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-xs"
             >
               {assignableUsers.map((u) => (
                 <option key={u.id} value={u.id}>{u.name}</option>
@@ -178,83 +165,116 @@ export function NewTaskModal({ project, users, defaultCol, onClose, onCreate }: 
             </select>
           </div>
           <div>
-            <label htmlFor={ids.start} className="block text-[11px] font-semibold text-slate-500 mb-1">Start Date</label>
-            <input
-              id={ids.start}
-              type="date"
-              required
-              value={startDate}
-              onChange={(e) => setStartDate(e.target.value)}
-              className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs"
-            />
-          </div>
-          <div>
-            <label htmlFor={ids.due} className="block text-[11px] font-semibold text-slate-500 mb-1">Due Date</label>
+            <label htmlFor={ids.due} className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1.5">Due Date</label>
             <input
               id={ids.due}
               type="date"
               required
               value={dueDate}
               onChange={(e) => setDueDate(e.target.value)}
-              className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs"
-            />
-          </div>
-          <div>
-            <label htmlFor={ids.sprint} className="block text-[11px] font-semibold text-slate-500 mb-1">Sprint</label>
-            <select
-              id={ids.sprint}
-              value={sprintId}
-              onChange={(e) => setSprintId(e.target.value)}
-              className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs"
-            >
-              <option value="">Backlog (No Sprint)</option>
-              {project.sprints.map((s) => (
-                <option key={s.id} value={s.id}>{s.name}</option>
-              ))}
-            </select>
-          </div>
-          <div>
-            <label htmlFor={ids.epic} className="block text-[11px] font-semibold text-slate-500 mb-1">Epic</label>
-            <select
-              id={ids.epic}
-              value={epicId}
-              onChange={(e) => setEpicId(e.target.value)}
-              className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs"
-            >
-              <option value="">No Epic</option>
-              {project.epics.map((ep) => (
-                <option key={ep.id} value={ep.id}>{ep.name}</option>
-              ))}
-            </select>
-          </div>
-          <div>
-            <label htmlFor={ids.points} className="block text-[11px] font-semibold text-slate-500 mb-1">Story Points</label>
-            <input
-              id={ids.points}
-              type="number"
-              min={0}
-              max={100}
-              value={storyPoints}
-              onChange={(e) => setStoryPoints(Math.max(0, Number(e.target.value) || 0))}
-              className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs"
-            />
-          </div>
-          <div>
-            <label htmlFor={ids.tags} className="block text-[11px] font-semibold text-slate-500 mb-1">Tags (comma-separated)</label>
-            <input
-              id={ids.tags}
-              value={tagsText}
-              onChange={(e) => setTagsText(e.target.value)}
-              placeholder="Backend, Security"
-              className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs"
+              className="w-full h-10 px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-xs"
             />
           </div>
         </div>
-        <div className="flex justify-end gap-2 pt-2">
-          <button type="button" onClick={onClose} className="px-4 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700">
+
+        {/* Progressive Disclosure: Optional Agile & Metadata Fields */}
+        <div className="pt-1">
+          <button
+            type="button"
+            aria-expanded={showMore}
+            onClick={() => setShowMore((v) => !v)}
+            className="text-xs font-medium text-indigo-600 dark:text-indigo-400 hover:underline"
+          >
+            {showMore ? 'Hide additional details' : '+ More options (sprint, epic, type, points, tags)'}
+          </button>
+          <div className="fb-collapse" data-open={showMore}>
+            <div className="fb-collapse-inner">
+              <div className="grid grid-cols-2 gap-3 pt-3">
+                <div>
+                  <label htmlFor={ids.type} className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1.5">Work Item Type</label>
+                  <select
+                    id={ids.type}
+                    value={issueType}
+                    onChange={(e) => setIssueType(e.target.value as TaskIssueType)}
+                    className="w-full h-10 px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-xs"
+                  >
+                    <option value="task">Task</option>
+                    <option value="story">User Story</option>
+                    <option value="bug">Bug</option>
+                    <option value="epic">Epic</option>
+                  </select>
+                </div>
+                <div>
+                  <label htmlFor={ids.start} className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1.5">Start Date</label>
+                  <input
+                    id={ids.start}
+                    type="date"
+                    required
+                    value={startDate}
+                    onChange={(e) => setStartDate(e.target.value)}
+                    className="w-full h-10 px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-xs"
+                  />
+                </div>
+                <div>
+                  <label htmlFor={ids.sprint} className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1.5">Sprint</label>
+                  <select
+                    id={ids.sprint}
+                    value={sprintId}
+                    onChange={(e) => setSprintId(e.target.value)}
+                    className="w-full h-10 px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-xs"
+                  >
+                    <option value="">Backlog (No Sprint)</option>
+                    {project.sprints.map((s) => (
+                      <option key={s.id} value={s.id}>{s.name}</option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label htmlFor={ids.epic} className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1.5">Epic</label>
+                  <select
+                    id={ids.epic}
+                    value={epicId}
+                    onChange={(e) => setEpicId(e.target.value)}
+                    className="w-full h-10 px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-xs"
+                  >
+                    <option value="">No Epic</option>
+                    {project.epics.map((ep) => (
+                      <option key={ep.id} value={ep.id}>{ep.name}</option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label htmlFor={ids.points} className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1.5">Story Points</label>
+                  <input
+                    id={ids.points}
+                    type="number"
+                    min={0}
+                    max={100}
+                    value={storyPoints}
+                    onChange={(e) => setStoryPoints(Math.max(0, Number(e.target.value) || 0))}
+                    className="w-full h-10 px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-xs"
+                  />
+                </div>
+                <div>
+                  <label htmlFor={ids.tags} className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1.5">Tags (comma-separated)</label>
+                  <input
+                    id={ids.tags}
+                    value={tagsText}
+                    onChange={(e) => setTagsText(e.target.value)}
+                    placeholder="Backend, Security"
+                    className="w-full h-10 px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-xs"
+                  />
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div className="flex justify-end gap-2.5 pt-2">
+          <button type="button" onClick={onClose} className="fb-btn-glass">
             Cancel
           </button>
-          <button type="submit" className="px-4 py-2 text-xs font-semibold rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white">
+          <button type="submit" className="fb-btn-primary">
             Create Task
           </button>
         </div>
