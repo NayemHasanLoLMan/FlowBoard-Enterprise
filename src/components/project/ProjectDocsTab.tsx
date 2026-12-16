@@ -564,7 +564,7 @@ export function ProjectDocsTab({
           {/* Sidebar List */}
           <div className="lg:col-span-4 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-4 space-y-3 h-fit">
             <div className="flex items-center justify-between">
-              <h3 className="text-xs font-bold uppercase tracking-wider text-slate-400">
+              <h3 className="text-xs font-medium text-slate-400">
                 Wiki Pages ({project.docs.length})
               </h3>
               {perms.canEditDocs && (
@@ -682,7 +682,7 @@ export function ProjectDocsTab({
                   </div>
                   {splitPreview && (
                     <div className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-950/40 overflow-y-auto max-h-[340px]">
-                      <div className="text-[10px] uppercase tracking-wider font-bold text-slate-400 mb-2">Live Preview</div>
+                      <div className="text-[10px] font-medium text-slate-400 mb-2">Live Preview</div>
                       <SafeMarkdown content={draftContent} />
                     </div>
                   )}
@@ -756,7 +756,7 @@ export function ProjectDocsTab({
 
                 {showHistory ? (
                   <div className="space-y-3">
-                    <h3 className="text-xs font-bold uppercase tracking-wider text-slate-400">Persisted Version Snapshots</h3>
+                    <h3 className="text-xs font-medium text-slate-400">Persisted Version Snapshots</h3>
                     {(!activeDoc.versions || activeDoc.versions.length === 0) ? (
                       <div className="text-xs text-slate-400 py-6">No prior versions saved yet. Edit and publish to create a snapshot.</div>
                     ) : (

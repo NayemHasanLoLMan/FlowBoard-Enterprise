@@ -148,7 +148,7 @@ export function ProjectMeetingsTab({
       {/* Left List & Scheduler */}
       <div className="lg:col-span-4 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-4 space-y-3 h-fit">
         <div className="flex items-center justify-between">
-          <h3 className="text-xs font-bold uppercase tracking-wider text-slate-400">
+          <h3 className="text-xs font-medium text-slate-400">
             Meetings ({project.meetings.length})
           </h3>
           {perms.canManageMeetings && (
@@ -513,7 +513,7 @@ export function ProjectMeetingsTab({
             <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 space-y-3">
               {activeMeeting.agenda && (
                 <div>
-                  <h4 className="text-xs font-bold uppercase tracking-wider text-slate-400 mb-1">Agenda</h4>
+                  <h4 className="text-xs font-medium text-slate-400 mb-1">Agenda</h4>
                   <p className="text-xs text-slate-700 dark:text-slate-300">{activeMeeting.agenda}</p>
                 </div>
               )}

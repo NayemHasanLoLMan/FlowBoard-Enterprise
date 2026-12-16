@@ -7,7 +7,7 @@ import {
   ClipboardCheck,
   Clock,
   ExternalLink,
-  Sparkles,
+  RefreshCw,
   Video,
 } from 'lucide-react';
 import { PRIORITY_META } from '../../constants/rbac';
@@ -38,6 +38,15 @@ export function TodayHomeView({
   onRunReminders,
 }: TodayHomeViewProps) {
   const today = useMemo(() => relDate(0), []);
+  const formattedToday = useMemo(
+    () =>
+      new Intl.DateTimeFormat('en-US', {
+        weekday: 'long',
+        month: 'long',
+        day: 'numeric',
+      }).format(new Date()),
+    []
+  );
 
   const summary = useMemo(() => {
     const myOpenTasks = projects.flatMap((p) =>
@@ -100,35 +109,68 @@ export function TodayHomeView({
   }, [projects, currentUser.id, perms, notifications, today]);
 
   return (
-    <div className="p-4 lg:p-6 max-w-7xl mx-auto space-y-6">
-      {/* Greeting Header */}
-      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 flex flex-wrap items-center justify-between gap-4">
+    <div className="p-6 lg:p-8 max-w-[1440px] mx-auto space-y-6 fb-enter">
+      {/* Contextual Date Header */}
+      <div className="flex flex-wrap items-end justify-between gap-4 pb-5 border-b border-slate-200/80 dark:border-slate-800">
         <div>
-          <h2 className="text-lg font-bold text-slate-900 dark:text-white">
-            Good day, {currentUser.name.split(' ')[0]}
+          <p className="font-mono text-xs text-slate-400 mb-1">Daily ledger</p>
+          <h2 className="font-display text-3xl font-normal tracking-[-0.02em] text-slate-900 dark:text-slate-100">
+            {formattedToday}
           </h2>
-          <p className="text-xs text-slate-500 mt-0.5">
-            {summary.overdueOrBlocked.length} overdue/blocked • {summary.dueThisWeek.length} due this week •{' '}
-            {summary.upcomingMeetings.length} upcoming meeting(s) • {summary.unread.length} unread alert(s)
-          </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
             onClick={() => void onRunReminders()}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-semibold hover:bg-slate-50 dark:hover:bg-slate-800"
+            className="inline-flex items-center gap-2 h-9 px-3.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
           >
-            <Sparkles className="w-3.5 h-3.5 text-amber-500" aria-hidden="true" />
-            Check Due Reminders
+            <RefreshCw className="w-3.5 h-3.5 text-slate-400" strokeWidth={1.5} aria-hidden="true" />
+            Check reminders
           </button>
           <button
             type="button"
             onClick={onOpenCalendar}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold"
+            className="inline-flex items-center gap-2 h-9 px-3.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 active:scale-[0.98] text-white text-xs font-medium transition-[background-color,transform]"
           >
-            <Calendar className="w-3.5 h-3.5" aria-hidden="true" />
-            Open Workspace Calendar
+            <Calendar className="w-3.5 h-3.5" strokeWidth={1.5} aria-hidden="true" />
+            Workspace calendar
           </button>
+        </div>
+      </div>
+
+      {/* Compact Tabular KPI Row */}
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+        <div className="bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 rounded-xl p-5">
+          <div className="text-xs text-slate-500 dark:text-slate-400">Overdue &amp; blocked</div>
+          <div
+            className={`text-[28px] leading-none font-medium tabular-nums mt-2.5 ${
+              summary.overdueOrBlocked.length > 0 ? 'text-rose-600 dark:text-rose-400' : 'text-slate-900 dark:text-slate-100'
+            }`}
+          >
+            {summary.overdueOrBlocked.length}
+          </div>
+          <div className="text-xs text-slate-400 mt-2">Assigned to you</div>
+        </div>
+        <div className="bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 rounded-xl p-5">
+          <div className="text-xs text-slate-500 dark:text-slate-400">Due this week</div>
+          <div className="text-[28px] leading-none font-medium tabular-nums mt-2.5 text-slate-900 dark:text-slate-100">
+            {summary.dueThisWeek.length}
+          </div>
+          <div className="text-xs text-slate-400 mt-2">Next 7 days</div>
+        </div>
+        <div className="bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 rounded-xl p-5">
+          <div className="text-xs text-slate-500 dark:text-slate-400">Active sprints</div>
+          <div className="text-[28px] leading-none font-medium tabular-nums mt-2.5 text-slate-900 dark:text-slate-100">
+            {summary.activeSprints.length}
+          </div>
+          <div className="text-xs text-slate-400 mt-2">Across {projects.length} project(s)</div>
+        </div>
+        <div className="bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 rounded-xl p-5">
+          <div className="text-xs text-slate-500 dark:text-slate-400">Unread alerts</div>
+          <div className="text-[28px] leading-none font-medium tabular-nums mt-2.5 text-slate-900 dark:text-slate-100">
+            {summary.unread.length}
+          </div>
+          <div className="text-xs text-slate-400 mt-2">{summary.upcomingMeetings.length} upcoming meetings</div>
         </div>
       </div>
 
@@ -142,24 +184,30 @@ export function TodayHomeView({
                 key={sprint.id}
                 type="button"
                 onClick={() => onNavigateProjectTab(project.id, 'board')}
-                className="text-left bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 hover:border-indigo-400 rounded-2xl p-4 transition-all"
+                className="text-left bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700 rounded-xl p-5 transition-colors"
               >
-                <div className="flex items-center justify-between gap-2 mb-1">
-                  <span className="text-xs font-bold flex items-center gap-1.5 truncate">
-                    <span className="w-2.5 h-2.5 rounded-full shrink-0" style={{ backgroundColor: project.color }} />
+                <div className="flex items-center justify-between gap-2 mb-1.5">
+                  <span className="text-sm font-medium text-slate-900 dark:text-slate-100 flex items-center gap-2 truncate">
+                    <span className="w-2 h-2 rounded-full shrink-0" style={{ backgroundColor: project.color }} />
                     {project.name} — {sprint.name}
                   </span>
-                  <span className={`text-[10px] font-semibold px-2 py-0.5 rounded-full shrink-0 ${daysLeft <= 2 ? 'bg-amber-100 text-amber-700 dark:bg-amber-500/20 dark:text-amber-300' : 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300'}`}>
+                  <span
+                    className={`font-mono text-[11px] tabular-nums shrink-0 ${
+                      daysLeft <= 2 ? 'text-amber-600 dark:text-amber-400' : 'text-slate-400'
+                    }`}
+                  >
                     {daysLeft >= 0 ? `${daysLeft}d left` : 'Past end'}
                   </span>
                 </div>
-                <div className="text-[11px] text-slate-500 truncate mb-2.5">{sprint.goal || 'Active delivery cycle'}</div>
-                <div className="flex items-center justify-between text-[11px] mb-1">
-                  <span className="text-slate-400">Sprint Progress</span>
-                  <span className="font-mono font-semibold">{donePts}/{totalPts} pts ({pct}%)</span>
+                <div className="text-xs text-slate-500 truncate mb-4">{sprint.goal || 'Active delivery cycle'}</div>
+                <div className="flex items-center justify-between text-xs mb-1.5">
+                  <span className="text-slate-400">Sprint progress</span>
+                  <span className="font-mono tabular-nums text-slate-700 dark:text-slate-300">
+                    {donePts}/{totalPts} pts ({pct}%)
+                  </span>
                 </div>
                 <div className="h-1.5 bg-slate-100 dark:bg-slate-800 rounded-full overflow-hidden">
-                  <div className="h-full rounded-full" style={{ width: `${pct}%`, backgroundColor: project.color }} />
+                  <div className="h-full rounded-full bg-indigo-600" style={{ width: `${pct}%` }} />
                 </div>
               </button>
             );
@@ -170,75 +218,83 @@ export function TodayHomeView({
       {/* Main 2-Column Daily Loop */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
         {/* Left: Tasks (Overdue/Blocked + Due This Week) */}
-        <div className="lg:col-span-7 space-y-5">
-          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5">
-            <h3 className="text-sm font-bold flex items-center gap-2 mb-3 text-rose-600 dark:text-rose-400">
-              <AlertTriangle className="w-4 h-4" aria-hidden="true" />
-              Needs Immediate Attention — Overdue &amp; Blocked ({summary.overdueOrBlocked.length})
-            </h3>
+        <div className="lg:col-span-7 space-y-6">
+          <div className="bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 rounded-xl p-5">
+            <div className="flex items-center justify-between gap-2 mb-4">
+              <h3 className="text-sm font-medium text-slate-900 dark:text-slate-100 flex items-center gap-2">
+                <AlertTriangle className="w-4 h-4 text-rose-500" strokeWidth={1.5} aria-hidden="true" />
+                Needs attention
+              </h3>
+              <span className="font-mono text-xs tabular-nums text-slate-400">{summary.overdueOrBlocked.length}</span>
+            </div>
             {summary.overdueOrBlocked.length === 0 ? (
-              <div className="text-xs text-slate-400 py-4 flex items-center gap-2">
-                <CheckCircle2 className="w-4 h-4 text-emerald-500" />
-                Zero overdue or blocked tasks assigned to you.
+              <div className="text-xs text-slate-400 py-3 flex items-center gap-2">
+                <CheckCircle2 className="w-4 h-4 text-emerald-500" strokeWidth={1.5} />
+                No overdue or blocked tasks assigned to you
               </div>
             ) : (
-              <div className="space-y-2">
+              <div className="divide-y divide-slate-100 dark:divide-slate-800">
                 {summary.overdueOrBlocked.map((t) => (
                   <button
                     key={t.id}
                     type="button"
                     onClick={() => onOpenTask(t.project.id, t.id)}
-                    className="w-full text-left p-3 rounded-xl bg-rose-50/40 dark:bg-rose-500/5 border border-rose-200/70 dark:border-rose-500/20 hover:border-rose-400 flex items-center justify-between gap-3"
+                    className="w-full text-left py-3 first:pt-0 last:pb-0 hover:bg-slate-50/80 dark:hover:bg-slate-800/40 -mx-2 px-2 rounded-lg flex items-center justify-between gap-3 transition-colors"
                   >
                     <div className="min-w-0">
                       <div className="flex items-center gap-2">
-                        <span className="text-[11px] font-mono text-slate-500">{t.key}</span>
-                        <span className={`text-[10px] font-semibold px-1.5 py-0.5 rounded border ${PRIORITY_META[t.priority].badge}`}>
+                        <span className="fb-ledger-stamp">{t.key}</span>
+                        <span className={`text-[11px] font-medium px-1.5 py-0.5 rounded border ${PRIORITY_META[t.priority].badge}`}>
                           {PRIORITY_META[t.priority].label}
                         </span>
                         {t.blocked && (
-                          <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-rose-600 text-white">
+                          <span className="text-[11px] font-medium px-1.5 py-0.5 rounded bg-rose-600 text-white">
                             Blocked
                           </span>
                         )}
                       </div>
-                      <div className="text-xs font-semibold mt-1 truncate">{t.title}</div>
-                      <div className="text-[11px] text-slate-400">{t.project.name}</div>
+                      <div className="text-sm font-medium text-slate-900 dark:text-slate-100 mt-1 truncate">{t.title}</div>
+                      <div className="text-xs text-slate-400">{t.project.name}</div>
                     </div>
-                    <span className="text-xs font-semibold text-rose-600 shrink-0">{formatDateShort(t.dueDate)}</span>
+                    <span className="font-mono text-xs tabular-nums text-rose-600 dark:text-rose-400 shrink-0">
+                      {formatDateShort(t.dueDate)}
+                    </span>
                   </button>
                 ))}
               </div>
             )}
           </div>
 
-          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5">
-            <h3 className="text-sm font-bold flex items-center gap-2 mb-3">
-              <Clock className="w-4 h-4 text-indigo-500" aria-hidden="true" />
-              Due This Week ({summary.dueThisWeek.length})
-            </h3>
+          <div className="bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 rounded-xl p-5">
+            <div className="flex items-center justify-between gap-2 mb-4">
+              <h3 className="text-sm font-medium text-slate-900 dark:text-slate-100 flex items-center gap-2">
+                <Clock className="w-4 h-4 text-slate-400" strokeWidth={1.5} aria-hidden="true" />
+                Due this week
+              </h3>
+              <span className="font-mono text-xs tabular-nums text-slate-400">{summary.dueThisWeek.length}</span>
+            </div>
             {summary.dueThisWeek.length === 0 ? (
-              <div className="text-xs text-slate-400 py-4">No additional tasks due in the next 7 days.</div>
+              <div className="text-xs text-slate-400 py-3">No tasks due in the next 7 days</div>
             ) : (
-              <div className="space-y-2">
+              <div className="divide-y divide-slate-100 dark:divide-slate-800">
                 {summary.dueThisWeek.map((t) => (
                   <button
                     key={t.id}
                     type="button"
                     onClick={() => onOpenTask(t.project.id, t.id)}
-                    className="w-full text-left p-3 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200/70 dark:border-slate-800 hover:border-indigo-400 flex items-center justify-between gap-3"
+                    className="w-full text-left py-3 first:pt-0 last:pb-0 hover:bg-slate-50/80 dark:hover:bg-slate-800/40 -mx-2 px-2 rounded-lg flex items-center justify-between gap-3 transition-colors"
                   >
                     <div className="min-w-0">
                       <div className="flex items-center gap-2">
-                        <span className="text-[11px] font-mono text-slate-400">{t.key}</span>
-                        <span className={`text-[10px] font-semibold px-1.5 py-0.5 rounded border ${PRIORITY_META[t.priority].badge}`}>
+                        <span className="fb-ledger-stamp">{t.key}</span>
+                        <span className={`text-[11px] font-medium px-1.5 py-0.5 rounded border ${PRIORITY_META[t.priority].badge}`}>
                           {PRIORITY_META[t.priority].label}
                         </span>
                       </div>
-                      <div className="text-xs font-semibold mt-1 truncate">{t.title}</div>
-                      <div className="text-[11px] text-slate-400">{t.project.name}</div>
+                      <div className="text-sm font-medium text-slate-900 dark:text-slate-100 mt-1 truncate">{t.title}</div>
+                      <div className="text-xs text-slate-400">{t.project.name}</div>
                     </div>
-                    <span className="text-xs font-medium text-indigo-600 dark:text-indigo-400 shrink-0">
+                    <span className="font-mono text-xs tabular-nums text-indigo-600 dark:text-indigo-400 shrink-0">
                       {t.daysLeft === 0 ? 'Today' : t.daysLeft === 1 ? 'Tomorrow' : formatDateShort(t.dueDate)}
                     </span>
                   </button>
@@ -248,30 +304,32 @@ export function TodayHomeView({
           </div>
         </div>
 
-        {/* Right: Meetings, Approvals & Unread Mentions */}
-        <div className="lg:col-span-5 space-y-5">
-          {/* Upcoming Meetings */}
-          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5">
-            <h3 className="text-sm font-bold flex items-center gap-2 mb-3">
-              <Video className="w-4 h-4 text-indigo-500" aria-hidden="true" />
-              Upcoming Meetings ({summary.upcomingMeetings.length})
-            </h3>
+        {/* Right: Meetings, Approvals & Unread Alerts */}
+        <div className="lg:col-span-5 space-y-6">
+          <div className="bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 rounded-xl p-5">
+            <div className="flex items-center justify-between gap-2 mb-4">
+              <h3 className="text-sm font-medium text-slate-900 dark:text-slate-100 flex items-center gap-2">
+                <Video className="w-4 h-4 text-slate-400" strokeWidth={1.5} aria-hidden="true" />
+                Upcoming meetings
+              </h3>
+              <span className="font-mono text-xs tabular-nums text-slate-400">{summary.upcomingMeetings.length}</span>
+            </div>
             {summary.upcomingMeetings.length === 0 ? (
-              <div className="text-xs text-slate-400 py-3">No upcoming meetings scheduled.</div>
+              <div className="text-xs text-slate-400 py-3">No upcoming meetings scheduled</div>
             ) : (
               <div className="space-y-2">
                 {summary.upcomingMeetings.map((m) => (
                   <div
                     key={m.id}
-                    className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200/70 dark:border-slate-800 flex items-center justify-between gap-2 text-xs"
+                    className="p-3 rounded-lg bg-slate-50 dark:bg-slate-800/50 border border-slate-200/70 dark:border-slate-800 flex items-center justify-between gap-2 text-xs"
                   >
                     <button
                       type="button"
                       onClick={() => onNavigateProjectTab(m.project.id, 'meetings', m.id)}
-                      className="text-left min-w-0 flex-1 hover:text-indigo-600"
+                      className="text-left min-w-0 flex-1 hover:text-indigo-600 transition-colors"
                     >
-                      <div className="font-semibold truncate">{m.title}</div>
-                      <div className="text-[11px] text-slate-400">
+                      <div className="font-medium text-slate-900 dark:text-slate-100 truncate">{m.title}</div>
+                      <div className="font-mono text-[11px] text-slate-400 mt-0.5 tabular-nums">
                         {m.date === today ? 'Today' : formatDateShort(m.date)} • {m.startTime} {m.timezone} • {m.project.name}
                       </div>
                     </button>
@@ -280,9 +338,9 @@ export function TodayHomeView({
                         href={m.meetingUrl}
                         target="_blank"
                         rel="noopener noreferrer"
-                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-semibold shrink-0"
+                        className="inline-flex items-center gap-1 h-7 px-2.5 rounded-md bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-medium shrink-0 transition-colors"
                       >
-                        Join <ExternalLink className="w-3 h-3" />
+                        Join <ExternalLink className="w-3 h-3" strokeWidth={1.5} />
                       </a>
                     )}
                   </div>
@@ -291,25 +349,29 @@ export function TodayHomeView({
             )}
           </div>
 
-          {/* Pending Approvals */}
           {(summary.pendingExpenses.length > 0 || summary.pendingReqs.length > 0) && (
-            <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 space-y-2.5">
-              <h3 className="text-sm font-bold flex items-center gap-2">
-                <ClipboardCheck className="w-4 h-4 text-amber-500" aria-hidden="true" />
-                Pending Your Review ({summary.pendingExpenses.length + summary.pendingReqs.length})
-              </h3>
+            <div className="bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 rounded-xl p-5 space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <h3 className="text-sm font-medium text-slate-900 dark:text-slate-100 flex items-center gap-2">
+                  <ClipboardCheck className="w-4 h-4 text-slate-400" strokeWidth={1.5} aria-hidden="true" />
+                  Pending review
+                </h3>
+                <span className="font-mono text-xs tabular-nums text-slate-400">
+                  {summary.pendingExpenses.length + summary.pendingReqs.length}
+                </span>
+              </div>
               {summary.pendingExpenses.map((e) => (
                 <button
                   key={e.id}
                   type="button"
                   onClick={() => onNavigateProjectTab(e.project.id, 'budget', e.id)}
-                  className="w-full text-left p-2.5 rounded-xl bg-amber-50/50 dark:bg-amber-500/10 border border-amber-200 dark:border-amber-500/30 flex items-center justify-between text-xs hover:border-amber-400"
+                  className="w-full text-left p-3 rounded-lg bg-slate-50 dark:bg-slate-800/50 border border-slate-200/80 dark:border-slate-800 flex items-center justify-between text-xs hover:border-slate-300 dark:hover:border-slate-700 transition-colors"
                 >
                   <div className="min-w-0">
-                    <div className="font-semibold truncate">Expense: {e.title}</div>
-                    <div className="text-[11px] text-slate-500">{e.project.name}</div>
+                    <div className="font-medium text-slate-900 dark:text-slate-100 truncate">Expense: {e.title}</div>
+                    <div className="text-[11px] text-slate-400 mt-0.5">{e.project.name}</div>
                   </div>
-                  <span className="font-mono font-bold text-amber-700 dark:text-amber-300 shrink-0">
+                  <span className="font-mono font-medium tabular-nums text-amber-700 dark:text-amber-300 shrink-0">
                     {formatCurrency(e.amount, e.currency || e.project.currency, true)}
                   </span>
                 </button>
@@ -319,28 +381,31 @@ export function TodayHomeView({
                   key={r.id}
                   type="button"
                   onClick={() => onNavigateProjectTab(r.project.id, 'requirements', r.id)}
-                  className="w-full text-left p-2.5 rounded-xl bg-indigo-50/50 dark:bg-indigo-500/10 border border-indigo-200 dark:border-indigo-500/30 flex items-center justify-between text-xs hover:border-indigo-400"
+                  className="w-full text-left p-3 rounded-lg bg-slate-50 dark:bg-slate-800/50 border border-slate-200/80 dark:border-slate-800 flex items-center justify-between text-xs hover:border-slate-300 dark:hover:border-slate-700 transition-colors"
                 >
                   <div className="min-w-0">
-                    <div className="font-semibold truncate">{r.key}: {r.title}</div>
-                    <div className="text-[11px] text-slate-500">{r.project.name} • Awaiting sign-off</div>
+                    <div className="font-medium text-slate-900 dark:text-slate-100 truncate">
+                      <span className="font-mono text-slate-400 mr-1.5">{r.key}</span>
+                      {r.title}
+                    </div>
+                    <div className="text-[11px] text-slate-400 mt-0.5">{r.project.name} • Awaiting sign-off</div>
                   </div>
-                  <span className="text-[10px] font-semibold px-2 py-0.5 rounded bg-indigo-600 text-white shrink-0">
-                    Review
-                  </span>
+                  <span className="text-xs font-medium text-indigo-600 dark:text-indigo-400 shrink-0">Review</span>
                 </button>
               ))}
             </div>
           )}
 
-          {/* Unread Notifications */}
-          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5">
-            <h3 className="text-sm font-bold flex items-center gap-2 mb-3">
-              <Bell className="w-4 h-4 text-indigo-500" aria-hidden="true" />
-              Unread Alerts &amp; Mentions ({summary.unread.length})
-            </h3>
+          <div className="bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 rounded-xl p-5">
+            <div className="flex items-center justify-between gap-2 mb-4">
+              <h3 className="text-sm font-medium text-slate-900 dark:text-slate-100 flex items-center gap-2">
+                <Bell className="w-4 h-4 text-slate-400" strokeWidth={1.5} aria-hidden="true" />
+                Unread alerts
+              </h3>
+              <span className="font-mono text-xs tabular-nums text-slate-400">{summary.unread.length}</span>
+            </div>
             {summary.unread.length === 0 ? (
-              <div className="text-xs text-slate-400 py-3">All caught up!</div>
+              <div className="text-xs text-slate-400 py-3">No unread alerts</div>
             ) : (
               <div className="space-y-2">
                 {summary.unread.map((n) => (
@@ -351,11 +416,11 @@ export function TodayHomeView({
                       if (n.projectId && n.taskId) onOpenTask(n.projectId, n.taskId);
                       else if (n.projectId) onNavigateProjectTab(n.projectId, n.targetTab || 'overview', n.targetEntityId);
                     }}
-                    className="w-full text-left p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200/70 dark:border-slate-800 hover:border-indigo-400 text-xs"
+                    className="w-full text-left p-3 rounded-lg bg-slate-50 dark:bg-slate-800/50 border border-slate-200/70 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700 text-xs transition-colors"
                   >
-                    <div className="font-semibold">{n.title}</div>
-                    <div className="text-[11px] text-slate-500 line-clamp-1 mt-0.5">{n.body}</div>
-                    <div className="text-[10px] text-slate-400 mt-1">{formatRelativeTime(n.createdAt)}</div>
+                    <div className="font-medium text-slate-900 dark:text-slate-100">{n.title}</div>
+                    <div className="text-xs text-slate-500 line-clamp-1 mt-0.5">{n.body}</div>
+                    <div className="font-mono text-[11px] text-slate-400 mt-1">{formatRelativeTime(n.createdAt)}</div>
                   </button>
                 ))}
               </div>

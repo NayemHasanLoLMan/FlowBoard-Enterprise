@@ -6,7 +6,6 @@ import {
   Paperclip,
   Plus,
   Search,
-  Sparkles,
   Trash2,
 } from 'lucide-react';
 import { PRIORITY_META } from '../../constants/rbac';
@@ -371,7 +370,7 @@ export function ProjectRequirementsTab({
                         onClick={() => void onCreateTaskFromReq(req.id)}
                         className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold"
                       >
-                        <Sparkles className="w-3.5 h-3.5" /> Create Task
+                        <Plus className="w-3.5 h-3.5" strokeWidth={1.5} /> Create task
                       </button>
                     )}
 

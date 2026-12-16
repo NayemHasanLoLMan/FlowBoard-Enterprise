@@ -243,7 +243,7 @@ export function ProjectOverviewTab({
 
           {perms.canEditProject && (
             <div className="shrink-0">
-              <label htmlFor={healthId} className="block text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1">
+              <label htmlFor={healthId} className="block text-[10px] font-medium text-slate-400 mb-1">
                 Project Health
               </label>
               <select
@@ -271,7 +271,7 @@ export function ProjectOverviewTab({
             </div>
             <div className="h-2 rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden">
               <div
-                className="h-full rounded-full bg-gradient-to-r from-indigo-500 to-emerald-500 transition-all"
+                className="h-full rounded-full bg-indigo-600 transition-[width]"
                 style={{ width: `${metrics.pct}%` }}
               />
             </div>

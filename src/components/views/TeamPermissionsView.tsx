@@ -139,16 +139,16 @@ export function TeamPermissionsView({
   const adminCount = users.filter((u) => u.role === 'admin' && u.status === 'active').length;
 
   return (
-    <div className="p-4 lg:p-6 max-w-6xl mx-auto space-y-6">
-      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5">
+    <div className="p-6 lg:p-8 max-w-[1440px] mx-auto space-y-6 fb-enter">
+      <div className="bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 rounded-xl p-5">
         <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
           <div>
-            <h2 className="text-base font-bold flex items-center gap-2">
-              <Shield className="w-4 h-4 text-indigo-500" aria-hidden="true" />
-              Role-Based Access Control (RBAC) Matrix
+            <h2 className="text-base font-medium text-slate-900 dark:text-slate-100 flex items-center gap-2">
+              <Shield className="w-4 h-4 text-slate-400" strokeWidth={1.5} aria-hidden="true" />
+              Team &amp; access control
             </h2>
             <p className="text-xs text-slate-500 mt-0.5">
-              Server-enforced roles, hourly rates, capacities, and project membership.{' '}
+              Server-enforced roles, hourly rates, capacities, and project membership{' '}
               {!canManage && '(Read-only access)'}
             </p>
           </div>
@@ -156,10 +156,10 @@ export function TeamPermissionsView({
             <button
               type="button"
               onClick={() => setShowInvite((v) => !v)}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold"
+              className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-medium transition-colors"
             >
-              <UserPlus className="w-3.5 h-3.5" aria-hidden="true" />
-              Invite Member
+              <UserPlus className="w-3.5 h-3.5" strokeWidth={1.5} aria-hidden="true" />
+              Invite member
             </button>
           )}
         </div>
@@ -279,14 +279,14 @@ export function TeamPermissionsView({
         <div className="overflow-x-auto">
           <table className="w-full text-left border-collapse">
             <thead>
-              <tr className="border-b border-slate-200 dark:border-slate-800 text-[11px] uppercase tracking-wider text-slate-400">
-                <th className="py-3 pr-4">Member</th>
-                <th className="py-3 px-4">Role</th>
-                <th className="py-3 px-4">Rate &amp; Cap</th>
+              <tr className="border-b border-slate-200 dark:border-slate-800 text-xs font-medium text-slate-400">
+                <th className="py-3 pr-4 font-medium">Member</th>
+                <th className="py-3 px-4 font-medium">Role</th>
+                <th className="py-3 px-4 font-medium">Rate &amp; capacity</th>
                 {projects.map((p) => (
-                  <th key={p.id} className="py-3 px-3 text-center">{p.key}</th>
+                  <th key={p.id} className="py-3 px-3 text-center font-mono text-[11px] font-medium">{p.key}</th>
                 ))}
-                {canManage && <th className="py-3 pl-3 text-right">Actions</th>}
+                {canManage && <th className="py-3 pl-3 text-right font-medium">Actions</th>}
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 dark:divide-slate-800 text-xs">

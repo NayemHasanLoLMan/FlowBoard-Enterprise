@@ -148,9 +148,9 @@ export function ProjectTimelineTab({
                 type="button"
                 aria-pressed={groupByEpic}
                 onClick={() => setGroupByEpic((v) => !v)}
-                className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-[3px] text-xs font-semibold border ${
+                className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md text-xs font-semibold border ${
                   groupByEpic
-                    ? 'bg-[#E9F2FF] dark:bg-[#1C2B41] text-[#0055CC] dark:text-[#579DFF] border-[#85B8FF]'
+                    ? 'bg-indigo-50 dark:bg-indigo-950/60 text-[#0055CC] dark:text-indigo-400 border-[#85B8FF]'
                     : 'border-slate-200 dark:border-slate-700 text-slate-500'
                 }`}
               >
@@ -280,7 +280,7 @@ export function ProjectTimelineTab({
               return (
                 <div key={grp.id}>
                   {grp.name && (
-                    <div className="grid grid-cols-12 border-b border-slate-200 dark:border-slate-700 bg-[#F7F8F9] dark:bg-[#1D2125]">
+                    <div className="grid grid-cols-12 border-b border-slate-200 dark:border-slate-700 bg-slate-100/80 dark:bg-slate-950">
                       <button
                         type="button"
                         onClick={() => toggleEpicCollapse(grp.id)}
@@ -297,7 +297,7 @@ export function ProjectTimelineTab({
                         )}
                         {epicGeom && (
                           <div
-                            className="absolute top-2.5 h-4 rounded-[3px] opacity-80"
+                            className="absolute top-2.5 h-4 rounded-md opacity-80"
                             style={{ left: `${epicGeom.leftPct}%`, width: `${epicGeom.widthPct}%`, backgroundColor: grp.color }}
                             title={`${grp.name}: ${formatDateShort(epicStart)} → ${formatDateShort(epicEnd)}`}
                           />
@@ -329,7 +329,7 @@ export function ProjectTimelineTab({
                                 <IssueTypeIcon type={t.issueType} className="w-3 h-3" />
                                 <span>{t.key}: {t.title}</span>
                                 {isCritical && (
-                                  <span className="text-[9px] font-bold px-1 py-0.2 rounded-[3px] bg-rose-100 text-rose-700 dark:bg-rose-500/20 dark:text-rose-300 shrink-0">
+                                  <span className="text-[9px] font-bold px-1 py-0.2 rounded-md bg-rose-100 text-rose-700 dark:bg-rose-500/20 dark:text-rose-300 shrink-0">
                                     CPM
                                   </span>
                                 )}
@@ -348,7 +348,7 @@ export function ProjectTimelineTab({
                                   onClick={() => shiftTask(t, -1)}
                                   aria-label={`Shift ${t.key} earlier by 1 day`}
                                   title="Shift -1d"
-                                  className="px-1.5 py-0.5 text-[10px] rounded-[3px] border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800"
+                                  className="px-1.5 py-0.5 text-[10px] rounded-md border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800"
                                 >
                                   ←
                                 </button>
@@ -357,7 +357,7 @@ export function ProjectTimelineTab({
                                   onClick={() => shiftTask(t, 1)}
                                   aria-label={`Shift ${t.key} later by 1 day`}
                                   title="Shift +1d"
-                                  className="px-1.5 py-0.5 text-[10px] rounded-[3px] border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800"
+                                  className="px-1.5 py-0.5 text-[10px] rounded-md border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800"
                                 >
                                   →
                                 </button>
@@ -366,7 +366,7 @@ export function ProjectTimelineTab({
                                   onClick={() => resizeTask(t, 1)}
                                   aria-label={`Extend ${t.key} duration by 1 day`}
                                   title="Extend +1d"
-                                  className="px-1.5 py-0.5 text-[10px] rounded-[3px] border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800"
+                                  className="px-1.5 py-0.5 text-[10px] rounded-md border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800"
                                 >
                                   +1d
                                 </button>
@@ -382,7 +382,7 @@ export function ProjectTimelineTab({
                               <button
                                 type="button"
                                 onClick={() => onOpenTask(t.id)}
-                                className={`absolute top-2.5 h-7 rounded-[3px] px-2 flex items-center justify-between text-[11px] font-semibold text-white shadow-xs hover:brightness-110 transition-all overflow-hidden ${
+                                className={`absolute top-2.5 h-7 rounded-md px-2 flex items-center justify-between text-[11px] font-semibold text-white shadow-xs hover:brightness-110 transition-colors overflow-hidden ${
                                   isCritical ? 'ring-2 ring-rose-400' : ''
                                 }`}
                                 style={{

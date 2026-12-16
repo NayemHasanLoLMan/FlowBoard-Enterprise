@@ -1,0 +1,58 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 900" fill="none">
+  <defs>
+    <radialGradient id="studio-light" cx="82%" cy="22%" r="65%">
+      <stop offset="0%" stop-color="#2c2a27" stop-opacity="0.72" />
+      <stop offset="55%" stop-color="#1b1a18" stop-opacity="0.35" />
+      <stop offset="100%" stop-color="#141413" stop-opacity="0" />
+    </radialGradient>
+    <pattern id="draft-grid" width="40" height="40" patternUnits="userSpaceOnUse">
+      <path d="M 40 0 L 0 0 0 40" stroke="#efebe4" stroke-opacity="0.045" stroke-width="1" />
+    </pattern>
+  </defs>
+
+  <rect width="1200" height="900" fill="#141413" />
+  <rect width="1200" height="900" fill="url(#draft-grid)" />
+  <rect width="1200" height="900" fill="url(#studio-light)" />
+
+  <!-- Architectural compass arcs and construction lines anchored on the right -->
+  <g stroke="#efebe4" stroke-opacity="0.11" stroke-width="1">
+    <circle cx="880" cy="360" r="320" />
+    <circle cx="880" cy="360" r="220" stroke-dasharray="4 6" />
+    <circle cx="880" cy="360" r="120" />
+    <line x1="480" y1="360" x2="1180" y2="360" />
+    <line x1="880" y1="20" x2="880" y2="860" />
+    <line x1="590" y1="650" x2="1170" y2="70" stroke-opacity="0.07" />
+    <line x1="650" y1="130" x2="1110" y2="590" stroke-opacity="0.07" />
+  </g>
+
+  <!-- Isometric architectural drafting plates -->
+  <g transform="translate(650 185)">
+    <rect x="0" y="0" width="380" height="240" rx="12" fill="#1b1a18" stroke="#efebe4" stroke-opacity="0.14" stroke-width="1.2" />
+    <line x1="24" y1="44" x2="356" y2="44" stroke="#efebe4" stroke-opacity="0.09" stroke-width="1" />
+    <line x1="24" y1="92" x2="356" y2="92" stroke="#efebe4" stroke-opacity="0.06" stroke-width="1" />
+    <line x1="24" y1="140" x2="356" y2="140" stroke="#efebe4" stroke-opacity="0.06" stroke-width="1" />
+    <line x1="24" y1="188" x2="356" y2="188" stroke="#efebe4" stroke-opacity="0.06" stroke-width="1" />
+
+    <!-- Schedule critical-path bars drawn like a drafting plan -->
+    <rect x="36" y="60" width="128" height="16" rx="4" fill="#2a2825" stroke="#efebe4" stroke-opacity="0.18" />
+    <rect x="132" y="108" width="156" height="16" rx="4" fill="#c85225" fill-opacity="0.9" />
+    <rect x="210" y="156" width="122" height="16" rx="4" fill="#2a2825" stroke="#efebe4" stroke-opacity="0.18" />
+    <!-- Dependency elbow connector -->
+    <path d="M 164 68 L 180 68 L 180 100 L 146 100 L 146 108" stroke="#efebe4" stroke-opacity="0.28" stroke-width="1.2" />
+    <path d="M 288 116 L 304 116 L 304 148 L 230 148 L 230 156" stroke="#c85225" stroke-opacity="0.7" stroke-width="1.2" />
+  </g>
+
+  <!-- Precision machined drafting scale ruler ticks along lower-right edge -->
+  <g transform="translate(640 500)" stroke="#efebe4" stroke-opacity="0.18" stroke-width="1">
+    <rect x="0" y="0" width="460" height="44" rx="6" fill="#181715" stroke="#efebe4" stroke-opacity="0.12" />
+    <path d="M 20 0 V 14 M 36 0 V 8 M 52 0 V 8 M 68 0 V 8 M 84 0 V 14 M 100 0 V 8 M 116 0 V 8 M 132 0 V 8 M 148 0 V 14 M 164 0 V 8 M 180 0 V 8 M 196 0 V 8 M 212 0 V 14 M 228 0 V 8 M 244 0 V 8 M 260 0 V 8 M 276 0 V 14 M 292 0 V 8 M 308 0 V 8 M 324 0 V 8 M 340 0 V 14 M 356 0 V 8 M 372 0 V 8 M 388 0 V 8 M 404 0 V 14 M 420 0 V 8 M 436 0 V 8" />
+    <!-- Single Terracotta index notch -->
+    <rect x="208" y="0" width="8" height="20" rx="1.5" fill="#c85225" stroke="none" />
+  </g>
+
+  <!-- Registration crosshair & Terracotta origin pin -->
+  <g transform="translate(880 360)">
+    <circle cx="0" cy="0" r="5" fill="#c85225" />
+    <circle cx="0" cy="0" r="14" stroke="#c85225" stroke-opacity="0.5" stroke-width="1" />
+  </g>
+</svg>

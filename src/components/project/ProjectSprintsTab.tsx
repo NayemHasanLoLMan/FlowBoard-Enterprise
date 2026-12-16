@@ -255,13 +255,13 @@ export function ProjectSprintsTab({
       {/* Jira Epic Filter Rail + Sprint Pills Bar */}
       {project.epics.length > 0 && (
         <div className="flex flex-wrap items-center gap-1.5 text-xs">
-          <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400 mr-1">Epics:</span>
+          <span className="text-[11px] font-medium text-slate-400 mr-1">Epics:</span>
           <button
             type="button"
             onClick={() => setEpicFilter('all')}
-            className={`px-2.5 py-1 rounded-[3px] font-semibold border ${
+            className={`px-2.5 py-1 rounded-md font-semibold border ${
               epicFilter === 'all'
-                ? 'bg-[#E9F2FF] dark:bg-[#1C2B41] text-[#0055CC] dark:text-[#579DFF] border-[#85B8FF]'
+                ? 'bg-indigo-50 dark:bg-indigo-950/60 text-[#0055CC] dark:text-indigo-400 border-[#85B8FF]'
                 : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300'
             }`}
           >
@@ -272,9 +272,9 @@ export function ProjectSprintsTab({
               key={ep.id}
               type="button"
               onClick={() => setEpicFilter((prev) => (prev === ep.id ? 'all' : ep.id))}
-              className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-[3px] font-semibold border ${
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md font-semibold border ${
                 epicFilter === ep.id
-                  ? 'bg-[#E9F2FF] dark:bg-[#1C2B41] text-[#0055CC] dark:text-[#579DFF] border-[#85B8FF]'
+                  ? 'bg-indigo-50 dark:bg-indigo-950/60 text-[#0055CC] dark:text-indigo-400 border-[#85B8FF]'
                   : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300'
               }`}
             >
@@ -285,9 +285,9 @@ export function ProjectSprintsTab({
           <button
             type="button"
             onClick={() => setEpicFilter((prev) => (prev === 'none' ? 'all' : 'none'))}
-            className={`px-2.5 py-1 rounded-[3px] font-medium border ${
+            className={`px-2.5 py-1 rounded-md font-medium border ${
               epicFilter === 'none'
-                ? 'bg-[#E9F2FF] dark:bg-[#1C2B41] text-[#0055CC] dark:text-[#579DFF] border-[#85B8FF]'
+                ? 'bg-indigo-50 dark:bg-indigo-950/60 text-[#0055CC] dark:text-indigo-400 border-[#85B8FF]'
                 : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-700 text-slate-500'
             }`}
           >
@@ -514,14 +514,14 @@ export function ProjectSprintsTab({
                     return (
                       <div
                         key={t.id}
-                        className="px-3 py-2 bg-white dark:bg-[#22272B] hover:bg-[#F7F8F9] dark:hover:bg-[#282E33] flex items-center justify-between gap-2 text-xs"
+                        className="px-3 py-2 bg-white dark:bg-slate-900 hover:bg-slate-100/80 dark:hover:bg-slate-800 flex items-center justify-between gap-2 text-xs"
                       >
-                        <button type="button" onClick={() => onOpenTask(t.id)} className="text-left min-w-0 flex-1 flex items-center gap-2 hover:text-[#0C66E4]">
+                        <button type="button" onClick={() => onOpenTask(t.id)} className="text-left min-w-0 flex-1 flex items-center gap-2 hover:text-indigo-600">
                           <IssueTypeIcon type={t.issueType} className="w-3 h-3" />
                           <span className="font-mono text-slate-400 shrink-0">{t.key}</span>
                           <span className="font-medium truncate">{t.title}</span>
                           {epic && (
-                            <span className="hidden sm:inline text-[9px] font-bold uppercase px-1.5 py-0.2 rounded-[3px] text-white shrink-0" style={{ backgroundColor: epic.color }}>
+                            <span className="hidden sm:inline text-[9px] font-bold uppercase px-1.5 py-0.2 rounded-md text-white shrink-0" style={{ backgroundColor: epic.color }}>
                               {epic.name}
                             </span>
                           )}
@@ -538,7 +538,7 @@ export function ProjectSprintsTab({
                               type="button"
                               onClick={() => void onAssignTaskSprint(t.id, selectedSprint.id)}
                               aria-label={`Add ${t.key} to ${selectedSprint.name}`}
-                              className="inline-flex items-center gap-1 px-2 py-1 rounded-[3px] bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-semibold"
+                              className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-semibold"
                             >
                               Add <ArrowRight className="w-3 h-3" />
                             </button>
@@ -566,9 +566,9 @@ export function ProjectSprintsTab({
                     return (
                       <div
                         key={t.id}
-                        className="px-3 py-2 bg-white dark:bg-[#22272B] hover:bg-[#F7F8F9] dark:hover:bg-[#282E33] flex items-center justify-between gap-2 text-xs"
+                        className="px-3 py-2 bg-white dark:bg-slate-900 hover:bg-slate-100/80 dark:hover:bg-slate-800 flex items-center justify-between gap-2 text-xs"
                       >
-                        <button type="button" onClick={() => onOpenTask(t.id)} className="text-left min-w-0 flex-1 flex items-center gap-2 hover:text-[#0C66E4]">
+                        <button type="button" onClick={() => onOpenTask(t.id)} className="text-left min-w-0 flex-1 flex items-center gap-2 hover:text-indigo-600">
                           <IssueTypeIcon type={t.issueType} className="w-3 h-3" />
                           <span className="font-mono text-slate-400 shrink-0">{t.key}</span>
                           <span className={`font-medium truncate ${done ? 'line-through text-slate-400' : ''}`}>
@@ -587,7 +587,7 @@ export function ProjectSprintsTab({
                               type="button"
                               onClick={() => void onAssignTaskSprint(t.id, null)}
                               aria-label={`Remove ${t.key} back to Backlog`}
-                              className="inline-flex items-center gap-1 px-2 py-1 rounded-[3px] border border-[#DCDFE4] dark:border-[#38414A] hover:bg-slate-100 dark:hover:bg-slate-800 text-[11px] font-medium"
+                              className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-[#DCDFE4] dark:border-[#38414A] hover:bg-slate-100 dark:hover:bg-slate-800 text-[11px] font-medium"
                             >
                               <ArrowLeft className="w-3 h-3" /> Backlog
                             </button>

@@ -1,7 +1,8 @@
 import React, { useId, useState } from 'react';
-import { ArrowRight, KeyRound, Layers, Lock, Shield, UserPlus } from 'lucide-react';
+import { ArrowRight, KeyRound, Lock, Shield, UserPlus } from 'lucide-react';
 import { ROLES } from '../../constants/rbac';
 import { useWorkspace } from '../../context/WorkspaceContext';
+import { FlowBoardMark } from '../common/FlowBoardMark';
 
 export function AuthScreen() {
   const { allowDemoLogin, allowPublicRegistration, demoUsers, login, register, acceptInvite, demoLogin } = useWorkspace();
@@ -38,108 +39,155 @@ export function AuthScreen() {
 
   return (
     <div className="min-h-screen w-full bg-slate-50 dark:bg-slate-950 flex flex-col lg:flex-row">
-      {/* Left Hero Panel */}
-      <div className="lg:w-1/2 bg-gradient-to-br from-slate-900 via-indigo-950 to-slate-900 text-white p-8 lg:p-16 flex flex-col justify-between relative overflow-hidden">
-        <div
-          className="absolute inset-0 opacity-20 pointer-events-none"
-          style={{ backgroundImage: 'radial-gradient(circle at 20% 20%, #6366f1 0%, transparent 50%)' }}
+      {/* Left Editorial Drafting Studio Panel */}
+      <div className="lg:w-[54%] bg-[#141413] text-[#efebe4] p-8 lg:p-14 flex flex-col justify-between relative overflow-hidden border-b lg:border-b-0 lg:border-r border-white/8">
+        {/* Bespoke studio still-life artwork blended seamlessly into #141413 canvas */}
+        <img
+          src="/assets/drafting-studio-hero.svg"
+          alt="Architectural drafting construction lines, critical-path schedule plates, and precision scale ruler"
+          fetchPriority="high"
+          className="absolute inset-0 w-full h-full object-cover object-right opacity-75 pointer-events-none select-none"
+          style={{
+            maskImage: 'linear-gradient(110deg, rgba(0,0,0,0.08) 0%, rgba(0,0,0,0.5) 48%, rgba(0,0,0,0.92) 100%)',
+            WebkitMaskImage:
+              'linear-gradient(110deg, rgba(0,0,0,0.08) 0%, rgba(0,0,0,0.5) 48%, rgba(0,0,0,0.92) 100%)',
+          }}
         />
-        <div className="relative z-10">
-          <div className="flex items-center gap-3 mb-12">
-            <div className="w-10 h-10 rounded-xl bg-indigo-500 flex items-center justify-center shadow-lg shadow-indigo-500/30">
-              <Layers className="w-6 h-6 text-white" aria-hidden="true" />
-            </div>
-            <div>
-              <div className="text-xl font-bold tracking-tight">FlowBoard Enterprise</div>
-              <div className="text-xs text-indigo-300 font-medium">Full-Lifecycle Project Management Platform</div>
+        <div
+          aria-hidden="true"
+          className="absolute inset-0 pointer-events-none"
+          style={{
+            background:
+              'linear-gradient(180deg, rgba(20,20,19,0.72) 0%, rgba(20,20,19,0.28) 45%, rgba(20,20,19,0.92) 100%)',
+          }}
+        />
+
+        {/* Brand Row */}
+        <div className="relative z-10 flex items-center justify-between">
+          <div className="flex items-center gap-3">
+            <FlowBoardMark size={30} />
+            <div className="flex items-baseline gap-2.5">
+              <span className="text-[17px] font-medium tracking-[-0.01em] text-[#efebe4]">FlowBoard</span>
+              <span className="font-mono text-[11px] text-[#847f76]">v5.0</span>
             </div>
           </div>
+          <span className="hidden sm:inline-flex items-center gap-1.5 font-mono text-[11px] text-[#a8a399]">
+            <Shield className="w-3.5 h-3.5 text-[#4cc38a]" strokeWidth={1.5} aria-hidden="true" />
+            Server RBAC &amp; Postgres
+          </span>
+        </div>
 
-          <h1 className="text-3xl lg:text-5xl font-bold leading-tight tracking-tight mb-6">
-            One unified command center for enterprise delivery.
-          </h1>
-          <p className="text-slate-300 text-base lg:text-lg max-w-lg leading-relaxed mb-10">
-            Plan roadmaps with Critical Path Gantt scheduling, run sprints, track EVM budgets, collaborate on versioned
-            docs, and automate workflows — backed by server-enforced RBAC and real-time sync.
-          </p>
+        {/* Editorial Headline & Live Product Moment */}
+        <div className="relative z-10 my-12 lg:my-0 space-y-8 max-w-xl fb-enter">
+          <div className="space-y-4">
+            <h1 className="font-display text-4xl lg:text-[52px] font-normal leading-[1.06] tracking-[-0.025em] text-[#efebe4]">
+              Plan sprints, schedules, and budgets from one record
+            </h1>
+            <p className="text-[15px] lg:text-base text-[#a8a399] max-w-md leading-relaxed">
+              Delivery software for engineering and product teams — uniting sprint boards, critical-path timelines,
+              earned-value tracking, and versioned specs.
+            </p>
+          </div>
 
-          <div className="grid grid-cols-2 gap-4 max-w-lg">
-            {[
-              ['Server-Enforced RBAC', 'Field-level budget & rate masking'],
-              ['EVM Financial Engine', 'CPI, SPI, EAC & two-step approvals'],
-              ['Interactive Gantt + CPM', 'Drag reschedule, resize & critical path'],
-              ['AST Workflow Engine', 'Multi-condition rules & real-time WS'],
-            ].map(([featTitle, desc]) => (
-              <div key={featTitle} className="bg-white/5 border border-white/10 rounded-xl p-3.5 backdrop-blur-sm">
-                <div className="text-sm font-semibold text-white">{featTitle}</div>
-                <div className="text-xs text-slate-400 mt-0.5">{desc}</div>
+          {/* Coded Product Moment: Live Sprint & Delivery Ledger */}
+          <div className="bg-[#191817]/92 border border-white/10 rounded-2xl p-5 backdrop-blur-[2px] shadow-[0_16px_40px_rgba(0,0,0,0.35)]">
+            <div className="flex items-center justify-between gap-4 pb-3.5 border-b border-white/8">
+              <div className="flex items-center gap-2.5">
+                <span className="w-2 h-2 rounded-full bg-[#c85225]" aria-hidden="true" />
+                <span className="text-[13px] font-medium text-[#efebe4]">Sprint 04 — Core Platform</span>
               </div>
-            ))}
+              <div className="flex items-center gap-3 font-mono text-[11px] tabular-nums text-[#a8a399]">
+                <span>14 / 18 pts</span>
+                <span className="text-[#4cc38a]">CPI 1.04</span>
+              </div>
+            </div>
+
+            <div className="divide-y divide-white/6 mt-1">
+              {[
+                { key: 'FB-14', title: 'Postgres session store & optimistic locking', meta: 'In review', pts: '5 pts', accent: true },
+                { key: 'FB-19', title: 'Critical-path dependency solver for Q3 release', meta: 'In progress', pts: '3 pts', accent: false },
+                { key: 'FB-22', title: 'Two-step expense approval audit ledger', meta: 'Done', pts: '6 pts', accent: false },
+              ].map((row) => (
+                <div key={row.key} className="py-2.5 flex items-center justify-between gap-3 text-xs">
+                  <div className="flex items-center gap-3 min-w-0">
+                    <span className="font-mono text-[11px] text-[#847f76] w-12 shrink-0 tabular-nums">{row.key}</span>
+                    <span className="text-[#efebe4]/90 truncate">{row.title}</span>
+                  </div>
+                  <div className="flex items-center gap-3 shrink-0">
+                    <span className={`text-[11px] ${row.accent ? 'text-[#dd774d]' : 'text-[#847f76]'}`}>{row.meta}</span>
+                    <span className="font-mono text-[11px] text-[#847f76] tabular-nums w-10 text-right">{row.pts}</span>
+                  </div>
+                </div>
+              ))}
+            </div>
+
+            <div className="mt-3 pt-3 border-t border-white/8 flex items-center gap-3">
+              <div className="flex-1 h-1.5 rounded-full bg-white/8 overflow-hidden">
+                <div className="h-full w-[78%] rounded-full bg-[#c85225]" />
+              </div>
+              <span className="font-mono text-[11px] tabular-nums text-[#a8a399]">78%</span>
+            </div>
           </div>
         </div>
 
-        <div className="relative z-10 mt-12 pt-6 border-t border-white/10 flex items-center justify-between text-xs text-slate-400">
-          <span className="flex items-center gap-2">
-            <Shield className="w-4 h-4 text-emerald-400" aria-hidden="true" />
-            Scrypt Auth • HTTP-Only Sessions • Server RBAC
-          </span>
-          <span>v5.0 Production</span>
+        {/* Footer Meta */}
+        <div className="relative z-10 pt-5 border-t border-white/8 flex items-center justify-between text-xs text-[#847f76]">
+          <span>Scrypt authentication • HTTP-only sessions • Field-level masking</span>
+          <span className="font-mono text-[11px]">Production</span>
         </div>
       </div>
 
-      {/* Right Auth Panel */}
-      <div className="lg:w-1/2 flex items-center justify-center p-6 lg:p-14">
-        <div className="w-full max-w-md space-y-6">
-          <div className="flex items-center justify-between">
-            <div>
-              <h2 className="text-2xl font-bold text-slate-900 dark:text-white">
-                {mode === 'login' ? 'Sign in to workspace' : mode === 'invite' ? 'Accept workspace invite' : 'Create your account'}
-              </h2>
-              <p className="text-sm text-slate-500 dark:text-slate-400 mt-1">
-                {mode === 'login'
-                  ? 'Authenticate with your verified workspace credentials.'
-                  : mode === 'invite'
-                  ? 'Enter the single-use invitation token provided by your admin.'
-                  : 'Register a new team member account with password security.'}
-              </p>
-            </div>
+      {/* Right Sign-In Column */}
+      <div className="lg:w-[46%] flex items-center justify-center p-6 sm:p-10 lg:p-14 bg-slate-50 dark:bg-slate-950">
+        <div className="w-full max-w-[400px] space-y-6 fb-enter">
+          <div className="space-y-1.5">
+            <h2 className="font-display text-3xl font-normal tracking-[-0.02em] text-slate-900 dark:text-slate-100">
+              {mode === 'login' ? 'Sign in' : mode === 'invite' ? 'Accept workspace invite' : 'Create account'}
+            </h2>
+            <p className="text-sm text-slate-500 dark:text-slate-400">
+              {mode === 'login'
+                ? 'Enter your workspace credentials to continue'
+                : mode === 'invite'
+                ? 'Paste the single-use invitation token from your administrator'
+                : 'Register a team account with password authentication'}
+            </p>
           </div>
 
-          <div className="flex rounded-xl bg-slate-100 dark:bg-slate-900 p-1 border border-slate-200 dark:border-slate-800">
+          <div className="flex rounded-lg bg-slate-100 dark:bg-slate-900 p-1 border border-slate-200/80 dark:border-slate-800">
             <button
               type="button"
               onClick={() => setMode('login')}
-              className={`flex-1 py-2 text-xs font-semibold rounded-lg transition-colors ${
+              className={`flex-1 h-8 text-xs font-medium rounded-md transition-colors ${
                 mode === 'login'
-                  ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white shadow-xs'
+                  ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 shadow-[0_1px_2px_rgba(0,0,0,0.06)]'
                   : 'text-slate-500 hover:text-slate-800 dark:hover:text-slate-200'
               }`}
             >
-              Sign In
+              Sign in
             </button>
             <button
               type="button"
               onClick={() => setMode('invite')}
-              className={`flex-1 py-2 text-xs font-semibold rounded-lg transition-colors flex items-center justify-center gap-1.5 ${
+              className={`flex-1 h-8 text-xs font-medium rounded-md transition-colors flex items-center justify-center gap-1.5 ${
                 mode === 'invite'
-                  ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white shadow-xs'
+                  ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 shadow-[0_1px_2px_rgba(0,0,0,0.06)]'
                   : 'text-slate-500 hover:text-slate-800 dark:hover:text-slate-200'
               }`}
             >
-              <KeyRound className="w-3.5 h-3.5" aria-hidden="true" />
-              Accept Invite
+              <KeyRound className="w-3.5 h-3.5" strokeWidth={1.5} aria-hidden="true" />
+              Accept invite
             </button>
             {allowPublicRegistration && (
               <button
                 type="button"
                 onClick={() => setMode('register')}
-                className={`flex-1 py-2 text-xs font-semibold rounded-lg transition-colors flex items-center justify-center gap-1.5 ${
+                className={`flex-1 h-8 text-xs font-medium rounded-md transition-colors flex items-center justify-center gap-1.5 ${
                   mode === 'register'
-                    ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white shadow-xs'
+                    ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 shadow-[0_1px_2px_rgba(0,0,0,0.06)]'
                     : 'text-slate-500 hover:text-slate-800 dark:hover:text-slate-200'
                 }`}
               >
-                <UserPlus className="w-3.5 h-3.5" aria-hidden="true" />
+                <UserPlus className="w-3.5 h-3.5" strokeWidth={1.5} aria-hidden="true" />
                 Register
               </button>
             )}
@@ -147,12 +195,12 @@ export function AuthScreen() {
 
           <form
             onSubmit={handleSubmit}
-            className="space-y-4 bg-white dark:bg-slate-900 p-6 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm"
+            className="space-y-4 bg-white dark:bg-slate-900 p-6 rounded-2xl border border-slate-200/80 dark:border-slate-800 shadow-[0_1px_2px_rgba(0,0,0,0.04)]"
           >
             {mode === 'invite' && (
               <div>
-                <label htmlFor={inviteId} className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
-                  Invitation Token
+                <label htmlFor={inviteId} className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
+                  Invitation token
                 </label>
                 <input
                   id={inviteId}
@@ -161,8 +209,8 @@ export function AuthScreen() {
                   minLength={10}
                   value={inviteToken}
                   onChange={(e) => setInviteToken(e.target.value)}
-                  placeholder="Paste invite token from your admin..."
-                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-sm font-mono text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                  placeholder="Paste invite token"
+                  className="w-full h-10 px-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/70 text-sm font-mono text-slate-900 dark:text-slate-100 focus:outline-none focus:border-indigo-600"
                 />
               </div>
             )}
@@ -170,8 +218,8 @@ export function AuthScreen() {
             {mode === 'register' && (
               <>
                 <div>
-                  <label htmlFor={nameId} className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
-                    Full Name
+                  <label htmlFor={nameId} className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
+                    Full name
                   </label>
                   <input
                     id={nameId}
@@ -181,12 +229,12 @@ export function AuthScreen() {
                     value={name}
                     onChange={(e) => setName(e.target.value)}
                     placeholder="Jordan Taylor"
-                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-sm text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                    className="w-full h-10 px-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/70 text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:border-indigo-600"
                   />
                 </div>
                 <div>
-                  <label htmlFor={titleId} className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
-                    Job Title
+                  <label htmlFor={titleId} className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
+                    Job title
                   </label>
                   <input
                     id={titleId}
@@ -194,7 +242,7 @@ export function AuthScreen() {
                     value={title}
                     onChange={(e) => setTitle(e.target.value)}
                     placeholder="Senior Software Engineer"
-                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-sm text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                    className="w-full h-10 px-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/70 text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:border-indigo-600"
                   />
                 </div>
               </>
@@ -202,8 +250,8 @@ export function AuthScreen() {
 
             {mode !== 'invite' && (
               <div>
-                <label htmlFor={emailId} className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
-                  Work Email
+                <label htmlFor={emailId} className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
+                  Work email
                 </label>
                 <input
                   id={emailId}
@@ -213,14 +261,14 @@ export function AuthScreen() {
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
                   placeholder="name@company.com"
-                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-sm text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                  className="w-full h-10 px-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/70 text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:border-indigo-600"
                 />
               </div>
             )}
 
             <div>
-              <label htmlFor={passwordId} className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
-                {mode === 'login' ? 'Password' : 'Set Password'}
+              <label htmlFor={passwordId} className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
+                {mode === 'login' ? 'Password' : 'Set password'}
               </label>
               <input
                 id={passwordId}
@@ -230,13 +278,13 @@ export function AuthScreen() {
                 autoComplete={mode === 'login' ? 'current-password' : 'new-password'}
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
-                placeholder={mode === 'login' ? 'Enter your password' : 'Minimum 8 characters'}
-                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-sm text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                placeholder={mode === 'login' ? 'Enter password' : 'Minimum 8 characters'}
+                className="w-full h-10 px-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/70 text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:border-indigo-600"
               />
               {mode === 'login' && allowDemoLogin && (
-                <p className="text-[11px] text-slate-400 mt-1.5 flex items-center gap-1">
-                  <KeyRound className="w-3 h-3" aria-hidden="true" />
-                  Seeded local password: <code className="font-mono text-slate-600 dark:text-slate-300">FlowBoard2026!</code>
+                <p className="text-xs text-slate-500 mt-2 flex items-center gap-1.5">
+                  <KeyRound className="w-3.5 h-3.5 text-slate-400" strokeWidth={1.5} aria-hidden="true" />
+                  Local seed password: <code className="font-mono text-slate-700 dark:text-slate-300">FlowBoard2026!</code>
                 </p>
               )}
             </div>
@@ -244,16 +292,16 @@ export function AuthScreen() {
             <button
               type="submit"
               disabled={submitting}
-              className="w-full py-2.5 px-4 rounded-xl bg-indigo-600 hover:bg-indigo-700 disabled:opacity-60 text-white font-semibold text-sm flex items-center justify-center gap-2 transition-colors shadow-sm"
+              className="w-full h-11 px-4 rounded-lg bg-indigo-600 hover:bg-indigo-700 active:scale-[0.99] disabled:opacity-60 text-white font-medium text-sm flex items-center justify-center gap-2 transition-[background-color,transform]"
             >
-              <Lock className="w-4 h-4" aria-hidden="true" />
+              <Lock className="w-4 h-4" strokeWidth={1.5} aria-hidden="true" />
               {submitting
-                ? 'Authenticating...'
+                ? 'Authenticating'
                 : mode === 'login'
-                ? 'Sign In'
+                ? 'Sign in'
                 : mode === 'invite'
-                ? 'Activate Account'
-                : 'Create Account'}
+                ? 'Activate account'
+                : 'Create account'}
             </button>
           </form>
 
@@ -261,9 +309,7 @@ export function AuthScreen() {
             <div className="space-y-3">
               <div className="flex items-center gap-3">
                 <div className="h-px flex-1 bg-slate-200 dark:bg-slate-800" />
-                <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
-                  Local Dev Quick Sign-In (RBAC Test)
-                </span>
+                <span className="text-xs text-slate-400">Local development accounts</span>
                 <div className="h-px flex-1 bg-slate-200 dark:bg-slate-800" />
               </div>
 
@@ -275,23 +321,29 @@ export function AuthScreen() {
                       key={u.id}
                       type="button"
                       onClick={() => void demoLogin(u.id)}
-                      className="flex items-center justify-between p-3 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 hover:border-indigo-400 dark:hover:border-indigo-500 hover:shadow-sm transition-all text-left group"
+                      className="flex items-center justify-between p-3 rounded-xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800/60 transition-colors text-left group"
                     >
                       <div className="flex items-center gap-3 min-w-0">
-                        <div className={`w-8 h-8 rounded-full ${u.color} text-white text-xs font-bold flex items-center justify-center shrink-0`}>
+                        <div
+                          className={`w-8 h-8 rounded-full ${u.color} text-white text-xs font-medium flex items-center justify-center shrink-0`}
+                        >
                           {u.initials}
                         </div>
                         <div className="min-w-0">
                           <div className="flex items-center gap-2">
-                            <span className="text-sm font-semibold text-slate-900 dark:text-white truncate">{u.name}</span>
-                            <span className={`text-[10px] font-semibold px-2 py-0.5 rounded-full border ${roleMeta.badge}`}>
-                              {roleMeta.label}
-                            </span>
+                            <span className="text-sm font-medium text-slate-900 dark:text-slate-100 truncate">{u.name}</span>
+                            <span className="font-mono text-[11px] text-slate-400">{roleMeta.label}</span>
                           </div>
-                          <div className="text-xs text-slate-500 dark:text-slate-400 truncate">{u.email} • {u.title}</div>
+                          <div className="text-xs text-slate-500 dark:text-slate-400 truncate">
+                            {u.email} • {u.title}
+                          </div>
                         </div>
                       </div>
-                      <ArrowRight className="w-4 h-4 text-slate-400 group-hover:text-indigo-500 shrink-0 ml-2" aria-hidden="true" />
+                      <ArrowRight
+                        className="w-4 h-4 text-slate-400 group-hover:text-slate-700 dark:group-hover:text-slate-200 shrink-0 ml-2 transition-colors"
+                        strokeWidth={1.5}
+                        aria-hidden="true"
+                      />
                     </button>
                   );
                 })}
