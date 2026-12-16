@@ -1,5 +1,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { Readable } from 'node:stream';
+import type { ReadableStream as NodeWebReadableStream } from 'node:stream/web';
+import { del, get, put } from '@vercel/blob';
 import type { Response } from 'express';
 
 const SAFE_INLINE_MIME_PREFIXES = ['audio/', 'video/'];
@@ -31,28 +34,15 @@ export interface RejectedUpload {
 }
 
 /**
- * Inspects actual file magic bytes (never trusting client-supplied MIME headers alone)
+ * Inspects actual file magic bytes from a Buffer (never trusting client-supplied MIME headers alone)
  * and blocks active content (HTML, SVG, XML, scripts, binaries).
  */
-export function validateUploadedFile(
-  filePath: string,
+export function validateUploadedBuffer(
+  rawBuf: Buffer,
   filename: string,
   mode: 'any' | 'media' = 'any'
 ): ValidatedUpload | RejectedUpload {
-  let buf: Buffer;
-  try {
-    const fd = fs.openSync(filePath, 'r');
-    try {
-      const slice = Buffer.alloc(512);
-      const bytesRead = fs.readSync(fd, slice, 0, 512, 0);
-      buf = slice.subarray(0, bytesRead);
-    } finally {
-      fs.closeSync(fd);
-    }
-  } catch {
-    return { ok: false, error: 'Unable to read uploaded file' };
-  }
-
+  const buf = rawBuf.subarray(0, 512);
   if (buf.length === 0) {
     return { ok: false, error: 'Empty files are not allowed' };
   }
@@ -76,11 +66,22 @@ export function validateUploadedFile(
     detected = 'image/png';
   } else if (buf.length >= 3 && buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) {
     detected = 'image/jpeg';
-  } else if (buf.length >= 6 && (buf.subarray(0, 6).toString('ascii') === 'GIF87a' || buf.subarray(0, 6).toString('ascii') === 'GIF89a')) {
+  } else if (
+    buf.length >= 6 &&
+    (buf.subarray(0, 6).toString('ascii') === 'GIF87a' || buf.subarray(0, 6).toString('ascii') === 'GIF89a')
+  ) {
     detected = 'image/gif';
-  } else if (buf.length >= 12 && buf.subarray(0, 4).toString('ascii') === 'RIFF' && buf.subarray(8, 12).toString('ascii') === 'WEBP') {
+  } else if (
+    buf.length >= 12 &&
+    buf.subarray(0, 4).toString('ascii') === 'RIFF' &&
+    buf.subarray(8, 12).toString('ascii') === 'WEBP'
+  ) {
     detected = 'image/webp';
-  } else if (buf.length >= 12 && buf.subarray(0, 4).toString('ascii') === 'RIFF' && buf.subarray(8, 12).toString('ascii') === 'WAVE') {
+  } else if (
+    buf.length >= 12 &&
+    buf.subarray(0, 4).toString('ascii') === 'RIFF' &&
+    buf.subarray(8, 12).toString('ascii') === 'WAVE'
+  ) {
     detected = 'audio/wav';
   } else if (buf.length >= 4 && buf.subarray(0, 4).toString('ascii') === 'OggS') {
     detected = 'audio/ogg';
@@ -99,7 +100,10 @@ export function validateUploadedFile(
 
   if (mode === 'media') {
     if (!detected || (!detected.startsWith('audio/') && !detected.startsWith('video/'))) {
-      return { ok: false, error: 'Invalid media content. Only verified audio/video recordings (MP3, WAV, OGG, WebM, MP4) are accepted.' };
+      return {
+        ok: false,
+        error: 'Invalid media content. Only verified audio/video recordings (MP3, WAV, OGG, WebM, MP4) are accepted.',
+      };
     }
     return { ok: true, detectedMime: detected };
   }
@@ -121,8 +125,30 @@ export function validateUploadedFile(
 
   return {
     ok: false,
-    error: 'Unsupported or unverified file type. Allowed: PDF, PNG, JPG, GIF, WebP, DOCX, XLSX, PPTX, ZIP, MP3, WAV, OGG, MP4, WebM, TXT, MD, CSV, JSON.',
+    error:
+      'Unsupported or unverified file type. Allowed: PDF, PNG, JPG, GIF, WebP, DOCX, XLSX, PPTX, ZIP, MP3, WAV, OGG, MP4, WebM, TXT, MD, CSV, JSON.',
   };
+}
+
+export function validateUploadedFile(
+  filePath: string,
+  filename: string,
+  mode: 'any' | 'media' = 'any'
+): ValidatedUpload | RejectedUpload {
+  let buf: Buffer;
+  try {
+    const fd = fs.openSync(filePath, 'r');
+    try {
+      const slice = Buffer.alloc(512);
+      const bytesRead = fs.readSync(fd, slice, 0, 512, 0);
+      buf = slice.subarray(0, bytesRead);
+    } finally {
+      fs.closeSync(fd);
+    }
+  } catch {
+    return { ok: false, error: 'Unable to read uploaded file' };
+  }
+  return validateUploadedBuffer(buf, filename, mode);
 }
 
 /**
@@ -145,12 +171,20 @@ export function buildSafeContentDisposition(filename: string, mimeType: string, 
 }
 
 export interface StorageProvider {
-  exists(storedPath: string): boolean;
-  remove(storedPath: string): void;
-  streamToResponse(res: Response, storedPath: string, filename: string, mimeType: string, forceDownload?: boolean): void;
+  readonly mode: 'disk' | 'blob';
+  saveBuffer(safeKey: string, buffer: Buffer, mimeType: string): Promise<string>;
+  remove(storedPath: string): Promise<void>;
+  streamToResponse(
+    res: Response,
+    storedPath: string,
+    filename: string,
+    mimeType: string,
+    forceDownload?: boolean
+  ): Promise<void>;
 }
 
 export class LocalDiskStorage implements StorageProvider {
+  public readonly mode = 'disk' as const;
   public readonly baseDir: string;
 
   constructor(baseDir: string) {
@@ -169,20 +203,28 @@ export class LocalDiskStorage implements StorageProvider {
     return fs.existsSync(path.resolve(storedPath));
   }
 
-  remove(storedPath: string): void {
+  async saveBuffer(safeKey: string, buffer: Buffer): Promise<string> {
+    const dest = path.resolve(this.baseDir, path.basename(safeKey));
+    await fs.promises.writeFile(dest, buffer);
+    return dest;
+  }
+
+  async remove(storedPath: string): Promise<void> {
     if (this.isInsideBaseDir(storedPath)) {
       const resolved = path.resolve(storedPath);
-      if (fs.existsSync(resolved)) fs.unlinkSync(resolved);
+      if (fs.existsSync(resolved)) {
+        await fs.promises.unlink(resolved);
+      }
     }
   }
 
-  streamToResponse(
+  async streamToResponse(
     res: Response,
     storedPath: string,
     filename: string,
     mimeType: string,
     forceDownload = false
-  ): void {
+  ): Promise<void> {
     const resolved = path.resolve(storedPath);
     if (!this.isInsideBaseDir(storedPath) || !fs.existsSync(resolved)) {
       res.status(404).json({ error: 'File not found in storage' });
@@ -192,5 +234,46 @@ export class LocalDiskStorage implements StorageProvider {
     res.setHeader('Content-Disposition', buildSafeContentDisposition(filename, mimeType, forceDownload));
     res.type(mimeType || 'application/octet-stream');
     fs.createReadStream(resolved).pipe(res);
+  }
+}
+
+export class VercelBlobStorage implements StorageProvider {
+  public readonly mode = 'blob' as const;
+
+  async saveBuffer(safeKey: string, buffer: Buffer, mimeType: string): Promise<string> {
+    const pathname = `uploads/${path.basename(safeKey)}`;
+    const blob = await put(pathname, buffer, {
+      access: 'private',
+      contentType: mimeType || 'application/octet-stream',
+      addRandomSuffix: false,
+    });
+    return blob.pathname;
+  }
+
+  async remove(storedPath: string): Promise<void> {
+    if (!storedPath) return;
+    try {
+      await del(storedPath);
+    } catch {
+      // Ignore already-deleted blobs
+    }
+  }
+
+  async streamToResponse(
+    res: Response,
+    storedPath: string,
+    filename: string,
+    mimeType: string,
+    forceDownload = false
+  ): Promise<void> {
+    const result = await get(storedPath, { access: 'private' });
+    if (!result || result.statusCode !== 200 || !result.stream) {
+      res.status(404).json({ error: 'File not found in storage' });
+      return;
+    }
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Content-Disposition', buildSafeContentDisposition(filename, mimeType, forceDownload));
+    res.type(mimeType || result.blob.contentType || 'application/octet-stream');
+    Readable.fromWeb(result.stream as unknown as NodeWebReadableStream).pipe(res);
   }
 }

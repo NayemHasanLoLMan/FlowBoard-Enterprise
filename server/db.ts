@@ -15,43 +15,19 @@ import type {
   WorkspaceNotification,
 } from '../src/types';
 import { generateSessionToken, hashPassword, hashSessionToken, SESSION_TTL_MS } from './auth';
+import {
+  type AdminBootstrapConfig,
+  buildCleanProductionSeed,
+  DEFAULT_SEED_PASSWORD,
+  type FlowBoardStore,
+  OptimisticLockError,
+  type SeedMode,
+  type StoredFileRecord,
+  type StoredSession,
+} from './store';
 
-export const DEFAULT_SEED_PASSWORD =
-  process.env.SEED_DEFAULT_PASSWORD ||
-  (process.env.NODE_ENV === 'production'
-    ? crypto.randomBytes(18).toString('base64url')
-    : 'FlowBoard2026!');
-
-export class OptimisticLockError extends Error {
-  public readonly currentRevision: number;
-  constructor(currentRevision: number) {
-    super('This project was modified by another user. Please refresh to view the latest changes.');
-    this.name = 'OptimisticLockError';
-    this.currentRevision = currentRevision;
-  }
-}
-
-export interface StoredSession {
-  id: string;
-  userId: string;
-  expiresAt: string;
-  ipAddress: string;
-  userAgent: string;
-  createdAt: string;
-}
-
-export interface StoredFileRecord {
-  id: string;
-  scope: 'task' | 'project_file' | 'meeting_media';
-  projectId: string;
-  entityId: string;
-  filename: string;
-  storedPath: string;
-  mimeType: string;
-  size: number;
-  uploadedBy: string;
-  uploadedAt: string;
-}
+export { DEFAULT_SEED_PASSWORD, OptimisticLockError };
+export type { StoredFileRecord, StoredSession };
 
 interface UserRow {
   id: string;
@@ -107,20 +83,29 @@ interface NotificationRow {
   created_at: string;
 }
 
-export class FlowBoardDB {
+export class FlowBoardDB implements FlowBoardStore {
   private db: DatabaseSync;
+  private readonly seedMode: SeedMode;
+  private readonly adminConfig: AdminBootstrapConfig;
   public readonly orgId = 'org_default';
+  public readonly storageEngine = 'sqlite' as const;
 
-  constructor(dbPath: string) {
+  constructor(dbPath: string, options: { seedMode?: SeedMode; adminConfig?: AdminBootstrapConfig } = {}) {
+    this.seedMode = options.seedMode ?? 'demo';
+    this.adminConfig = options.adminConfig ?? {};
     if (dbPath !== ':memory:') {
       fs.mkdirSync(path.dirname(dbPath), { recursive: true });
     }
     this.db = new DatabaseSync(dbPath);
     this.initSchema();
-    this.ensureSeeded();
+    this.ensureSeededSync();
   }
 
-  close(): void {
+  public async ensureReady(): Promise<void> {
+    // SQLite schema & seed run synchronously in constructor
+  }
+
+  public async close(): Promise<void> {
     this.db.close();
   }
 
@@ -244,7 +229,6 @@ export class FlowBoardDB {
       );
     `);
 
-    // Forward-compatible migrations for existing v4 SQLite databases
     this.ensureColumn('users', 'notification_prefs_json', "TEXT NOT NULL DEFAULT '{}'");
     this.ensureColumn('projects', 'revision', 'INTEGER NOT NULL DEFAULT 1');
     this.ensureColumn('projects', 'webhook_secret', "TEXT NOT NULL DEFAULT ''");
@@ -253,15 +237,14 @@ export class FlowBoardDB {
     this.ensureColumn('attachments', 'scope', "TEXT NOT NULL DEFAULT 'task'");
   }
 
-  private ensureSeeded(): void {
+  private ensureSeededSync(): void {
     const row = this.db
       .prepare('SELECT id, schema_version, theme FROM organizations WHERE id = ?')
       .get(this.orgId) as { id: string; schema_version: number; theme: ThemeMode } | undefined;
     if (!row) {
-      this.seedFresh();
+      this.seedFreshSync();
     } else if (row.schema_version < SCHEMA_VERSION) {
-      // Upgrade existing seed projects in-place with new defaults (requirements, files, savedViews, revision)
-      const projects = this.getProjects();
+      const projects = this.getProjectsSync();
       for (const p of projects) {
         const normalized: Project = {
           ...p,
@@ -290,17 +273,20 @@ export class FlowBoardDB {
             dora: p.repo?.deployments?.length ? p.repo.dora : null,
           },
         };
-        this.saveProject(normalized);
+        this.saveProjectSync(normalized);
       }
       this.db.prepare('UPDATE organizations SET schema_version = ? WHERE id = ?').run(SCHEMA_VERSION, this.orgId);
     }
   }
 
-  public seedFresh(preserveTheme?: ThemeMode): void {
-    const initial = getInitialData();
+  private seedFreshSync(preserveTheme?: ThemeMode): void {
+    const initial =
+      this.seedMode === 'clean'
+        ? buildCleanProductionSeed(this.adminConfig)
+        : { ...getInitialData(), adminPassword: DEFAULT_SEED_PASSWORD };
     const theme = preserveTheme ?? initial.theme;
     const now = new Date().toISOString();
-    const defaultHash = hashPassword(DEFAULT_SEED_PASSWORD);
+    const defaultHash = hashPassword(initial.adminPassword);
 
     this.db.exec('BEGIN IMMEDIATE');
     try {
@@ -403,6 +389,10 @@ export class FlowBoardDB {
     }
   }
 
+  public async seedFresh(preserveTheme?: ThemeMode): Promise<void> {
+    this.seedFreshSync(preserveTheme);
+  }
+
   private parseNotificationPrefs(raw?: string): NotificationPreferences {
     try {
       const parsed = raw ? (JSON.parse(raw) as Partial<NotificationPreferences>) : {};
@@ -435,36 +425,40 @@ export class FlowBoardDB {
     };
   }
 
-  public getOrgMeta(): { name: string; theme: ThemeMode; schemaVersion: number } {
+  public async getOrgMeta(): Promise<{ name: string; theme: ThemeMode; schemaVersion: number }> {
     const row = this.db
       .prepare('SELECT name, theme, schema_version FROM organizations WHERE id = ?')
       .get(this.orgId) as { name: string; theme: ThemeMode; schema_version: number } | undefined;
     return {
-      name: row?.name ?? 'FlowBoard Corp',
+      name: row?.name ?? 'FlowBoard Enterprise',
       theme: row?.theme ?? 'light',
       schemaVersion: row?.schema_version ?? SCHEMA_VERSION,
     };
   }
 
-  public setTheme(theme: ThemeMode): void {
+  public async setTheme(theme: ThemeMode): Promise<void> {
     this.db.prepare('UPDATE organizations SET theme = ? WHERE id = ?').run(theme, this.orgId);
   }
 
-  public getUsers(): User[] {
+  public async getUsers(): Promise<User[]> {
     const rows = this.db
       .prepare('SELECT * FROM users WHERE org_id = ? ORDER BY id ASC')
       .all(this.orgId) as unknown as UserRow[];
     return rows.map((r) => this.mapUser(r));
   }
 
-  public getUserById(id: string): User | null {
+  private getUserByIdSync(id: string): User | null {
     const row = this.db
       .prepare('SELECT * FROM users WHERE id = ? AND org_id = ?')
       .get(id, this.orgId) as unknown as UserRow | undefined;
     return row ? this.mapUser(row) : null;
   }
 
-  public getUserAuthByEmail(email: string): { user: User; passwordHash: string } | null {
+  public async getUserById(id: string): Promise<User | null> {
+    return this.getUserByIdSync(id);
+  }
+
+  public async getUserAuthByEmail(email: string): Promise<{ user: User; passwordHash: string } | null> {
     const row = this.db
       .prepare('SELECT * FROM users WHERE email = ? AND org_id = ?')
       .get(email.trim().toLowerCase(), this.orgId) as unknown as UserRow | undefined;
@@ -472,7 +466,7 @@ export class FlowBoardDB {
     return { user: this.mapUser(row), passwordHash: row.password_hash };
   }
 
-  public createUser(input: {
+  public async createUser(input: {
     name: string;
     email: string;
     password?: string;
@@ -483,14 +477,13 @@ export class FlowBoardDB {
     hourlyRate?: number;
     weeklyCapacity?: number;
     projectIds?: string[];
-  }): { user: User; inviteToken?: string } {
+  }): Promise<{ user: User; inviteToken?: string }> {
     const id = `u-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
     const parts = input.name.trim().split(/\s+/);
     const initials = ((parts[0]?.[0] || '') + (parts[1]?.[0] || parts[0]?.[1] || '')).toUpperCase() || 'US';
     const colors = ['bg-indigo-600', 'bg-emerald-600', 'bg-purple-600', 'bg-rose-600', 'bg-sky-600', 'bg-amber-600'];
     const color = colors[Math.floor(Math.random() * colors.length)];
 
-    // If no password supplied (admin invite), assign an unguessable random password + single-use invite token
     const isInvite = !input.password;
     const rawPassword = input.password || crypto.randomBytes(32).toString('base64url');
     const hash = hashPassword(rawPassword);
@@ -532,10 +525,10 @@ export class FlowBoardDB {
         .run(tokenHash, id, expires.toISOString(), now.toISOString());
     }
 
-    return { user: this.getUserById(id)!, inviteToken };
+    return { user: this.getUserByIdSync(id)!, inviteToken };
   }
 
-  public acceptInvite(inviteToken: string, newPassword: string): User | null {
+  public async acceptInvite(inviteToken: string, newPassword: string): Promise<User | null> {
     const tokenHash = hashSessionToken(inviteToken);
     const row = this.db
       .prepare('SELECT user_id, expires_at FROM user_invites WHERE token_hash = ?')
@@ -550,10 +543,31 @@ export class FlowBoardDB {
       .prepare("UPDATE users SET password_hash = ?, status = 'active' WHERE id = ? AND org_id = ?")
       .run(newHash, row.user_id, this.orgId);
     this.db.prepare('DELETE FROM user_invites WHERE token_hash = ?').run(tokenHash);
-    return this.getUserById(row.user_id);
+    return this.getUserByIdSync(row.user_id);
   }
 
-  public updateUser(
+  public async setUserPassword(userId: string, newPassword: string): Promise<boolean> {
+    const newHash = hashPassword(newPassword);
+    const info = this.db
+      .prepare('UPDATE users SET password_hash = ? WHERE id = ? AND org_id = ?')
+      .run(newHash, userId, this.orgId);
+    return Number(info.changes) > 0;
+  }
+
+  public async createPasswordResetInvite(userId: string): Promise<string | null> {
+    if (!this.getUserByIdSync(userId)) return null;
+    const token = crypto.randomBytes(24).toString('base64url');
+    const tokenHash = hashSessionToken(token);
+    const now = new Date();
+    const expires = new Date(now.getTime() + 72 * 3_600_000);
+    this.db.prepare('DELETE FROM user_invites WHERE user_id = ?').run(userId);
+    this.db
+      .prepare('INSERT INTO user_invites (token_hash, user_id, expires_at, created_at) VALUES (?, ?, ?, ?)')
+      .run(tokenHash, userId, expires.toISOString(), now.toISOString());
+    return token;
+  }
+
+  public async updateUser(
     id: string,
     patch: Partial<
       Pick<
@@ -561,8 +575,8 @@ export class FlowBoardDB {
         'name' | 'role' | 'title' | 'department' | 'status' | 'hourlyRate' | 'weeklyCapacity' | 'ptoDates' | 'projectIds' | 'notificationPrefs'
       >
     >
-  ): User | null {
-    const existing = this.getUserById(id);
+  ): Promise<User | null> {
+    const existing = this.getUserByIdSync(id);
     if (!existing) return null;
 
     const merged: User = {
@@ -596,15 +610,23 @@ export class FlowBoardDB {
         this.orgId
       );
 
-    return this.getUserById(id);
+    if (merged.status === 'disabled') {
+      this.db.prepare('DELETE FROM sessions WHERE user_id = ?').run(id);
+    }
+
+    return this.getUserByIdSync(id);
   }
 
-  public deleteUser(id: string): boolean {
+  public async deleteUser(id: string): Promise<boolean> {
     const info = this.db.prepare('DELETE FROM users WHERE id = ? AND org_id = ?').run(id, this.orgId);
     return Number(info.changes) > 0;
   }
 
-  public createSession(userId: string, ipAddress: string, userAgent: string): { token: string; session: StoredSession } {
+  public async createSession(
+    userId: string,
+    ipAddress: string,
+    userAgent: string
+  ): Promise<{ token: string; session: StoredSession }> {
     const token = generateSessionToken();
     const tokenHash = hashSessionToken(token);
     const id = `sess-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
@@ -631,7 +653,7 @@ export class FlowBoardDB {
     };
   }
 
-  public getUserBySessionToken(token: string): { user: User; sessionId: string } | null {
+  public async getUserBySessionToken(token: string): Promise<{ user: User; sessionId: string } | null> {
     const tokenHash = hashSessionToken(token);
     const row = this.db
       .prepare('SELECT id, user_id, expires_at FROM sessions WHERE token_hash = ?')
@@ -642,12 +664,12 @@ export class FlowBoardDB {
       this.db.prepare('DELETE FROM sessions WHERE id = ?').run(row.id);
       return null;
     }
-    const user = this.getUserById(row.user_id);
+    const user = this.getUserByIdSync(row.user_id);
     if (!user || user.status === 'disabled') return null;
     return { user, sessionId: row.id };
   }
 
-  public listSessionsForUser(userId: string): StoredSession[] {
+  public async listSessionsForUser(userId: string): Promise<StoredSession[]> {
     const rows = this.db
       .prepare('SELECT id, user_id, expires_at, ip_address, user_agent, created_at FROM sessions WHERE user_id = ? ORDER BY created_at DESC')
       .all(userId) as Array<{
@@ -668,14 +690,25 @@ export class FlowBoardDB {
     }));
   }
 
-  public revokeSessionByToken(token: string): void {
+  public async revokeSessionByToken(token: string): Promise<void> {
     const tokenHash = hashSessionToken(token);
     this.db.prepare('DELETE FROM sessions WHERE token_hash = ?').run(tokenHash);
   }
 
-  public revokeSessionById(sessionId: string, userId: string): boolean {
+  public async revokeSessionById(sessionId: string, userId: string): Promise<boolean> {
     const info = this.db.prepare('DELETE FROM sessions WHERE id = ? AND user_id = ?').run(sessionId, userId);
     return Number(info.changes) > 0;
+  }
+
+  public async revokeOtherSessions(userId: string, keepSessionId: string): Promise<number> {
+    const info = this.db
+      .prepare('DELETE FROM sessions WHERE user_id = ? AND id <> ?')
+      .run(userId, keepSessionId);
+    return Number(info.changes);
+  }
+
+  public async revokeAllSessionsForUser(userId: string): Promise<void> {
+    this.db.prepare('DELETE FROM sessions WHERE user_id = ?').run(userId);
   }
 
   private mapProject(row: ProjectRow): Project {
@@ -691,38 +724,38 @@ export class FlowBoardDB {
     };
   }
 
-  public getProjects(): Project[] {
+  private getProjectsSync(): Project[] {
     const rows = this.db
       .prepare('SELECT id, org_id, revision, updated_at, webhook_secret, data_json FROM projects WHERE org_id = ? ORDER BY position ASC, id ASC')
       .all(this.orgId) as unknown as ProjectRow[];
     return rows.map((r) => this.mapProject(r));
   }
 
-  public getProjectById(projectId: string): Project | null {
+  public async getProjects(): Promise<Project[]> {
+    return this.getProjectsSync();
+  }
+
+  public async getProjectById(projectId: string): Promise<Project | null> {
     const row = this.db
       .prepare('SELECT id, org_id, revision, updated_at, webhook_secret, data_json FROM projects WHERE id = ? AND org_id = ?')
       .get(projectId, this.orgId) as unknown as ProjectRow | undefined;
     return row ? this.mapProject(row) : null;
   }
 
-  public getProjectWebhookSecret(projectId: string): string {
+  public async getProjectWebhookSecret(projectId: string): Promise<string> {
     const row = this.db
       .prepare('SELECT webhook_secret FROM projects WHERE id = ? AND org_id = ?')
       .get(projectId, this.orgId) as { webhook_secret: string } | undefined;
     return row?.webhook_secret || '';
   }
 
-  public setProjectWebhookSecret(projectId: string, secret: string): void {
+  public async setProjectWebhookSecret(projectId: string, secret: string): Promise<void> {
     this.db
       .prepare('UPDATE projects SET webhook_secret = ? WHERE id = ? AND org_id = ?')
       .run(secret.trim(), projectId, this.orgId);
   }
 
-  /**
-   * Saves a project with optional optimistic locking (`expectedRevision`).
-   * Throws OptimisticLockError if another user has already incremented the revision.
-   */
-  public saveProject(project: Project, expectedRevision?: number): Project {
+  private saveProjectSync(project: Project, expectedRevision?: number): Project {
     const now = new Date().toISOString();
     const existing = this.db
       .prepare('SELECT revision, webhook_secret FROM projects WHERE id = ? AND org_id = ?')
@@ -774,12 +807,16 @@ export class FlowBoardDB {
     return toStore;
   }
 
-  public deleteProject(projectId: string): boolean {
+  public async saveProject(project: Project, expectedRevision?: number): Promise<Project> {
+    return this.saveProjectSync(project, expectedRevision);
+  }
+
+  public async deleteProject(projectId: string): Promise<boolean> {
     const info = this.db.prepare('DELETE FROM projects WHERE id = ? AND org_id = ?').run(projectId, this.orgId);
     return Number(info.changes) > 0;
   }
 
-  public appendAudit(entry: Omit<AuditEntry, 'id' | 'timestamp'>): AuditEntry {
+  public async appendAudit(entry: Omit<AuditEntry, 'id' | 'timestamp'>): Promise<AuditEntry> {
     const full: AuditEntry = {
       id: `a-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
       timestamp: new Date().toISOString(),
@@ -805,7 +842,7 @@ export class FlowBoardDB {
     return full;
   }
 
-  public getAuditLogs(limit = 200): AuditEntry[] {
+  public async getAuditLogs(limit = 200): Promise<AuditEntry[]> {
     const rows = this.db
       .prepare('SELECT * FROM audit_logs WHERE org_id = ? ORDER BY timestamp DESC LIMIT ?')
       .all(this.orgId, limit) as unknown as AuditRow[];
@@ -822,7 +859,9 @@ export class FlowBoardDB {
     }));
   }
 
-  public addNotification(input: Omit<WorkspaceNotification, 'id' | 'read' | 'createdAt'>): WorkspaceNotification {
+  public async addNotification(
+    input: Omit<WorkspaceNotification, 'id' | 'read' | 'createdAt'>
+  ): Promise<WorkspaceNotification> {
     const full: WorkspaceNotification = {
       id: `n-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
       read: false,
@@ -850,7 +889,7 @@ export class FlowBoardDB {
     return full;
   }
 
-  public getNotifications(limit = 150): WorkspaceNotification[] {
+  public async getNotifications(limit = 150): Promise<WorkspaceNotification[]> {
     const rows = this.db
       .prepare('SELECT * FROM notifications WHERE org_id = ? ORDER BY created_at DESC LIMIT ?')
       .all(this.orgId, limit) as unknown as NotificationRow[];
@@ -869,27 +908,27 @@ export class FlowBoardDB {
     }));
   }
 
-  public markNotificationRead(id: string, userId: string): boolean {
+  public async markNotificationRead(id: string, userId: string): Promise<boolean> {
     const info = this.db.prepare('UPDATE notifications SET read = 1 WHERE id = ? AND user_id = ?').run(id, userId);
     return Number(info.changes) > 0;
   }
 
-  public markAllNotificationsRead(userId: string): void {
+  public async markAllNotificationsRead(userId: string): Promise<void> {
     this.db.prepare('UPDATE notifications SET read = 1 WHERE user_id = ?').run(userId);
   }
 
-  public hasSentReminder(dedupeKey: string): boolean {
+  public async hasSentReminder(dedupeKey: string): Promise<boolean> {
     const row = this.db.prepare('SELECT dedupe_key FROM reminder_log WHERE dedupe_key = ?').get(dedupeKey);
     return Boolean(row);
   }
 
-  public markReminderSent(dedupeKey: string): void {
+  public async markReminderSent(dedupeKey: string): Promise<void> {
     this.db
       .prepare('INSERT OR IGNORE INTO reminder_log (dedupe_key, sent_at) VALUES (?, ?)')
       .run(dedupeKey, new Date().toISOString());
   }
 
-  public saveFileRecord(rec: StoredFileRecord): void {
+  public async saveFileRecord(rec: StoredFileRecord): Promise<void> {
     this.db
       .prepare(`
         INSERT INTO attachments (id, org_id, scope, project_id, task_id, filename, stored_path, mime_type, size, uploaded_by, uploaded_at)
@@ -910,7 +949,7 @@ export class FlowBoardDB {
       );
   }
 
-  public getFileRecordById(id: string): StoredFileRecord | null {
+  public async getFileRecordById(id: string): Promise<StoredFileRecord | null> {
     const row = this.db
       .prepare('SELECT * FROM attachments WHERE id = ? AND org_id = ?')
       .get(id, this.orgId) as
@@ -942,7 +981,7 @@ export class FlowBoardDB {
     };
   }
 
-  public deleteFileRecord(id: string): void {
+  public async deleteFileRecord(id: string): Promise<void> {
     this.db.prepare('DELETE FROM attachments WHERE id = ? AND org_id = ?').run(id, this.orgId);
   }
 }

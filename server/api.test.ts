@@ -99,8 +99,8 @@ describe('FlowBoard Enterprise Backend API & RBAC Integration Suite', () => {
     });
     app = instance.app;
     cleanup = () => {
-      instance.wss.close();
-      instance.db.close();
+      instance.wss?.close();
+      void instance.db.close();
     };
   });
 
@@ -620,5 +620,97 @@ describe('FlowBoard Enterprise Backend API & RBAC Integration Suite', () => {
       headers: { Cookie: admin.cookie },
     });
     expect(colDelete.status).toBe(200);
+  });
+
+  it('supports password rotation, admin password reset tokens, session revocation, and clean production bootstrap', async () => {
+    const admin = await loginAs('alex@flowboard.io');
+    const dev = await loginAs('marcus@flowboard.io');
+
+    // Non-admin cannot reset another user's password
+    const forbiddenReset = await injectRequest(app, {
+      method: 'POST',
+      url: '/api/v1/users/u1/reset-password',
+      headers: { Cookie: dev.cookie },
+    });
+    expect(forbiddenReset.status).toBe(403);
+
+    // Admin generates a single-use reset token for dev and revokes dev's existing sessions
+    const resetRes = await injectRequest(app, {
+      method: 'POST',
+      url: '/api/v1/users/u3/reset-password',
+      headers: { Cookie: admin.cookie },
+    });
+    expect(resetRes.status).toBe(200);
+    const resetToken = String(resetRes.body.resetToken || '');
+    expect(resetToken.length).toBeGreaterThan(15);
+
+    // Old dev session is now invalid
+    const staleMe = await injectRequest(app, {
+      method: 'GET',
+      url: '/api/v1/auth/me',
+      headers: { Cookie: dev.cookie },
+    });
+    expect(staleMe.status).toBe(401);
+
+    // Dev accepts the reset token with a new password and rotates it again via change-password
+    const acceptReset = await injectRequest(app, {
+      method: 'POST',
+      url: '/api/v1/auth/accept-invite',
+      body: { token: resetToken, password: 'RotatedPassword#2026' },
+    });
+    expect(acceptReset.status).toBe(200);
+    const rawResetCookie = acceptReset.headers['set-cookie'];
+    const rotatedCookie = (Array.isArray(rawResetCookie) ? rawResetCookie[0] : String(rawResetCookie || '')).split(';')[0];
+
+    const badChange = await injectRequest(app, {
+      method: 'POST',
+      url: '/api/v1/auth/change-password',
+      headers: { Cookie: rotatedCookie },
+      body: { currentPassword: 'WrongPassword!', newPassword: 'AnotherPassword#2026' },
+    });
+    expect(badChange.status).toBe(401);
+
+    const okChange = await injectRequest(app, {
+      method: 'POST',
+      url: '/api/v1/auth/change-password',
+      headers: { Cookie: rotatedCookie },
+      body: { currentPassword: 'RotatedPassword#2026', newPassword: DEFAULT_SEED_PASSWORD },
+    });
+    expect(okChange.status).toBe(200);
+
+    // Clean production bootstrap creates only the configured Admin and one empty starter project
+    const cleanInst = createServerApp({
+      dbPath: ':memory:',
+      uploadsDir: path.join(os.tmpdir(), `flowboard-clean-uploads-${Date.now()}`),
+      seedMode: 'clean',
+      allowDemoLogin: false,
+      useWebSocket: false,
+      adminConfig: {
+        email: 'owner@company.com',
+        name: 'Workspace Owner',
+        password: 'SuperStrongOwner#2026',
+      },
+    });
+    try {
+      const cfg = await injectRequest(cleanInst.app, { method: 'GET', url: '/api/v1/auth/config' });
+      expect(cfg.status).toBe(200);
+      expect(cfg.body.allowDemoLogin).toBe(false);
+      expect((cfg.body.demoUsers as unknown[]).length).toBe(0);
+
+      const ownerLogin = await injectRequest(cleanInst.app, {
+        method: 'POST',
+        url: '/api/v1/auth/login',
+        body: { email: 'owner@company.com', password: 'SuperStrongOwner#2026' },
+      });
+      expect(ownerLogin.status).toBe(200);
+      const ws = ownerLogin.body.workspace as { users: Array<{ email: string; role: string }>; projects: Array<{ tasks: unknown[] }> };
+      expect(ws.users).toHaveLength(1);
+      expect(ws.users[0].email).toBe('owner@company.com');
+      expect(ws.users[0].role).toBe('admin');
+      expect(ws.projects).toHaveLength(1);
+      expect(ws.projects[0].tasks).toHaveLength(0);
+    } finally {
+      await cleanInst.db.close();
+    }
   });
 });

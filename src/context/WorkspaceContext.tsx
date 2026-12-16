@@ -214,15 +214,39 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
     let closed = false;
     let ws: WebSocket | null = null;
     let retryTimer: ReturnType<typeof setTimeout> | null = null;
+    let pollTimer: ReturnType<typeof setInterval> | null = null;
+    let consecutiveFailures = 0;
+
+    const startQuietPolling = () => {
+      if (pollTimer || closed) return;
+      pollTimer = setInterval(() => {
+        if (document.visibilityState === 'visible') {
+          void refreshWorkspace();
+        }
+      }, 30_000);
+    };
 
     const connect = () => {
       if (closed) return;
       const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+      let opened = false;
       ws = new WebSocket(`${proto}//${window.location.host}/ws`);
-      ws.onopen = () => setWsConnected(true);
+      ws.onopen = () => {
+        opened = true;
+        consecutiveFailures = 0;
+        setWsConnected(true);
+      };
       ws.onclose = () => {
         setWsConnected(false);
-        if (!closed) retryTimer = setTimeout(connect, 3000);
+        if (closed) return;
+        if (!opened) {
+          consecutiveFailures += 1;
+          if (consecutiveFailures >= 2) {
+            startQuietPolling();
+            return;
+          }
+        }
+        retryTimer = setTimeout(connect, 3000);
       };
       ws.onmessage = (ev) => {
         try {
@@ -247,6 +271,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
     return () => {
       closed = true;
       if (retryTimer) clearTimeout(retryTimer);
+      if (pollTimer) clearInterval(pollTimer);
       if (ws) ws.close();
     };
   }, [currentUserId, refreshWorkspace]);

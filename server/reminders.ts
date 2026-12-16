@@ -1,8 +1,8 @@
 import { diffCalendarDays, relDate } from '../src/utils/dates';
 import { isDoneColumnId } from '../src/utils/financials';
 import { userCanAccessProject } from './auth';
-import type { FlowBoardDB } from './db';
 import type { EmailTransport } from './email';
+import type { FlowBoardStore } from './store';
 
 /**
  * Evaluates time-based reminders across all projects with DB deduplication:
@@ -10,11 +10,11 @@ import type { EmailTransport } from './email';
  * - Active sprints ending within 24 hours
  * - Upcoming meetings scheduled for today
  */
-export async function runReminderSweep(db: FlowBoardDB, emailTransport: EmailTransport): Promise<number> {
+export async function runReminderSweep(db: FlowBoardStore, emailTransport: EmailTransport): Promise<number> {
   const today = relDate(0);
-  const users = db.getUsers();
+  const users = await db.getUsers();
   const userMap = new Map(users.map((u) => [u.id, u]));
-  const projects = db.getProjects();
+  const projects = await db.getProjects();
   let createdCount = 0;
 
   for (const p of projects) {
@@ -34,10 +34,10 @@ export async function runReminderSweep(db: FlowBoardDB, emailTransport: EmailTra
 
       if (daysUntilDue === 0 || daysUntilDue === 1) {
         const dedupeKey = `task-due:${t.id}:${today}`;
-        if (!db.hasSentReminder(dedupeKey)) {
+        if (!(await db.hasSentReminder(dedupeKey))) {
           const title = daysUntilDue === 0 ? `${t.key} is due today` : `${t.key} is due tomorrow`;
           const body = `"${t.title}" in ${p.name} is due ${t.dueDate}.`;
-          db.addNotification({
+          await db.addNotification({
             userId: assignee.id,
             type: 'reminder',
             title,
@@ -46,7 +46,7 @@ export async function runReminderSweep(db: FlowBoardDB, emailTransport: EmailTra
             taskId: t.id,
             targetTab: 'board',
           });
-          db.markReminderSent(dedupeKey);
+          await db.markReminderSent(dedupeKey);
           createdCount++;
           if (assignee.notificationPrefs.email) {
             await emailTransport.send({ to: assignee.email, subject: `[FlowBoard] ${title}`, text: body });
@@ -54,10 +54,10 @@ export async function runReminderSweep(db: FlowBoardDB, emailTransport: EmailTra
         }
       } else if (daysUntilDue < 0) {
         const dedupeKey = `task-overdue:${t.id}:${today}`;
-        if (!db.hasSentReminder(dedupeKey)) {
+        if (!(await db.hasSentReminder(dedupeKey))) {
           const title = `${t.key} is overdue (${Math.abs(daysUntilDue)}d)`;
           const body = `"${t.title}" in ${p.name} passed its due date (${t.dueDate}).`;
-          db.addNotification({
+          await db.addNotification({
             userId: assignee.id,
             type: 'reminder',
             title,
@@ -66,7 +66,7 @@ export async function runReminderSweep(db: FlowBoardDB, emailTransport: EmailTra
             taskId: t.id,
             targetTab: 'board',
           });
-          db.markReminderSent(dedupeKey);
+          await db.markReminderSent(dedupeKey);
           createdCount++;
         }
       }
@@ -86,8 +86,8 @@ export async function runReminderSweep(db: FlowBoardDB, emailTransport: EmailTra
         );
         for (const lead of leads) {
           const dedupeKey = `sprint-end:${sp.id}:${lead.id}:${today}`;
-          if (!db.hasSentReminder(dedupeKey)) {
-            db.addNotification({
+          if (!(await db.hasSentReminder(dedupeKey))) {
+            await db.addNotification({
               userId: lead.id,
               type: 'reminder',
               title: `${sp.name} ends ${daysLeft === 0 ? 'today' : 'tomorrow'}`,
@@ -96,7 +96,7 @@ export async function runReminderSweep(db: FlowBoardDB, emailTransport: EmailTra
               targetTab: 'sprints',
               targetEntityId: sp.id,
             });
-            db.markReminderSent(dedupeKey);
+            await db.markReminderSent(dedupeKey);
             createdCount++;
           }
         }
@@ -117,8 +117,8 @@ export async function runReminderSweep(db: FlowBoardDB, emailTransport: EmailTra
           continue;
         }
         const dedupeKey = `meeting-today:${mt.id}:${uid}:${today}`;
-        if (!db.hasSentReminder(dedupeKey)) {
-          db.addNotification({
+        if (!(await db.hasSentReminder(dedupeKey))) {
+          await db.addNotification({
             userId: uid,
             type: 'meeting',
             title: `Meeting today: ${mt.title}`,
@@ -127,7 +127,7 @@ export async function runReminderSweep(db: FlowBoardDB, emailTransport: EmailTra
             targetTab: 'meetings',
             targetEntityId: mt.id,
           });
-          db.markReminderSent(dedupeKey);
+          await db.markReminderSent(dedupeKey);
           createdCount++;
         }
       }

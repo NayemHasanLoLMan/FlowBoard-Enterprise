@@ -1,5 +1,5 @@
 import React, { useEffect, useId, useState } from 'react';
-import { Monitor, Plus, Shield, Trash2, UserPlus } from 'lucide-react';
+import { Ban, CheckCircle2, KeyRound, Lock, Monitor, Plus, Shield, Trash2, UserPlus } from 'lucide-react';
 import { ROLES } from '../../constants/rbac';
 import { api, type SessionInfo } from '../../services/api';
 import type { Project, RoleId, User } from '../../types';
@@ -12,7 +12,7 @@ interface TeamPermissionsViewProps {
   canManage: boolean;
   onUpdateUser: (
     userId: string,
-    patch: Partial<Pick<User, 'role' | 'projectIds' | 'hourlyRate' | 'weeklyCapacity'>>
+    patch: Partial<Pick<User, 'role' | 'status' | 'projectIds' | 'hourlyRate' | 'weeklyCapacity'>>
   ) => Promise<void>;
   onInviteUser: (payload: {
     name: string;
@@ -48,6 +48,10 @@ export function TeamPermissionsView({
 
   const [sessions, setSessions] = useState<SessionInfo[]>([]);
   const [currentSessionId, setCurrentSessionId] = useState<string>('');
+  const [currentPassword, setCurrentPassword] = useState('');
+  const [newPassword, setNewPassword] = useState('');
+  const [changingPw, setChangingPw] = useState(false);
+  const [issuedResetToken, setIssuedResetToken] = useState<{ email: string; token: string } | null>(null);
 
   const nameId = useId();
   const emailId = useId();
@@ -92,6 +96,43 @@ export function TeamPermissionsView({
       onToast('Session revoked', 'success');
     } catch (err) {
       onToast(err instanceof Error ? err.message : 'Failed to revoke session', 'error');
+    }
+  };
+
+  const handleRevokeOtherSessions = async () => {
+    try {
+      const res = await api.revokeOtherSessions();
+      setSessions((prev) => prev.filter((s) => s.id === currentSessionId));
+      onToast(`Signed out ${res.revoked} other session(s)`, 'success');
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Failed to revoke sessions', 'error');
+    }
+  };
+
+  const handleChangePassword = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (changingPw || newPassword.length < 8) return;
+    setChangingPw(true);
+    try {
+      await api.changePassword(currentPassword, newPassword);
+      setCurrentPassword('');
+      setNewPassword('');
+      setSessions((prev) => prev.filter((s) => s.id === currentSessionId));
+      onToast('Password updated and other sessions revoked', 'success');
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Failed to change password', 'error');
+    } finally {
+      setChangingPw(false);
+    }
+  };
+
+  const handleResetUserPassword = async (user: User) => {
+    try {
+      const res = await api.resetUserPassword(user.id);
+      setIssuedResetToken({ email: user.email, token: res.resetToken });
+      onToast(`Generated single-use reset token for ${user.name}`, 'success');
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Failed to generate reset token', 'error');
     }
   };
 
@@ -215,6 +256,26 @@ export function TeamPermissionsView({
           </form>
         )}
 
+        {issuedResetToken && (
+          <div className="mb-4 p-3.5 rounded-xl bg-amber-50 dark:bg-amber-500/10 border border-amber-200 dark:border-amber-500/30 flex flex-wrap items-center justify-between gap-2 text-xs">
+            <div className="min-w-0">
+              <div className="font-semibold text-amber-900 dark:text-amber-200">
+                Single-use reset token for {issuedResetToken.email} (valid 72h, existing sessions revoked)
+              </div>
+              <code className="block mt-1 font-mono text-[11px] break-all text-amber-800 dark:text-amber-300">
+                {issuedResetToken.token}
+              </code>
+            </div>
+            <button
+              type="button"
+              onClick={() => setIssuedResetToken(null)}
+              className="px-2.5 py-1 rounded-lg border border-amber-300 dark:border-amber-500/40 text-amber-900 dark:text-amber-200 font-semibold"
+            >
+              Dismiss
+            </button>
+          </div>
+        )}
+
         <div className="overflow-x-auto">
           <table className="w-full text-left border-collapse">
             <thead>
@@ -239,7 +300,14 @@ export function TeamPermissionsView({
                           {u.initials}
                         </span>
                         <div>
-                          <div className="font-semibold text-slate-900 dark:text-white">{u.name}</div>
+                          <div className="font-semibold text-slate-900 dark:text-white flex items-center gap-1.5">
+                            <span>{u.name}</span>
+                            {u.status !== 'active' && (
+                              <span className="text-[10px] px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 dark:bg-amber-500/20 dark:text-amber-300 capitalize">
+                                {u.status}
+                              </span>
+                            )}
+                          </div>
                           <div className="text-[11px] text-slate-400">{u.email} • {u.title}</div>
                         </div>
                       </div>
@@ -283,16 +351,46 @@ export function TeamPermissionsView({
                     })}
                     {canManage && (
                       <td className="py-3.5 pl-3 text-right">
-                        {u.id !== currentUserId && !isLastAdmin && (
-                          <button
-                            type="button"
-                            onClick={() => void onDeleteUser(u.id)}
-                            aria-label={`Remove ${u.name}`}
-                            className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-500/10"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                          </button>
-                        )}
+                        <div className="inline-flex items-center gap-1">
+                          {u.id !== currentUserId && (
+                            <button
+                              type="button"
+                              onClick={() => void handleResetUserPassword(u)}
+                              title={`Generate password reset token for ${u.name}`}
+                              aria-label={`Reset password for ${u.name}`}
+                              className="p-1.5 rounded-lg text-slate-400 hover:text-indigo-600 hover:bg-indigo-50 dark:hover:bg-indigo-500/10"
+                            >
+                              <KeyRound className="w-3.5 h-3.5" />
+                            </button>
+                          )}
+                          {u.id !== currentUserId && !isLastAdmin && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                void onUpdateUser(u.id, { status: u.status === 'disabled' ? 'active' : 'disabled' })
+                              }
+                              title={u.status === 'disabled' ? `Re-enable ${u.name}` : `Disable ${u.name}`}
+                              aria-label={u.status === 'disabled' ? `Re-enable ${u.name}` : `Disable ${u.name}`}
+                              className="p-1.5 rounded-lg text-slate-400 hover:text-amber-600 hover:bg-amber-50 dark:hover:bg-amber-500/10"
+                            >
+                              {u.status === 'disabled' ? (
+                                <CheckCircle2 className="w-3.5 h-3.5 text-emerald-500" />
+                              ) : (
+                                <Ban className="w-3.5 h-3.5" />
+                              )}
+                            </button>
+                          )}
+                          {u.id !== currentUserId && !isLastAdmin && (
+                            <button
+                              type="button"
+                              onClick={() => void onDeleteUser(u.id)}
+                              aria-label={`Remove ${u.name}`}
+                              className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-500/10"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          )}
+                        </div>
                       </td>
                     )}
                   </tr>
@@ -316,42 +414,90 @@ export function TeamPermissionsView({
           ))}
         </div>
 
-        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5">
-          <h3 className="text-sm font-bold flex items-center gap-2 mb-3">
-            <Monitor className="w-4 h-4 text-indigo-500" aria-hidden="true" />
-            Your Active Sessions ({sessions.length})
-          </h3>
-          <div className="space-y-2 max-h-52 overflow-y-auto">
-            {sessions.map((s) => (
-              <div
-                key={s.id}
-                className="flex items-center justify-between gap-2 p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200/70 dark:border-slate-800 text-xs"
-              >
-                <div className="min-w-0">
-                  <div className="font-semibold flex items-center gap-2">
-                    <span className="truncate">{s.ipAddress || 'Local'}</span>
-                    {s.id === currentSessionId && (
-                      <span className="text-[10px] px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-700 dark:bg-emerald-500/20 dark:text-emerald-300">
-                        Current
-                      </span>
-                    )}
+        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 space-y-5">
+          <div>
+            <div className="flex items-center justify-between gap-2 mb-3">
+              <h3 className="text-sm font-bold flex items-center gap-2">
+                <Monitor className="w-4 h-4 text-indigo-500" aria-hidden="true" />
+                Your Active Sessions ({sessions.length})
+              </h3>
+              {sessions.length > 1 && (
+                <button
+                  type="button"
+                  onClick={() => void handleRevokeOtherSessions()}
+                  className="text-[11px] font-semibold text-rose-600 hover:underline"
+                >
+                  Sign out other devices
+                </button>
+              )}
+            </div>
+            <div className="space-y-2 max-h-44 overflow-y-auto">
+              {sessions.map((s) => (
+                <div
+                  key={s.id}
+                  className="flex items-center justify-between gap-2 p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200/70 dark:border-slate-800 text-xs"
+                >
+                  <div className="min-w-0">
+                    <div className="font-semibold flex items-center gap-2">
+                      <span className="truncate">{s.ipAddress || 'Local'}</span>
+                      {s.id === currentSessionId && (
+                        <span className="text-[10px] px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-700 dark:bg-emerald-500/20 dark:text-emerald-300">
+                          Current
+                        </span>
+                      )}
+                    </div>
+                    <div className="text-[11px] text-slate-400 truncate">
+                      Started {formatRelativeTime(s.createdAt)} • {s.userAgent || 'Browser'}
+                    </div>
                   </div>
-                  <div className="text-[11px] text-slate-400 truncate">
-                    Started {formatRelativeTime(s.createdAt)} • {s.userAgent || 'Browser'}
-                  </div>
+                  {s.id !== currentSessionId && (
+                    <button
+                      type="button"
+                      onClick={() => void handleRevokeSession(s.id)}
+                      className="px-2.5 py-1 rounded-lg text-[11px] font-semibold text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-500/10 border border-rose-200 dark:border-rose-500/30 shrink-0"
+                    >
+                      Revoke
+                    </button>
+                  )}
                 </div>
-                {s.id !== currentSessionId && (
-                  <button
-                    type="button"
-                    onClick={() => void handleRevokeSession(s.id)}
-                    className="px-2.5 py-1 rounded-lg text-[11px] font-semibold text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-500/10 border border-rose-200 dark:border-rose-500/30 shrink-0"
-                  >
-                    Revoke
-                  </button>
-                )}
-              </div>
-            ))}
+              ))}
+            </div>
           </div>
+
+          <form onSubmit={handleChangePassword} className="pt-4 border-t border-slate-200 dark:border-slate-800 space-y-2.5">
+            <h4 className="text-xs font-bold flex items-center gap-1.5">
+              <Lock className="w-3.5 h-3.5 text-indigo-500" aria-hidden="true" />
+              Change Password
+            </h4>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              <input
+                type="password"
+                required
+                value={currentPassword}
+                onChange={(e) => setCurrentPassword(e.target.value)}
+                placeholder="Current password"
+                autoComplete="current-password"
+                className="px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"
+              />
+              <input
+                type="password"
+                required
+                minLength={8}
+                value={newPassword}
+                onChange={(e) => setNewPassword(e.target.value)}
+                placeholder="New password (8+ chars)"
+                autoComplete="new-password"
+                className="px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"
+              />
+            </div>
+            <button
+              type="submit"
+              disabled={changingPw || newPassword.length < 8}
+              className="px-3.5 py-1.5 rounded-lg bg-slate-900 dark:bg-indigo-600 hover:opacity-90 disabled:opacity-50 text-white text-xs font-semibold"
+            >
+              {changingPw ? 'Updating…' : 'Update Password'}
+            </button>
+          </form>
         </div>
       </div>
     </div>

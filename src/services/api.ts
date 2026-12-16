@@ -127,6 +127,17 @@ export const api = {
   listSessions: () => request<{ currentSessionId: string; sessions: SessionInfo[] }>('/api/v1/auth/sessions'),
   revokeSession: (sessionId: string) =>
     request<{ ok: boolean }>(`/api/v1/auth/sessions/${encodeURIComponent(sessionId)}`, { method: 'DELETE' }),
+  revokeOtherSessions: () => request<{ ok: boolean; revoked: number }>('/api/v1/auth/sessions/revoke-others', { method: 'POST' }),
+  changePassword: (currentPassword: string, newPassword: string) =>
+    request<{ ok: boolean }>('/api/v1/auth/change-password', {
+      method: 'POST',
+      body: JSON.stringify({ currentPassword, newPassword }),
+    }),
+  resetUserPassword: (userId: string) =>
+    request<{ ok: boolean; resetToken: string; workspace: WorkspaceData }>(
+      `/api/v1/users/${encodeURIComponent(userId)}/reset-password`,
+      { method: 'POST' }
+    ),
 
   getWorkspace: () => request<WorkspaceData>('/api/v1/workspace'),
   setTheme: (theme: ThemeMode) =>

@@ -9,7 +9,7 @@ export function AuthScreen() {
   const [name, setName] = useState('');
   const [title, setTitle] = useState('');
   const [inviteToken, setInviteToken] = useState('');
-  const [email, setEmail] = useState('alex@flowboard.io');
+  const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [submitting, setSubmitting] = useState(false);
 
@@ -83,7 +83,7 @@ export function AuthScreen() {
             <Shield className="w-4 h-4 text-emerald-400" aria-hidden="true" />
             Scrypt Auth • HTTP-Only Sessions • Server RBAC
           </span>
-          <span>v4.0 Production</span>
+          <span>v5.0 Production</span>
         </div>
       </div>
 
