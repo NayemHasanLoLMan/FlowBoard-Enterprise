@@ -246,7 +246,7 @@ export function TaskDetailDrawer({
       }`}
     >
       <div
-        className="fb-modal-backdrop absolute inset-0 bg-slate-950/55 backdrop-blur-xs"
+        className="fb-modal-backdrop absolute inset-0 bg-slate-950/65 backdrop-blur-md"
         onClick={onClose}
         aria-hidden="true"
       />
@@ -257,8 +257,8 @@ export function TaskDetailDrawer({
         aria-label={`Issue ${task.key} Details`}
         className={
           expanded
-            ? 'fb-modal-enter relative w-full max-w-5xl h-[92vh] bg-white dark:bg-slate-900 rounded-t-2xl sm:rounded-2xl shadow-2xl border border-slate-200 dark:border-slate-800 flex flex-col overflow-hidden'
-            : 'fb-slide-over relative w-full max-w-4xl h-full bg-white dark:bg-slate-900 border-l border-slate-200 dark:border-slate-800 shadow-2xl flex flex-col overflow-hidden'
+            ? 'fb-modal-enter fb-glass relative w-full max-w-5xl h-[92vh] rounded-t-2xl sm:rounded-2xl shadow-[0_32px_90px_rgba(0,0,0,0.65)] border border-slate-200/80 dark:border-white/12 flex flex-col overflow-hidden'
+            : 'fb-slide-over fb-glass relative w-full max-w-4xl h-full border-l border-slate-200/80 dark:border-white/12 shadow-[0_32px_90px_rgba(0,0,0,0.65)] flex flex-col overflow-hidden'
         }
       >
         {/* Breadcrumb Header */}

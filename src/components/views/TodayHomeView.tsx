@@ -143,20 +143,12 @@ export function TodayHomeView({
         subtitle={`Focused priorities, active sprints, and upcoming meetings across ${projects.length} project(s)`}
         actions={
           <>
-            <button
-              type="button"
-              onClick={() => void onRunReminders()}
-              className="inline-flex items-center gap-2 h-9 px-3.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
-            >
-              <RefreshCw className="w-3.5 h-3.5 text-slate-400" strokeWidth={1.5} aria-hidden="true" />
+            <button type="button" onClick={() => void onRunReminders()} className="fb-btn-glass">
+              <RefreshCw className="w-4 h-4 text-slate-400" strokeWidth={1.6} aria-hidden="true" />
               Check reminders
             </button>
-            <button
-              type="button"
-              onClick={onOpenCalendar}
-              className="inline-flex items-center gap-2 h-9 px-3.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 active:scale-[0.98] text-white text-xs font-medium transition-[background-color,transform]"
-            >
-              <Calendar className="w-3.5 h-3.5" strokeWidth={1.5} aria-hidden="true" />
+            <button type="button" onClick={onOpenCalendar} className="fb-btn-primary">
+              <Calendar className="w-4 h-4" strokeWidth={1.6} aria-hidden="true" />
               Workspace calendar
             </button>
           </>
@@ -167,31 +159,27 @@ export function TodayHomeView({
       {summary.totalWorkspaceOpenTasks === 0 && primaryProject && (
         <section
           aria-label="Getting started"
-          className="bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 rounded-2xl p-6"
+          className="fb-glass fb-spotlight border border-slate-200/80 dark:border-white/10 rounded-2xl p-6"
         >
           <div className="flex flex-wrap items-center justify-between gap-3 mb-5">
             <div>
               <p className="font-mono text-[11px] text-indigo-600 dark:text-indigo-400">Workspace ready</p>
-              <h3 className="text-base font-medium text-slate-900 dark:text-slate-100 mt-0.5">
+              <h3 className="text-lg font-medium text-slate-900 dark:text-slate-100 mt-0.5">
                 Start your first delivery cycle in 3 steps
               </h3>
             </div>
             {canCreateTask && onCreateTask && (
-              <button
-                type="button"
-                onClick={onCreateTask}
-                className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg bg-indigo-600 hover:bg-indigo-700 active:scale-[0.98] text-white text-xs font-medium transition-[background-color,transform]"
-              >
-                <Plus className="w-3.5 h-3.5" strokeWidth={1.75} aria-hidden="true" />
+              <button type="button" onClick={onCreateTask} className="fb-btn-primary">
+                <Plus className="w-4 h-4" strokeWidth={2} aria-hidden="true" />
                 Create first task
               </button>
             )}
           </div>
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-3 fb-stagger">
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-4 fb-stagger">
             <button
               type="button"
               onClick={() => (canCreateTask && onCreateTask ? onCreateTask() : onNavigateProjectTab(primaryProject.id, 'board'))}
-              className="text-left p-4 rounded-xl bg-slate-50/80 dark:bg-slate-800/40 border border-slate-200/80 dark:border-slate-800 fb-card-interactive"
+              className="text-left p-5 rounded-2xl bg-white/70 dark:bg-white/[0.04] border border-slate-200/80 dark:border-white/10 fb-spotlight fb-card-interactive"
             >
               <span className="font-mono text-[11px] text-slate-400">01</span>
               <div className="text-sm font-medium text-slate-900 dark:text-slate-100 mt-1.5 flex items-center justify-between">
@@ -205,7 +193,7 @@ export function TodayHomeView({
             <button
               type="button"
               onClick={() => onNavigateProjectTab(primaryProject.id, 'sprints')}
-              className="text-left p-4 rounded-xl bg-slate-50/80 dark:bg-slate-800/40 border border-slate-200/80 dark:border-slate-800 fb-card-interactive"
+              className="text-left p-5 rounded-2xl bg-white/70 dark:bg-white/[0.04] border border-slate-200/80 dark:border-white/10 fb-spotlight fb-card-interactive"
             >
               <span className="font-mono text-[11px] text-slate-400">02</span>
               <div className="text-sm font-medium text-slate-900 dark:text-slate-100 mt-1.5 flex items-center justify-between">
@@ -223,7 +211,7 @@ export function TodayHomeView({
                   ? onOpenTeam()
                   : onNavigateProjectTab(primaryProject.id, 'docs')
               }
-              className="text-left p-4 rounded-xl bg-slate-50/80 dark:bg-slate-800/40 border border-slate-200/80 dark:border-slate-800 fb-card-interactive"
+              className="text-left p-5 rounded-2xl bg-white/70 dark:bg-white/[0.04] border border-slate-200/80 dark:border-white/10 fb-spotlight fb-card-interactive"
             >
               <span className="font-mono text-[11px] text-slate-400">03</span>
               <div className="text-sm font-medium text-slate-900 dark:text-slate-100 mt-1.5 flex items-center justify-between">
@@ -242,34 +230,34 @@ export function TodayHomeView({
 
       {/* Compact Tabular KPI Row */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 fb-stagger">
-        <div className="bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 rounded-xl p-5">
+        <div className="fb-glass fb-spotlight fb-card-interactive border border-slate-200/80 dark:border-white/10 rounded-2xl p-5">
           <div className="text-xs text-slate-500 dark:text-slate-400">Overdue &amp; blocked</div>
           <div
-            className={`text-[28px] leading-none font-medium tabular-nums mt-2.5 ${
-              summary.overdueOrBlocked.length > 0 ? 'text-rose-600 dark:text-rose-400' : 'text-slate-900 dark:text-slate-100'
+            className={`text-[30px] leading-none font-medium tabular-nums mt-2.5 ${
+              summary.overdueOrBlocked.length > 0 ? 'text-rose-500' : 'text-slate-900 dark:text-slate-100'
             }`}
           >
             {summary.overdueOrBlocked.length}
           </div>
           <div className="text-xs text-slate-400 mt-2">Assigned to you</div>
         </div>
-        <div className="bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 rounded-xl p-5">
+        <div className="fb-glass fb-spotlight fb-card-interactive border border-slate-200/80 dark:border-white/10 rounded-2xl p-5">
           <div className="text-xs text-slate-500 dark:text-slate-400">Due this week</div>
-          <div className="text-[28px] leading-none font-medium tabular-nums mt-2.5 text-slate-900 dark:text-slate-100">
+          <div className="text-[30px] leading-none font-medium tabular-nums mt-2.5 text-slate-900 dark:text-slate-100">
             {summary.dueThisWeek.length}
           </div>
           <div className="text-xs text-slate-400 mt-2">Next 7 days</div>
         </div>
-        <div className="bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 rounded-xl p-5">
+        <div className="fb-glass fb-spotlight fb-card-interactive border border-slate-200/80 dark:border-white/10 rounded-2xl p-5">
           <div className="text-xs text-slate-500 dark:text-slate-400">Active sprints</div>
-          <div className="text-[28px] leading-none font-medium tabular-nums mt-2.5 text-slate-900 dark:text-slate-100">
+          <div className="text-[30px] leading-none font-medium tabular-nums mt-2.5 text-slate-900 dark:text-slate-100">
             {summary.activeSprints.length}
           </div>
           <div className="text-xs text-slate-400 mt-2">Across {projects.length} project(s)</div>
         </div>
-        <div className="bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 rounded-xl p-5">
+        <div className="fb-glass fb-spotlight fb-card-interactive border border-slate-200/80 dark:border-white/10 rounded-2xl p-5">
           <div className="text-xs text-slate-500 dark:text-slate-400">Unread alerts</div>
-          <div className="text-[28px] leading-none font-medium tabular-nums mt-2.5 text-slate-900 dark:text-slate-100">
+          <div className="text-[30px] leading-none font-medium tabular-nums mt-2.5 text-slate-900 dark:text-slate-100">
             {summary.unread.length}
           </div>
           <div className="text-xs text-slate-400 mt-2">{summary.upcomingMeetings.length} upcoming meetings</div>
@@ -286,7 +274,7 @@ export function TodayHomeView({
                 key={sprint.id}
                 type="button"
                 onClick={() => onNavigateProjectTab(project.id, 'board')}
-                className="text-left bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 rounded-xl p-5 fb-card-interactive"
+                className="text-left fb-glass fb-spotlight fb-card-interactive border border-slate-200/80 dark:border-white/10 rounded-2xl p-5"
               >
                 <div className="flex items-center justify-between gap-2 mb-1.5">
                   <span className="text-sm font-medium text-slate-900 dark:text-slate-100 flex items-center gap-2 truncate">

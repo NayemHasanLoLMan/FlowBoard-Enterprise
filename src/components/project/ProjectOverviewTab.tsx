@@ -223,16 +223,16 @@ export function ProjectOverviewTab({
 
   return (
     <div className="p-6 lg:p-8 max-w-[1440px] mx-auto space-y-6">
-      {/* Project Control Panel Hero: Status, Progress Bar & Quick Actions */}
-      <div className="bg-white dark:bg-slate-900 border border-slate-200/90 dark:border-slate-800 rounded-2xl p-6 space-y-5 shadow-[0_1px_2px_rgba(0,0,0,0.04)]">
+      {/* Project Control Panel Hero: Frosted Glass, Lighting & Big Simplistic Actions */}
+      <div className="fb-glass fb-spotlight border border-slate-200/80 dark:border-white/10 rounded-2xl p-6 space-y-5 shadow-[0_14px_40px_-14px_rgba(0,0,0,0.35)]">
         <div className="flex flex-col md:flex-row md:items-start justify-between gap-4">
           <div className="space-y-2 max-w-2xl">
             <div className="flex items-center gap-2.5 flex-wrap">
               <span className="w-2.5 h-2.5 rounded-full shrink-0" style={{ backgroundColor: project.color }} aria-hidden="true" />
-              <span className="fb-ledger-stamp px-2 py-0.5 rounded-md bg-slate-100 dark:bg-slate-800 border border-slate-200/80 dark:border-slate-700/80">
+              <span className="fb-ledger-stamp px-2 py-0.5 rounded-md bg-slate-100 dark:bg-white/[0.06] border border-slate-200/80 dark:border-white/10">
                 {project.key}
               </span>
-              <h2 className="font-display text-2xl font-semibold tracking-[-0.025em] text-slate-900 dark:text-slate-50">
+              <h2 className="font-display text-3xl font-normal tracking-[-0.02em] text-slate-900 dark:text-slate-50">
                 {project.name}
               </h2>
               <span className={`inline-flex items-center gap-1.5 text-[11px] font-medium px-2.5 py-0.5 rounded-full border ${HEALTH_META[project.health].badge}`}>
@@ -252,7 +252,7 @@ export function ProjectOverviewTab({
                 id={healthId}
                 value={project.health}
                 onChange={(e) => onUpdateHealth(e.target.value as HealthStatus)}
-                className="h-8 text-xs font-medium px-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950"
+                className="h-10 text-xs font-medium px-3.5 rounded-xl border border-slate-200 dark:border-white/12 bg-white/80 dark:bg-white/[0.06]"
               >
                 <option value="on-track">On Track</option>
                 <option value="at-risk">At Risk</option>
@@ -262,59 +262,43 @@ export function ProjectOverviewTab({
           )}
         </div>
 
-        {/* Overall Completion Bar + Hub Quick Actions */}
-        <div className="pt-4 border-t border-slate-100 dark:border-slate-800 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-          <div className="flex-1 max-w-md space-y-1.5">
+        {/* Overall Completion Bar + Big Simplistic Actions */}
+        <div className="pt-4 border-t border-slate-200/70 dark:border-white/8 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+          <div className="flex-1 max-w-md space-y-2">
             <div className="flex items-center justify-between text-xs">
               <span className="font-medium text-slate-600 dark:text-slate-300">Overall Delivery Progress</span>
               <span className="font-mono font-medium tabular-nums text-indigo-600 dark:text-indigo-400">
                 {metrics.pct}% ({metrics.doneTasks}/{project.tasks.length} tasks)
               </span>
             </div>
-            <div className="h-2 rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden">
+            <div className="h-2.5 rounded-full bg-slate-200/80 dark:bg-white/[0.08] overflow-hidden">
               <div
-                className="h-full rounded-full bg-indigo-600 fb-progress-fill"
+                className="h-full rounded-full bg-indigo-500 fb-progress-fill"
                 style={{ width: `${metrics.pct}%` }}
               />
             </div>
           </div>
 
           {onQuickAction && (
-            <div className="flex flex-wrap items-center gap-2 text-xs">
+            <div className="flex flex-wrap items-center gap-2.5">
               {perms.canEditTasks && (
-                <button
-                  type="button"
-                  onClick={() => onQuickAction('task')}
-                  className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg bg-indigo-600 hover:bg-indigo-700 active:scale-[0.98] text-white font-medium transition-[background-color,transform]"
-                >
-                  <Plus className="w-3.5 h-3.5" aria-hidden="true" /> Create Task
+                <button type="button" onClick={() => onQuickAction('task')} className="fb-btn-primary">
+                  <Plus className="w-4 h-4" strokeWidth={2} aria-hidden="true" /> Create Task
                 </button>
               )}
               {perms.canManageRequirements && (
-                <button
-                  type="button"
-                  onClick={() => onQuickAction('requirement')}
-                  className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg border border-slate-200 dark:border-slate-800 hover:bg-slate-50 dark:hover:bg-slate-800 font-medium transition-colors"
-                >
-                  <ClipboardList className="w-3.5 h-3.5 text-indigo-500" aria-hidden="true" /> Add Requirement
+                <button type="button" onClick={() => onQuickAction('requirement')} className="fb-btn-glass">
+                  <ClipboardList className="w-4 h-4 text-indigo-400" strokeWidth={1.6} aria-hidden="true" /> Add Requirement
                 </button>
               )}
               {perms.canEditDocs && (
-                <button
-                  type="button"
-                  onClick={() => onQuickAction('document')}
-                  className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg border border-slate-200 dark:border-slate-800 hover:bg-slate-50 dark:hover:bg-slate-800 font-medium transition-colors"
-                >
-                  <Upload className="w-3.5 h-3.5 text-indigo-500" aria-hidden="true" /> Upload Document
+                <button type="button" onClick={() => onQuickAction('document')} className="fb-btn-glass">
+                  <Upload className="w-4 h-4 text-indigo-400" strokeWidth={1.6} aria-hidden="true" /> Upload Document
                 </button>
               )}
               {perms.canManageMeetings && (
-                <button
-                  type="button"
-                  onClick={() => onQuickAction('meeting')}
-                  className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg border border-slate-200 dark:border-slate-800 hover:bg-slate-50 dark:hover:bg-slate-800 font-medium transition-colors"
-                >
-                  <Video className="w-3.5 h-3.5 text-indigo-500" aria-hidden="true" /> Schedule Meeting
+                <button type="button" onClick={() => onQuickAction('meeting')} className="fb-btn-glass">
+                  <Video className="w-4 h-4 text-indigo-400" strokeWidth={1.6} aria-hidden="true" /> Schedule Meeting
                 </button>
               )}
             </div>
@@ -327,7 +311,7 @@ export function ProjectOverviewTab({
         <button
           type="button"
           onClick={() => onNavigateTab?.('board')}
-          className="text-left bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 rounded-xl p-5 fb-card-interactive"
+          className="text-left fb-glass fb-spotlight fb-card-interactive border border-slate-200/80 dark:border-white/10 rounded-2xl p-5"
         >
           <div className="text-xs text-slate-500 font-medium">Tasks Breakdown</div>
           <div className="text-2xl font-bold mt-1">{metrics.openTasks} open</div>

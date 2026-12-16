@@ -70,18 +70,18 @@ function SidebarBtn({
       onFocus={onPrefetch}
       aria-label={label}
       title={collapsed ? label : undefined}
-      className={`relative w-full h-8.5 flex items-center gap-2.5 px-2.5 rounded-lg text-[13px] transition-colors ${
+      className={`relative w-full h-9.5 flex items-center gap-2.5 px-3 rounded-xl text-[13.5px] transition-[background-color,border-color,color,transform,box-shadow] duration-200 ${
         active
-          ? 'bg-white dark:bg-slate-800/90 text-slate-900 dark:text-slate-50 font-medium border border-slate-200/90 dark:border-slate-700/80 shadow-[0_1px_2px_rgba(0,0,0,0.05)]'
+          ? 'bg-white dark:bg-white/[0.08] text-slate-900 dark:text-slate-50 font-medium border border-slate-200/90 dark:border-white/12 shadow-[0_4px_14px_rgba(0,0,0,0.08)] dark:shadow-[0_6px_18px_rgba(0,0,0,0.35)]'
           : restricted
           ? 'text-slate-400/50 dark:text-slate-600 cursor-not-allowed font-normal border border-transparent'
-          : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 hover:bg-slate-200/50 dark:hover:bg-slate-800/60 font-normal border border-transparent'
+          : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 hover:bg-white/60 dark:hover:bg-white/[0.05] hover:translate-x-0.5 font-normal border border-transparent'
       }`}
     >
       {active && (
         <span
           aria-hidden="true"
-          className="absolute left-0 top-1.5 bottom-1.5 w-[2.5px] rounded-r-full bg-indigo-600 dark:bg-indigo-400"
+          className="absolute left-0 top-2 bottom-2 w-[3px] rounded-r-full bg-indigo-500 shadow-[0_0_10px_rgba(200,82,37,0.75)]"
         />
       )}
       <Icon
@@ -253,12 +253,12 @@ export function Sidebar({
 
       <aside
         aria-label="Workspace navigation"
-        className={`fixed lg:static inset-y-0 left-0 z-50 flex flex-col bg-slate-100/90 dark:bg-[#0D0E12] border-r border-slate-200/90 dark:border-slate-800/90 transition-[transform,width] duration-200 ${
+        className={`fixed lg:static inset-y-0 left-0 z-50 flex flex-col fb-glass-sidebar border-r border-slate-200/80 dark:border-white/8 transition-[transform,width] duration-300 ${
           collapsed ? 'lg:w-16' : 'lg:w-64'
         } ${mobileOpen ? 'translate-x-0 w-64' : '-translate-x-full lg:translate-x-0'}`}
       >
         {/* Brand */}
-        <div className="h-14 px-3.5 flex items-center justify-between border-b border-slate-200/80 dark:border-slate-800 shrink-0">
+        <div className="h-16 px-3.5 flex items-center justify-between border-b border-slate-200/80 dark:border-white/8 shrink-0">
           <div className="flex items-center gap-2.5 min-w-0">
             <FlowBoardMark size={28} />
             {!collapsed && (
@@ -478,9 +478,9 @@ export function Sidebar({
 
         {/* Quick Actions */}
         {!collapsed && hasAnyQuickAction && (
-          <div className="px-3 py-3 border-t border-slate-200/80 dark:border-slate-800 shrink-0">
+          <div className="px-3 py-3 border-t border-slate-200/80 dark:border-white/8 shrink-0">
             <div className="text-xs font-medium text-slate-400 mb-2">Quick actions</div>
-            <div className="grid grid-cols-2 gap-1.5 text-xs font-medium">
+            <div className="grid grid-cols-2 gap-2 text-xs font-medium">
               {perms.canEditTasks && (
                 <button
                   type="button"
@@ -488,9 +488,9 @@ export function Sidebar({
                     onQuickAction('task');
                     setMobileOpen(false);
                   }}
-                  className="h-8 flex items-center justify-center gap-1.5 px-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 active:scale-[0.98] text-white transition-[background-color,transform]"
+                  className="fb-btn-primary !h-9.5 !px-3 !text-xs !rounded-xl"
                 >
-                  <Plus className="w-3.5 h-3.5" strokeWidth={1.75} aria-hidden="true" /> Task
+                  <Plus className="w-3.5 h-3.5" strokeWidth={2} aria-hidden="true" /> Task
                 </button>
               )}
               {perms.canManageRequirements && (
@@ -500,9 +500,9 @@ export function Sidebar({
                     onQuickAction('requirement');
                     setMobileOpen(false);
                   }}
-                  className="h-8 flex items-center justify-center gap-1.5 px-2 rounded-lg bg-white dark:bg-slate-800 border border-slate-200/80 dark:border-slate-700/80 hover:bg-slate-50 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 transition-colors"
+                  className="fb-btn-glass !h-9.5 !px-3 !text-xs !rounded-xl"
                 >
-                  <ClipboardList className="w-3.5 h-3.5 text-slate-500" strokeWidth={1.5} aria-hidden="true" /> Req
+                  <ClipboardList className="w-3.5 h-3.5 text-slate-400" strokeWidth={1.6} aria-hidden="true" /> Req
                 </button>
               )}
               {perms.canEditDocs && (
@@ -512,9 +512,9 @@ export function Sidebar({
                     onQuickAction('document');
                     setMobileOpen(false);
                   }}
-                  className="h-8 flex items-center justify-center gap-1.5 px-2 rounded-lg bg-white dark:bg-slate-800 border border-slate-200/80 dark:border-slate-700/80 hover:bg-slate-50 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 transition-colors"
+                  className="fb-btn-glass !h-9.5 !px-3 !text-xs !rounded-xl"
                 >
-                  <Upload className="w-3.5 h-3.5 text-slate-500" strokeWidth={1.5} aria-hidden="true" /> Upload
+                  <Upload className="w-3.5 h-3.5 text-slate-400" strokeWidth={1.6} aria-hidden="true" /> Upload
                 </button>
               )}
               {perms.canManageMeetings && (
@@ -524,9 +524,9 @@ export function Sidebar({
                     onQuickAction('meeting');
                     setMobileOpen(false);
                   }}
-                  className="h-8 flex items-center justify-center gap-1.5 px-2 rounded-lg bg-white dark:bg-slate-800 border border-slate-200/80 dark:border-slate-700/80 hover:bg-slate-50 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 transition-colors"
+                  className="fb-btn-glass !h-9.5 !px-3 !text-xs !rounded-xl"
                 >
-                  <Video className="w-3.5 h-3.5 text-slate-500" strokeWidth={1.5} aria-hidden="true" /> Meeting
+                  <Video className="w-3.5 h-3.5 text-slate-400" strokeWidth={1.6} aria-hidden="true" /> Meeting
                 </button>
               )}
             </div>
@@ -564,12 +564,12 @@ export function Sidebar({
               onClick={() => void toggleTheme()}
               aria-label={data.theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}
               title="Toggle theme"
-              className="flex-1 h-8 flex items-center justify-center gap-1.5 px-2 rounded-lg text-xs font-medium text-slate-600 dark:text-slate-300 hover:bg-white dark:hover:bg-slate-800 border border-slate-200/80 dark:border-slate-800 transition-colors"
+              className="fb-btn-glass flex-1 !h-9.5 !px-2.5 !text-xs !rounded-xl"
             >
               {data.theme === 'dark' ? (
-                <Sun className="w-3.5 h-3.5" strokeWidth={1.5} />
+                <Sun className="w-4 h-4" strokeWidth={1.6} />
               ) : (
-                <Moon className="w-3.5 h-3.5" strokeWidth={1.5} />
+                <Moon className="w-4 h-4" strokeWidth={1.6} />
               )}
               {!collapsed && <span>{data.theme === 'dark' ? 'Light' : 'Dark'}</span>}
             </button>
@@ -579,9 +579,9 @@ export function Sidebar({
                 onClick={resetDemoData}
                 aria-label="Reset workspace data"
                 title="Reset workspace"
-                className="flex-1 h-8 flex items-center justify-center gap-1.5 px-2 rounded-lg text-xs font-medium text-slate-600 dark:text-slate-300 hover:bg-white dark:hover:bg-slate-800 border border-slate-200/80 dark:border-slate-800 transition-colors"
+                className="fb-btn-glass flex-1 !h-9.5 !px-2.5 !text-xs !rounded-xl"
               >
-                <RotateCcw className="w-3.5 h-3.5" strokeWidth={1.5} />
+                <RotateCcw className="w-3.5 h-3.5" strokeWidth={1.6} />
                 {!collapsed && <span>Reset</span>}
               </button>
             )}
@@ -590,9 +590,9 @@ export function Sidebar({
               onClick={() => void logout()}
               aria-label="Sign out"
               title="Sign out"
-              className="h-8 w-8 inline-flex items-center justify-center rounded-lg text-slate-500 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-500/10 border border-slate-200/80 dark:border-slate-800 transition-colors"
+              className="fb-btn-glass !h-9.5 !w-9.5 !p-0 !rounded-xl text-slate-400 hover:text-rose-500"
             >
-              <LogOut className="w-3.5 h-3.5" strokeWidth={1.5} />
+              <LogOut className="w-4 h-4" strokeWidth={1.6} />
             </button>
           </div>
         </div>

@@ -114,11 +114,11 @@ export function PortfolioDashboard({
         subtitle="Cross-project progress, earned-value budget health, team capacity, and audit trail"
       />
 
-      {/* KPI Row — numbers only, tabular alignment */}
+      {/* KPI Row — frosted glass cards with cursor spotlight */}
       <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4 fb-stagger">
-        <div className="bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 rounded-xl p-5">
+        <div className="fb-glass fb-spotlight fb-card-interactive border border-slate-200/80 dark:border-white/10 rounded-2xl p-5">
           <div className="text-xs text-slate-500 dark:text-slate-400">Active projects</div>
-          <div className="text-[28px] leading-none font-medium tabular-nums text-slate-900 dark:text-slate-100 mt-2.5">
+          <div className="text-[30px] leading-none font-medium tabular-nums text-slate-900 dark:text-slate-100 mt-2.5">
             {projects.length}
           </div>
           <div className="text-xs text-slate-400 mt-2 tabular-nums">
@@ -127,9 +127,9 @@ export function PortfolioDashboard({
           </div>
         </div>
 
-        <div className="bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 rounded-xl p-5">
+        <div className="fb-glass fb-spotlight fb-card-interactive border border-slate-200/80 dark:border-white/10 rounded-2xl p-5">
           <div className="text-xs text-slate-500 dark:text-slate-400">Portfolio completion</div>
-          <div className="text-[28px] leading-none font-medium tabular-nums text-slate-900 dark:text-slate-100 mt-2.5">
+          <div className="text-[30px] leading-none font-medium tabular-nums text-slate-900 dark:text-slate-100 mt-2.5">
             {stats.allTasks.length ? Math.round((stats.doneTasks / stats.allTasks.length) * 100) : 0}%
           </div>
           <div className="text-xs text-slate-400 mt-2 tabular-nums">
@@ -137,14 +137,14 @@ export function PortfolioDashboard({
           </div>
         </div>
 
-        <div className="bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 rounded-xl p-5">
+        <div className="fb-glass fb-spotlight fb-card-interactive border border-slate-200/80 dark:border-white/10 rounded-2xl p-5">
           <div className="flex items-center justify-between text-xs text-slate-500 dark:text-slate-400">
             <span>Budget spend</span>
             {!perms.canViewBudget && <Lock className="w-3.5 h-3.5 text-slate-400" strokeWidth={1.5} aria-hidden="true" />}
           </div>
           {perms.canViewBudget ? (
             <>
-              <div className="text-[28px] leading-none font-medium tabular-nums text-slate-900 dark:text-slate-100 mt-2.5">
+              <div className="text-[30px] leading-none font-medium tabular-nums text-slate-900 dark:text-slate-100 mt-2.5">
                 {formatCurrency(stats.totalSpend)}
               </div>
               <div className="text-xs text-slate-400 mt-2 tabular-nums">
@@ -159,9 +159,9 @@ export function PortfolioDashboard({
           )}
         </div>
 
-        <div className="bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 rounded-xl p-5">
+        <div className="fb-glass fb-spotlight fb-card-interactive border border-slate-200/80 dark:border-white/10 rounded-2xl p-5">
           <div className="text-xs text-slate-500 dark:text-slate-400">Overdue &amp; open risks</div>
-          <div className="text-[28px] leading-none font-medium tabular-nums mt-2.5 text-rose-600 dark:text-rose-400">
+          <div className="text-[30px] leading-none font-medium tabular-nums mt-2.5 text-rose-500">
             {stats.overdueTasks + projects.reduce((s, p) => s + p.issues.filter((i) => i.status !== 'Resolved').length, 0)}
           </div>
           <div className="text-xs text-slate-400 mt-2 tabular-nums">{stats.overdueTasks} overdue tasks</div>
@@ -188,7 +188,7 @@ export function PortfolioDashboard({
                   key={p.id}
                   type="button"
                   onClick={() => onSelectProject(p.id)}
-                  className="text-left bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 rounded-xl p-5 fb-card-interactive focus:outline-none focus:ring-2 focus:ring-indigo-600"
+                  className="text-left fb-glass fb-spotlight fb-card-interactive border border-slate-200/80 dark:border-white/10 rounded-2xl p-6 focus:outline-none focus:ring-2 focus:ring-indigo-500"
                 >
                   <div className="flex items-start justify-between gap-2 mb-3">
                     <div className="flex items-center gap-2.5 min-w-0">

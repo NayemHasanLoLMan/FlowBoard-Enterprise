@@ -16,12 +16,12 @@ export function ToastStack({ toasts, onDismiss }: ToastStackProps) {
             key={t.id}
             role={isError ? 'alert' : 'status'}
             aria-live={isError ? 'assertive' : 'polite'}
-            className={`fb-toast-enter relative overflow-hidden pointer-events-auto flex items-center gap-2.5 px-4 py-2.5 rounded-xl shadow-lg text-xs font-medium border ${
+            className={`fb-toast-enter relative overflow-hidden pointer-events-auto flex items-center gap-3 px-4 py-3 rounded-2xl backdrop-blur-xl shadow-[0_14px_40px_rgba(0,0,0,0.35)] text-xs font-medium border ${
               isError
-                ? 'bg-rose-600 text-white border-rose-500'
+                ? 'bg-rose-600/92 text-white border-rose-400/40'
                 : t.type === 'success'
-                ? 'bg-slate-900 dark:bg-white text-white dark:text-slate-900 border-slate-800 dark:border-slate-200'
-                : 'bg-indigo-600 text-white border-indigo-500'
+                ? 'bg-slate-900/90 dark:bg-[#1f1e1c]/90 text-white border-white/12'
+                : 'bg-indigo-600/92 text-white border-indigo-400/40'
             }`}
           >
             {isError ? (

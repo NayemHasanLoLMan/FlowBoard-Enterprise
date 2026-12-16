@@ -97,10 +97,10 @@ export function Topbar({ onOpenMobileMenu, onOpenCommandPalette, onNewTask, isBu
   const prefs = currentUser.notificationPrefs;
 
   return (
-    <header className="relative h-14 bg-white dark:bg-slate-900 border-b border-slate-200/80 dark:border-slate-800 px-4 lg:px-6 flex items-center justify-between gap-3 shrink-0">
+    <header className="relative z-20 h-16 fb-glass border-b border-slate-200/80 dark:border-white/8 px-4 lg:px-7 flex items-center justify-between gap-3 shrink-0">
       {isBusy && (
         <div className="absolute bottom-0 inset-x-0 h-[2px] overflow-hidden pointer-events-none" aria-hidden="true">
-          <div className="h-full w-1/2 bg-indigo-600 fb-topbar-loader" />
+          <div className="h-full w-1/2 bg-indigo-500 fb-topbar-loader" />
         </div>
       )}
       <div className="flex items-center gap-3 min-w-0">
@@ -161,10 +161,10 @@ export function Topbar({ onOpenMobileMenu, onOpenCommandPalette, onNewTask, isBu
           type="button"
           onClick={onOpenCommandPalette}
           aria-label="Open global command palette"
-          className="inline-flex items-center gap-2 h-8 px-2.5 rounded-lg bg-slate-50 dark:bg-slate-800/60 hover:bg-slate-100 dark:hover:bg-slate-800 text-xs text-slate-500 dark:text-slate-400 border border-slate-200/80 dark:border-slate-700/80 w-36 sm:w-52 justify-between transition-colors"
+          className="fb-btn-glass !h-10 !px-3.5 !text-xs w-40 sm:w-56 !justify-between text-slate-500 dark:text-slate-300"
         >
           <span className="inline-flex items-center gap-2 truncate">
-            <Search className="w-3.5 h-3.5 text-slate-400 shrink-0" strokeWidth={1.5} aria-hidden="true" />
+            <Search className="w-4 h-4 text-slate-400 shrink-0" strokeWidth={1.6} aria-hidden="true" />
             <span className="truncate">Search</span>
           </span>
           <kbd className="fb-keycap hidden sm:inline-flex">{isMac ? '⌘K' : 'Ctrl K'}</kbd>
@@ -175,11 +175,11 @@ export function Topbar({ onOpenMobileMenu, onOpenCommandPalette, onNewTask, isBu
             type="button"
             onClick={onNewTask}
             title="Create task (C)"
-            className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg bg-indigo-600 hover:bg-indigo-700 active:scale-[0.98] text-white text-xs font-medium transition-[background-color,transform]"
+            className="fb-btn-primary !h-10 !px-4 !text-[13px]"
           >
-            <Plus className="w-3.5 h-3.5" strokeWidth={1.75} aria-hidden="true" />
+            <Plus className="w-4 h-4" strokeWidth={2} aria-hidden="true" />
             <span>Create</span>
-            <kbd className="hidden md:inline-flex font-mono text-[10px] opacity-75 ml-0.5">C</kbd>
+            <kbd className="hidden md:inline-flex font-mono text-[10px] opacity-80 ml-0.5 px-1 rounded bg-white/15">C</kbd>
           </button>
         )}
 
@@ -190,11 +190,11 @@ export function Topbar({ onOpenMobileMenu, onOpenCommandPalette, onNewTask, isBu
             onClick={() => setNotifOpen((o) => !o)}
             aria-label={`Notifications (${unreadCount} unread)`}
             aria-expanded={notifOpen}
-            className="relative h-8 w-8 inline-flex items-center justify-center rounded-lg text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800 border border-slate-200/80 dark:border-slate-700/80 transition-colors"
+            className="fb-btn-glass relative !h-10 !w-10 !p-0 text-slate-600 dark:text-slate-300"
           >
-            <Bell className="w-4 h-4" strokeWidth={1.5} aria-hidden="true" />
+            <Bell className="w-4 h-4" strokeWidth={1.6} aria-hidden="true" />
             {unreadCount > 0 && (
-              <span className="absolute -top-1 -right-1 min-w-[16px] h-4 px-1 rounded-full bg-indigo-600 text-white font-mono text-[10px] font-medium tabular-nums flex items-center justify-center">
+              <span className="absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 rounded-full bg-indigo-500 text-white font-mono text-[10px] font-medium tabular-nums flex items-center justify-center shadow-[0_0_12px_rgba(200,82,37,0.65)]">
                 {unreadCount > 9 ? '9+' : unreadCount}
               </span>
             )}
@@ -204,7 +204,7 @@ export function Topbar({ onOpenMobileMenu, onOpenCommandPalette, onNewTask, isBu
             <div
               role="dialog"
               aria-label="Notifications"
-              className="fb-popover-enter absolute right-0 mt-2 w-88 max-w-[92vw] bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-[0_8px_28px_rgba(0,0,0,0.12)] z-50 overflow-hidden"
+              className="fb-popover-enter fb-glass absolute right-0 mt-2.5 w-92 max-w-[92vw] border border-slate-200/80 dark:border-white/12 rounded-2xl shadow-[0_24px_70px_rgba(0,0,0,0.45)] z-50 overflow-hidden"
             >
               <div className="px-4 py-3 border-b border-slate-200/80 dark:border-slate-800 flex items-center justify-between gap-2">
                 <span className="text-xs font-medium text-slate-900 dark:text-slate-100">

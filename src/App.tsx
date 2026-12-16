@@ -334,7 +334,7 @@ function WorkspaceApp() {
   };
 
   return (
-    <div className="h-screen w-full flex overflow-hidden bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 font-sans">
+    <div className="h-screen w-full flex overflow-hidden fb-ambient-shell text-slate-900 dark:text-slate-100 font-sans">
       <Sidebar
         collapsed={sidebarCollapsed}
         setCollapsed={setSidebarCollapsed}
@@ -1305,6 +1305,18 @@ function WorkspaceApp() {
 }
 
 export default function App() {
+  useEffect(() => {
+    const onPointerMove = (e: PointerEvent) => {
+      const card = (e.target as HTMLElement | null)?.closest<HTMLElement>('.fb-spotlight');
+      if (!card) return;
+      const rect = card.getBoundingClientRect();
+      card.style.setProperty('--mx', `${e.clientX - rect.left}px`);
+      card.style.setProperty('--my', `${e.clientY - rect.top}px`);
+    };
+    window.addEventListener('pointermove', onPointerMove, { passive: true });
+    return () => window.removeEventListener('pointermove', onPointerMove);
+  }, []);
+
   return (
     <ErrorBoundary>
       <WorkspaceProvider>

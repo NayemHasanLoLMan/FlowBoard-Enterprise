@@ -83,10 +83,10 @@ const SortableTaskCard = React.memo(function SortableTaskCard({
     <div
       ref={setNodeRef}
       style={style}
-      className={`group bg-white dark:bg-slate-900 border rounded-lg p-3 fb-card-interactive ${
+      className={`group fb-glass fb-spotlight fb-card-interactive border rounded-xl p-3.5 ${
         selected
-          ? 'border-indigo-600 ring-2 ring-indigo-500/25'
-          : 'border-slate-200/80 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700'
+          ? 'border-indigo-500 ring-2 ring-indigo-500/30'
+          : 'border-slate-200/80 dark:border-white/10'
       }`}
     >
       <div className="flex items-start justify-between gap-1.5 mb-2">
@@ -227,10 +227,10 @@ function DroppableColumn({
   return (
     <div
       ref={setNodeRef}
-      className={`w-72 shrink-0 flex flex-col rounded-xl border transition-[background-color,border-color,box-shadow] duration-150 ${
+      className={`w-76 shrink-0 flex flex-col rounded-2xl border backdrop-blur-md transition-[background-color,border-color,box-shadow] duration-200 ${
         isOver
-          ? 'bg-indigo-50/60 dark:bg-indigo-950/30 border-indigo-500/60 ring-2 ring-indigo-500/25'
-          : 'bg-slate-100/80 dark:bg-slate-900/60 border-slate-200/80 dark:border-slate-800'
+          ? 'bg-indigo-500/12 border-indigo-500/60 ring-2 ring-indigo-500/30 shadow-[0_0_28px_rgba(200,82,37,0.2)]'
+          : 'bg-slate-100/70 dark:bg-white/[0.03] border-slate-200/80 dark:border-white/8'
       }`}
     >
       <div className="px-3 py-2.5 flex items-center justify-between">

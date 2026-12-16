@@ -72,20 +72,12 @@ export function ProjectBudgetTab({
         subtitle="Track actual spend, labor vs expense burn, CPI/SPI indices, and two-step approvals"
         actions={
           <>
-            <button
-              type="button"
-              onClick={handleExportCSV}
-              className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 hover:bg-slate-100 dark:hover:bg-slate-800 text-xs font-medium transition-colors"
-            >
-              <Download className="w-3.5 h-3.5 text-slate-400" strokeWidth={1.6} aria-hidden="true" /> Export CSV
+            <button type="button" onClick={handleExportCSV} className="fb-btn-glass">
+              <Download className="w-4 h-4 text-slate-400" strokeWidth={1.6} aria-hidden="true" /> Export CSV
             </button>
             {perms.canAddExpense && (
-              <button
-                type="button"
-                onClick={onAddExpense}
-                className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg bg-indigo-600 hover:bg-indigo-700 active:scale-[0.98] text-white text-xs font-medium transition-[background-color,transform]"
-              >
-                <Plus className="w-3.5 h-3.5" aria-hidden="true" /> Log expense
+              <button type="button" onClick={onAddExpense} className="fb-btn-primary">
+                <Plus className="w-4 h-4" aria-hidden="true" /> Log expense
               </button>
             )}
           </>

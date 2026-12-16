@@ -66,7 +66,7 @@ export function ProjectIssuesTab({
             <button
               type="button"
               onClick={onNewIssue}
-              className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 active:scale-[0.98] text-white text-xs font-medium transition-[background-color,transform]"
+              className="fb-btn-primary"
             >
               <Plus className="w-3.5 h-3.5" aria-hidden="true" /> Log issue / risk
             </button>

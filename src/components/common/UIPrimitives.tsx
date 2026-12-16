@@ -15,14 +15,14 @@ export function PageHeader({ kicker, title, subtitle, badge, actions }: PageHead
       <div className="min-w-0">
         {kicker && <p className="font-mono text-[11px] text-slate-400 mb-1">{kicker}</p>}
         <div className="flex items-center gap-2.5 flex-wrap">
-          <h2 className="font-display text-2xl sm:text-[26px] font-semibold tracking-[-0.025em] text-slate-900 dark:text-slate-50 leading-tight">
+          <h2 className="font-display text-3xl sm:text-[34px] font-normal tracking-[-0.02em] text-slate-900 dark:text-slate-50 leading-tight">
             {title}
           </h2>
           {badge}
         </div>
-        {subtitle && <p className="text-xs sm:text-[13px] text-slate-500 dark:text-slate-400 mt-1 max-w-2xl">{subtitle}</p>}
+        {subtitle && <p className="text-sm text-slate-500 dark:text-slate-400 mt-1.5 max-w-2xl">{subtitle}</p>}
       </div>
-      {actions && <div className="flex flex-wrap items-center gap-2 shrink-0">{actions}</div>}
+      {actions && <div className="flex flex-wrap items-center gap-2.5 shrink-0">{actions}</div>}
     </div>
   );
 }
@@ -61,14 +61,14 @@ export function SegmentedControl<T extends string>({
     <div
       role="tablist"
       aria-label={ariaLabel}
-      className={`relative grid p-1 rounded-lg bg-slate-100 dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 ${
+      className={`relative grid p-1 rounded-xl fb-glass border border-slate-200/80 dark:border-white/10 ${
         fullWidth ? 'w-full' : 'inline-grid'
       }`}
       style={{ gridTemplateColumns: `repeat(${count}, minmax(0, 1fr))` }}
     >
       <div
         aria-hidden="true"
-        className="pointer-events-none absolute top-1 bottom-1 left-1 rounded-md bg-white dark:bg-slate-800 border border-slate-200/80 dark:border-slate-700/80 shadow-[0_1px_2px_rgba(0,0,0,0.08)] transition-transform duration-200"
+        className="pointer-events-none absolute top-1 bottom-1 left-1 rounded-lg bg-white dark:bg-slate-800 border border-slate-200/80 dark:border-white/12 shadow-[0_4px_14px_rgba(0,0,0,0.14)] transition-transform duration-300"
         style={{
           width: `calc((100% - 8px) / ${count})`,
           transform: `translateX(${activeIdx * 100}%)`,
@@ -84,8 +84,8 @@ export function SegmentedControl<T extends string>({
             role="tab"
             aria-selected={active}
             onClick={() => onChange(opt.value)}
-            className={`relative z-10 inline-flex items-center justify-center gap-1.5 whitespace-nowrap font-medium transition-colors rounded-md ${
-              size === 'md' ? 'h-8 px-3 text-xs' : 'h-7 px-2.5 text-xs'
+            className={`relative z-10 inline-flex items-center justify-center gap-2 whitespace-nowrap font-medium transition-colors rounded-lg ${
+              size === 'md' ? 'h-10 px-4 text-sm' : 'h-9 px-3.5 text-xs'
             } ${
               active
                 ? 'text-slate-900 dark:text-slate-50'

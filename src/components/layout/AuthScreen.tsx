@@ -66,29 +66,36 @@ export function AuthScreen() {
       ] as const);
 
   return (
-    <div className="min-h-screen w-full bg-slate-50 dark:bg-slate-950 flex flex-col lg:flex-row">
-      {/* Left Studio Showcase Panel with Real Generated Artwork */}
-      <div className="lg:w-[58%] bg-[#0A0B0E] text-[#F3F4F8] p-7 sm:p-10 lg:p-14 flex flex-col justify-between relative overflow-hidden border-b lg:border-b-0 lg:border-r border-white/10">
+    <div className="min-h-screen w-full fb-ambient-shell flex flex-col lg:flex-row">
+      {/* Left Warm Drafting Studio Showcase with Real Lighting, Frosted Glass & Interactive Preview */}
+      <div className="lg:w-[58%] bg-[#121110] text-[#efebe4] p-7 sm:p-10 lg:p-14 flex flex-col justify-between relative overflow-hidden border-b lg:border-b-0 lg:border-r border-white/10">
+        {/* Studio prism & ruler artwork warmly tinted to Terracotta Amber */}
         <img
           src="/assets/obsidian-hero.jpg"
-          alt="Anodized black architectural ruler and smoked-glass prism refracting a precision cobalt line"
+          alt="Anodized black architectural ruler and smoked-glass prism refracting a warm terracotta light line"
           fetchPriority="high"
-          className="absolute inset-0 w-full h-full object-cover object-right opacity-95 pointer-events-none select-none"
+          className="absolute inset-0 w-full h-full object-cover object-right opacity-90 pointer-events-none select-none"
+          style={{ filter: 'sepia(0.32) hue-rotate(-195deg) saturate(1.25) contrast(1.04)' }}
         />
-        {/* Clean directional vignette: keeps headline crisp on the left while letting the prism & ruler shine on the right */}
+        {/* Ambient breathing studio light */}
+        <div
+          aria-hidden="true"
+          className="fb-ambient-orb pointer-events-none absolute -top-24 -left-20 w-[420px] h-[420px] rounded-full blur-3xl"
+          style={{ background: 'radial-gradient(circle, rgba(200,82,37,0.22) 0%, rgba(200,82,37,0) 70%)' }}
+        />
         <div
           aria-hidden="true"
           className="absolute inset-0 pointer-events-none"
           style={{
             background:
-              'linear-gradient(100deg, rgba(10,11,14,0.92) 0%, rgba(10,11,14,0.68) 46%, rgba(10,11,14,0.12) 100%)',
+              'linear-gradient(102deg, rgba(18,17,16,0.92) 0%, rgba(18,17,16,0.62) 48%, rgba(18,17,16,0.14) 100%)',
           }}
         />
         <div
           aria-hidden="true"
           className="absolute inset-0 pointer-events-none"
           style={{
-            background: 'linear-gradient(180deg, rgba(10,11,14,0.45) 0%, rgba(10,11,14,0.08) 45%, rgba(10,11,14,0.88) 100%)',
+            background: 'linear-gradient(180deg, rgba(18,17,16,0.45) 0%, rgba(18,17,16,0.08) 45%, rgba(18,17,16,0.88) 100%)',
           }}
         />
 
@@ -107,20 +114,20 @@ export function AuthScreen() {
           </span>
         </div>
 
-        {/* Hero Headline + Interactive Live Product Preview */}
+        {/* Hero Headline + Interactive Frosted Glass Preview */}
         <div className="relative z-10 my-10 lg:my-0 space-y-7 max-w-xl fb-enter">
           <div className="space-y-3.5">
-            <h1 className="font-display text-3xl sm:text-4xl lg:text-[46px] font-semibold leading-[1.08] tracking-[-0.03em] text-white">
-              Delivery built for teams that ship on schedule
+            <h1 className="font-display text-4xl sm:text-5xl lg:text-[54px] font-normal leading-[1.06] tracking-[-0.025em] text-[#efebe4]">
+              Plan sprints, schedules, and budgets from one record
             </h1>
-            <p className="text-sm sm:text-[15px] text-slate-300/90 max-w-md leading-relaxed">
+            <p className="text-sm sm:text-[15px] text-[#aba69c] max-w-md leading-relaxed">
               Unite sprint boards, critical-path timelines, requirements, budgets, and release tracking inside one
-              fast workspace.
+              fluid workspace.
             </p>
           </div>
 
-          {/* Interactive Mini-Workspace Showcase */}
-          <div className="bg-[#12141A]/90 border border-white/12 rounded-2xl p-4 sm:p-5 backdrop-blur-md shadow-[0_24px_60px_rgba(0,0,0,0.55)]">
+          {/* Interactive Frosted-Glass Mini-Workspace Showcase with Cursor Spotlight */}
+          <div className="fb-spotlight fb-card-interactive bg-[#181716]/76 border border-white/12 rounded-2xl p-5 backdrop-blur-2xl shadow-[0_28px_70px_rgba(0,0,0,0.55)]">
             <div className="flex flex-wrap items-center justify-between gap-3 pb-3.5 border-b border-white/8">
               <div className="flex items-center gap-2">
                 <span className="w-2 h-2 rounded-full bg-indigo-500" aria-hidden="true" />
@@ -231,23 +238,23 @@ export function AuthScreen() {
       </div>
 
       {/* Right Sign-In Column */}
-      <div className="lg:w-[42%] flex flex-col justify-between p-6 sm:p-10 lg:p-14 bg-slate-50 dark:bg-slate-950">
+      <div className="lg:w-[42%] flex flex-col justify-between p-6 sm:p-10 lg:p-14">
         <div className="flex justify-end">
           <button
             type="button"
             onClick={() => void toggleTheme()}
             aria-label={data.theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}
-            className="inline-flex items-center gap-1.5 h-8 px-2.5 rounded-lg text-xs font-medium text-slate-600 dark:text-slate-300 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700 transition-colors"
+            className="fb-btn-glass !h-10 !px-4 !text-xs"
           >
-            {data.theme === 'dark' ? <Sun className="w-3.5 h-3.5" strokeWidth={1.6} /> : <Moon className="w-3.5 h-3.5" strokeWidth={1.6} />}
-            <span>{data.theme === 'dark' ? 'Light' : 'Dark'}</span>
+            {data.theme === 'dark' ? <Sun className="w-4 h-4" strokeWidth={1.6} /> : <Moon className="w-4 h-4" strokeWidth={1.6} />}
+            <span>{data.theme === 'dark' ? 'Light mode' : 'Dark mode'}</span>
           </button>
         </div>
 
-        <div className="w-full max-w-[400px] mx-auto space-y-6 my-8 fb-enter">
+        <div className="w-full max-w-[420px] mx-auto space-y-6 my-8 fb-enter">
           <div className="space-y-1.5">
-            <h2 className="font-display text-2xl sm:text-3xl font-semibold tracking-[-0.025em] text-slate-900 dark:text-slate-50">
-              {mode === 'login' ? 'Sign in to FlowBoard' : mode === 'invite' ? 'Accept workspace invite' : 'Create account'}
+            <h2 className="font-display text-3xl sm:text-4xl font-normal tracking-[-0.02em] text-slate-900 dark:text-slate-50">
+              {mode === 'login' ? 'Sign in' : mode === 'invite' ? 'Accept workspace invite' : 'Create account'}
             </h2>
             <p className="text-sm text-slate-500 dark:text-slate-400">
               {mode === 'login'
@@ -269,7 +276,7 @@ export function AuthScreen() {
 
           <form
             onSubmit={handleSubmit}
-            className="space-y-4 bg-white dark:bg-slate-900 p-6 rounded-2xl border border-slate-200/90 dark:border-slate-800 shadow-[0_1px_3px_rgba(0,0,0,0.06)] dark:shadow-[0_12px_36px_rgba(0,0,0,0.35)]"
+            className="fb-spotlight fb-glass space-y-4 p-6 sm:p-7 rounded-2xl border border-slate-200/80 dark:border-white/10 shadow-[0_20px_50px_-15px_rgba(0,0,0,0.22)] dark:shadow-[0_24px_60px_-12px_rgba(0,0,0,0.55)]"
           >
             {mode === 'invite' && (
               <div>
@@ -366,7 +373,7 @@ export function AuthScreen() {
             <button
               type="submit"
               disabled={submitting}
-              className="w-full h-11 px-4 rounded-lg bg-indigo-600 hover:bg-indigo-700 active:scale-[0.985] disabled:opacity-60 text-white font-medium text-sm flex items-center justify-center gap-2 transition-[background-color,transform]"
+              className="fb-btn-primary w-full !h-12 !text-[15px]"
             >
               {submitting ? (
                 <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />

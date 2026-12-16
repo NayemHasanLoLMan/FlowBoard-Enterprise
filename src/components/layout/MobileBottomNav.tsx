@@ -29,7 +29,7 @@ export function MobileBottomNav({
   return (
     <nav
       aria-label="Mobile navigation"
-      className="lg:hidden fixed bottom-0 inset-x-0 z-30 h-15 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border-t border-slate-200/80 dark:border-slate-800 px-2 flex items-center justify-around"
+      className="lg:hidden fixed bottom-0 inset-x-0 z-30 h-16 fb-glass border-t border-slate-200/80 dark:border-white/10 px-2 flex items-center justify-around"
       style={{ paddingBottom: 'env(safe-area-inset-bottom, 0px)' }}
     >
       <button
@@ -60,9 +60,9 @@ export function MobileBottomNav({
           type="button"
           onClick={onCreateTask}
           aria-label="Create task"
-          className="h-10 w-10 rounded-xl bg-indigo-600 hover:bg-indigo-700 active:scale-95 text-white flex items-center justify-center shadow-[0_2px_8px_rgba(0,0,0,0.16)] transition-[background-color,transform]"
+          className="fb-btn-primary !h-12 !w-12 !p-0 !rounded-2xl -mt-3"
         >
-          <Plus className="w-5 h-5" strokeWidth={1.75} aria-hidden="true" />
+          <Plus className="w-5 h-5" strokeWidth={2} aria-hidden="true" />
         </button>
       )}
 

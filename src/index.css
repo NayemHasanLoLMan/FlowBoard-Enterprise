@@ -3,84 +3,88 @@
 @custom-variant dark (&:where(.dark, .dark *));
 
 /*
- * FlowBoard Enterprise — "Obsidian Precision" Design & Motion System
- * Dark-first precision workspace inspired by Linear, Plane, and Height:
- * Cool-neutral Obsidian ramp, Electric Cobalt signal accent, Geist + Plus Jakarta Sans + Geist Mono,
- * smooth CSS-grid accordions, sliding segmented controls, slide-over drawers, and GPU-only motion.
+ * FlowBoard Enterprise — Warm Dark Drafting Studio + Tactile Fluidity Engine
+ * Warm graphite ramp, Terracotta Ink accent, Newsreader + Geist + Geist Mono,
+ * frosted glass blur, cursor-tracking specular lighting, blur-reveal page transitions,
+ * and clean simplistic large buttons with hover sheen and spring press.
  */
 @theme {
   --font-sans: "Geist", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   --font-mono: "Geist Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-  --font-display: "Plus Jakarta Sans", "Geist", -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-display: "Newsreader", Georgia, "Times New Roman", serif;
 
-  /* Single Electric Cobalt signal accent ramp (4.5:1+ contrast on dark & light) */
-  --color-indigo-50: #eff6ff;
-  --color-indigo-100: #dbeafe;
-  --color-indigo-200: #bfdbfe;
-  --color-indigo-300: #93c5fd;
-  --color-indigo-400: #60a5fa;
-  --color-indigo-500: #3b82f6;
-  --color-indigo-600: #2563eb;
-  --color-indigo-700: #1d4ed8;
-  --color-indigo-800: #1e40af;
-  --color-indigo-900: #1e3a8a;
-  --color-indigo-950: #101b33;
+  /* Terracotta Ink accent ramp */
+  --color-indigo-50: #fdf4ef;
+  --color-indigo-100: #fae5da;
+  --color-indigo-200: #f3c6b0;
+  --color-indigo-300: #e79e7c;
+  --color-indigo-400: #dd774d;
+  --color-indigo-500: #c85225;
+  --color-indigo-600: #b54216;
+  --color-indigo-700: #963511;
+  --color-indigo-800: #772a0f;
+  --color-indigo-900: #5c220e;
+  --color-indigo-950: #331107;
 
-  /* Crisp Obsidian neutral ramp (zero muddy beige, high dark-mode surface clarity) */
-  --color-slate-50: #fafafa;
-  --color-slate-100: #f3f4f6;
-  --color-slate-200: #e4e6eb;
-  --color-slate-300: #ced2dc;
-  --color-slate-400: #8a909e;
-  --color-slate-500: #636977;
-  --color-slate-600: #464c59;
-  --color-slate-700: #292d38;
-  --color-slate-800: #1c1f27;
-  --color-slate-900: #12141a;
-  --color-slate-950: #0a0b0e;
+  /* Warm Graphite neutral ramp */
+  --color-slate-50: #f9f8f6;
+  --color-slate-100: #f2f0ec;
+  --color-slate-200: #e4e1db;
+  --color-slate-300: #d1cdc4;
+  --color-slate-400: #858077;
+  --color-slate-500: #635f58;
+  --color-slate-600: #484540;
+  --color-slate-700: #302e2b;
+  --color-slate-800: #22211f;
+  --color-slate-900: #191817;
+  --color-slate-950: #141413;
 
-  /* Semantic signal colors tuned for obsidian surfaces */
-  --color-emerald-500: #10b981;
-  --color-emerald-600: #059669;
-  --color-rose-500: #f43f5e;
-  --color-rose-600: #e11d48;
-  --color-amber-500: #f59e0b;
-  --color-amber-600: #d97706;
+  /* Warm-tuned semantic colors */
+  --color-emerald-500: #2b8a5b;
+  --color-emerald-600: #1f7a4d;
+  --color-rose-500: #c93b3b;
+  --color-rose-600: #b42e2e;
+  --color-amber-500: #b87314;
+  --color-amber-600: #9a5d0b;
 
-  /* Nested precision corner radii */
-  --radius-md: 0.375rem;
-  --radius-lg: 0.5rem;
-  --radius-xl: 0.75rem;
-  --radius-2xl: 1rem;
+  /* Generous modern corner radii */
+  --radius-md: 0.5rem;
+  --radius-lg: 0.75rem;
+  --radius-xl: 1rem;
+  --radius-2xl: 1.25rem;
 }
 
 :root {
-  --fb-ease-out: cubic-bezier(0.16, 1, 0.3, 1);
-  --fb-ease-in: cubic-bezier(0.7, 0, 0.84, 0);
-  --fb-ease: cubic-bezier(0.22, 1, 0.36, 1);
-  --fb-bg: #fafafa;
+  --fb-ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --fb-ease-spring: cubic-bezier(0.34, 1.35, 0.64, 1);
+  --fb-ease: cubic-bezier(0.25, 1, 0.5, 1);
+  --fb-bg: #f9f8f6;
   --fb-surface: #ffffff;
-  --fb-raised: #f3f4f6;
-  --fb-hairline: rgba(15, 23, 42, 0.08);
-  --fb-ink: #0f1117;
-  --fb-ink-secondary: #4b5563;
-  --fb-ink-muted: #717888;
-  --fb-accent: #2563eb;
-  --fb-shimmer-base: #eceef2;
-  --fb-shimmer-highlight: #f8f9fb;
+  --fb-raised: #f2f0ec;
+  --fb-hairline: rgba(25, 24, 23, 0.09);
+  --fb-ink: #191817;
+  --fb-ink-secondary: #59554e;
+  --fb-ink-muted: #78736a;
+  --fb-accent: #c85225;
+  --fb-accent-glow: rgba(200, 82, 37, 0.24);
+  --fb-spotlight-color: rgba(200, 82, 37, 0.08);
+  --fb-shimmer-base: #edeae4;
+  --fb-shimmer-highlight: #f7f5f1;
 }
 
 .dark {
-  --fb-bg: #0a0b0e;
-  --fb-surface: #12141a;
-  --fb-raised: #1a1d26;
-  --fb-hairline: rgba(255, 255, 255, 0.08);
-  --fb-ink: #f3f4f8;
-  --fb-ink-secondary: #9ba1b0;
-  --fb-ink-muted: #6f7687;
-  --fb-accent: #3b82f6;
-  --fb-shimmer-base: #161922;
-  --fb-shimmer-highlight: #222634;
+  --fb-bg: #111110;
+  --fb-surface: #181716;
+  --fb-raised: #22211f;
+  --fb-hairline: rgba(239, 235, 228, 0.09);
+  --fb-ink: #efebe4;
+  --fb-ink-secondary: #aba69c;
+  --fb-ink-muted: #847f76;
+  --fb-accent: #dd774d;
+  --fb-accent-glow: rgba(221, 119, 77, 0.28);
+  --fb-spotlight-color: rgba(221, 119, 77, 0.13);
+  --fb-shimmer-base: #1f1e1c;
+  --fb-shimmer-highlight: #2c2a27;
 }
 
 @layer base {
@@ -99,7 +103,7 @@
 
   * {
     scrollbar-width: thin;
-    scrollbar-color: rgba(138, 144, 158, 0.25) transparent;
+    scrollbar-color: rgba(133, 128, 119, 0.3) transparent;
   }
 
   :focus-visible {
@@ -128,10 +132,10 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-width: 1.25rem;
-  height: 1.25rem;
-  padding: 0 0.35rem;
-  border-radius: 5px;
+  min-width: 1.4rem;
+  height: 1.4rem;
+  padding: 0 0.4rem;
+  border-radius: 6px;
   font-family: var(--font-mono);
   font-size: 11px;
   line-height: 1;
@@ -148,22 +152,92 @@
   color: var(--fb-ink-muted);
 }
 
-/* Subtle architectural dot grid for empty states and showcase backdrops */
-.fb-dot-grid {
-  background-image: radial-gradient(rgba(138, 144, 158, 0.18) 1px, transparent 1px);
-  background-size: 20px 20px;
+/* Warm architectural ambient studio lighting behind the workspace */
+.fb-ambient-shell {
+  position: relative;
+  background-color: var(--fb-bg);
+  background-image:
+    radial-gradient(62% 48% at 18% 0%, rgba(200, 82, 37, 0.075), transparent 65%),
+    radial-gradient(50% 42% at 88% 8%, rgba(221, 119, 77, 0.055), transparent 68%);
 }
-.dark .fb-dot-grid {
-  background-image: radial-gradient(rgba(255, 255, 255, 0.08) 1px, transparent 1px);
-  background-size: 20px 20px;
+.dark .fb-ambient-shell {
+  background-color: #111110;
+  background-image:
+    radial-gradient(55% 42% at 22% -4%, rgba(200, 82, 37, 0.14), transparent 68%),
+    radial-gradient(45% 38% at 85% 4%, rgba(239, 235, 228, 0.045), transparent 70%);
 }
 
-/* Smooth CSS-Grid height accordion (0fr -> 1fr) for progressive disclosure */
+/* Frosted glass panels with crisp specular top edge */
+.fb-glass {
+  background: rgba(255, 255, 255, 0.78);
+  backdrop-filter: blur(18px) saturate(140%);
+  -webkit-backdrop-filter: blur(18px) saturate(140%);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.75);
+}
+.dark .fb-glass {
+  background: rgba(24, 23, 22, 0.74);
+  backdrop-filter: blur(20px) saturate(145%);
+  -webkit-backdrop-filter: blur(20px) saturate(145%);
+  box-shadow: inset 0 1px 0 rgba(239, 235, 228, 0.08);
+}
+
+.fb-glass-sidebar {
+  background: rgba(242, 240, 236, 0.82);
+  backdrop-filter: blur(20px) saturate(135%);
+  -webkit-backdrop-filter: blur(20px) saturate(135%);
+}
+.dark .fb-glass-sidebar {
+  background: rgba(18, 17, 16, 0.8);
+  backdrop-filter: blur(22px) saturate(145%);
+  -webkit-backdrop-filter: blur(22px) saturate(145%);
+  box-shadow: inset -1px 0 0 rgba(239, 235, 228, 0.06);
+}
+
+/* Subtle architectural dot grid */
+.fb-dot-grid {
+  background-image: radial-gradient(rgba(133, 128, 119, 0.2) 1px, transparent 1px);
+  background-size: 22px 22px;
+}
+.dark .fb-dot-grid {
+  background-image: radial-gradient(rgba(239, 235, 228, 0.09) 1px, transparent 1px);
+  background-size: 22px 22px;
+}
+
+/* 60fps pointer-tracking specular spotlight lighting on cards */
+.fb-spotlight {
+  position: relative;
+  overflow: hidden;
+  --mx: -400px;
+  --my: -400px;
+}
+.fb-spotlight::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  opacity: 0;
+  background: radial-gradient(
+    360px circle at var(--mx) var(--my),
+    var(--fb-spotlight-color),
+    transparent 70%
+  );
+  transition: opacity 280ms var(--fb-ease-out);
+  z-index: 0;
+}
+.fb-spotlight:hover::before {
+  opacity: 1;
+}
+.fb-spotlight > * {
+  position: relative;
+  z-index: 1;
+}
+
+/* Smooth CSS-Grid height accordion (0fr -> 1fr) */
 .fb-collapse {
   display: grid;
   grid-template-rows: 0fr;
   opacity: 0;
-  transition: grid-template-rows 220ms var(--fb-ease-out), opacity 180ms var(--fb-ease-out);
+  transition: grid-template-rows 280ms var(--fb-ease-out), opacity 220ms var(--fb-ease-out);
 }
 .fb-collapse[data-open="true"] {
   grid-template-rows: 1fr;
@@ -174,26 +248,131 @@
   min-height: 0;
 }
 
-/* Tactile interactive card surface (subtle crisp surface highlight + micro-press) */
+/* Tactile, noticeable interactive card elevation + warm border illumination */
 .fb-card-interactive {
-  transition: border-color 160ms var(--fb-ease-out), background-color 160ms var(--fb-ease-out),
-    box-shadow 180ms var(--fb-ease-out), transform 140ms var(--fb-ease-out);
+  transition:
+    transform 240ms var(--fb-ease-out),
+    border-color 220ms var(--fb-ease-out),
+    background-color 220ms var(--fb-ease-out),
+    box-shadow 260ms var(--fb-ease-out);
 }
 .fb-card-interactive:hover {
-  border-color: rgba(37, 99, 235, 0.32);
-  box-shadow: 0 4px 18px rgba(15, 23, 42, 0.06);
+  transform: translateY(-3px);
+  border-color: rgba(200, 82, 37, 0.36);
+  box-shadow: 0 12px 32px -10px rgba(25, 24, 23, 0.14), 0 0 0 1px rgba(200, 82, 37, 0.1);
 }
 .dark .fb-card-interactive:hover {
-  border-color: rgba(96, 165, 250, 0.28);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06), 0 8px 24px rgba(0, 0, 0, 0.45);
+  transform: translateY(-3px);
+  border-color: rgba(221, 119, 77, 0.42);
+  box-shadow:
+    inset 0 1px 0 rgba(239, 235, 228, 0.12),
+    0 18px 40px -12px rgba(0, 0, 0, 0.65),
+    0 0 24px -6px rgba(200, 82, 37, 0.22);
 }
 .fb-card-interactive:active {
-  transform: scale(0.992);
+  transform: translateY(-1px) scale(0.988);
 }
 
-/* Smooth progress fill glide */
+/* Simplistic BIG primary button with diagonal light sheen + warm lift + spring press */
+.fb-btn-primary {
+  position: relative;
+  overflow: hidden;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  height: 2.75rem;
+  padding: 0 1.25rem;
+  border-radius: 0.875rem;
+  font-size: 0.875rem;
+  font-weight: 500;
+  color: #ffffff;
+  background-color: #c85225;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.24),
+    0 6px 20px -6px rgba(200, 82, 37, 0.55);
+  transition:
+    transform 220ms var(--fb-ease-out),
+    background-color 200ms var(--fb-ease-out),
+    box-shadow 240ms var(--fb-ease-out);
+}
+.fb-btn-primary::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: -130%;
+  width: 75%;
+  height: 100%;
+  pointer-events: none;
+  background: linear-gradient(105deg, transparent 20%, rgba(255, 255, 255, 0.28) 50%, transparent 80%);
+  transition: left 560ms var(--fb-ease-out);
+}
+.fb-btn-primary:hover:not(:disabled) {
+  background-color: #d45d2f;
+  transform: translateY(-1.5px);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.32),
+    0 12px 28px -6px rgba(200, 82, 37, 0.68);
+}
+.fb-btn-primary:hover:not(:disabled)::after {
+  left: 145%;
+}
+.fb-btn-primary:active:not(:disabled) {
+  transform: translateY(0) scale(0.972);
+  box-shadow: 0 4px 12px -4px rgba(200, 82, 37, 0.45);
+}
+.fb-btn-primary:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+/* Simplistic BIG frosted glass secondary button */
+.fb-btn-glass {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  height: 2.75rem;
+  padding: 0 1.15rem;
+  border-radius: 0.875rem;
+  font-size: 0.875rem;
+  font-weight: 500;
+  color: var(--fb-ink);
+  background: rgba(255, 255, 255, 0.72);
+  border: 1px solid rgba(25, 24, 23, 0.12);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  transition:
+    transform 220ms var(--fb-ease-out),
+    background-color 200ms var(--fb-ease-out),
+    border-color 200ms var(--fb-ease-out),
+    box-shadow 240ms var(--fb-ease-out);
+}
+.dark .fb-btn-glass {
+  background: rgba(34, 33, 31, 0.68);
+  border-color: rgba(239, 235, 228, 0.12);
+  box-shadow: inset 0 1px 0 rgba(239, 235, 228, 0.08);
+}
+.fb-btn-glass:hover:not(:disabled) {
+  transform: translateY(-1.5px);
+  border-color: rgba(200, 82, 37, 0.4);
+  background: rgba(255, 255, 255, 0.94);
+  box-shadow: 0 8px 22px -10px rgba(25, 24, 23, 0.16);
+}
+.dark .fb-btn-glass:hover:not(:disabled) {
+  background: rgba(46, 44, 41, 0.88);
+  border-color: rgba(221, 119, 77, 0.45);
+  box-shadow: 0 10px 26px -10px rgba(0, 0, 0, 0.6);
+}
+.fb-btn-glass:active:not(:disabled) {
+  transform: translateY(0) scale(0.975);
+}
+
+/* Smooth fluid progress fill with subtle luminous leading edge */
 .fb-progress-fill {
-  transition: width 520ms var(--fb-ease-out);
+  position: relative;
+  transition: width 640ms var(--fb-ease-out);
+  box-shadow: 0 0 12px rgba(200, 82, 37, 0.4);
 }
 
 /* Directional shimmer wave for structural skeleton screens */
@@ -208,41 +387,49 @@
   @keyframes fb-enter {
     from {
       opacity: 0;
-      transform: translateY(10px);
+      filter: blur(5px);
+      transform: translateY(14px) scale(0.988);
     }
     to {
       opacity: 1;
-      transform: translateY(0);
+      filter: blur(0);
+      transform: translateY(0) scale(1);
     }
   }
 
   @keyframes fb-view-enter {
     from {
       opacity: 0;
-      transform: translateY(6px);
+      filter: blur(7px);
+      transform: translateY(12px) scale(0.992);
     }
     to {
       opacity: 1;
-      transform: translateY(0);
+      filter: blur(0);
+      transform: translateY(0) scale(1);
     }
   }
 
   @keyframes fb-backdrop-in {
     from {
       opacity: 0;
+      backdrop-filter: blur(0px);
     }
     to {
       opacity: 1;
+      backdrop-filter: blur(12px);
     }
   }
 
   @keyframes fb-modal-in {
     from {
       opacity: 0;
-      transform: translateY(10px) scale(0.97);
+      filter: blur(6px);
+      transform: translateY(16px) scale(0.95);
     }
     to {
       opacity: 1;
+      filter: blur(0);
       transform: translateY(0) scale(1);
     }
   }
@@ -250,21 +437,25 @@
   @keyframes fb-drawer-in {
     from {
       opacity: 0;
-      transform: translateX(32px);
+      filter: blur(4px);
+      transform: translateX(36px);
     }
     to {
       opacity: 1;
+      filter: blur(0);
       transform: translateX(0);
     }
   }
 
   @keyframes fb-slide-over {
     from {
-      opacity: 0.4;
+      opacity: 0.35;
+      filter: blur(4px);
       transform: translateX(100%);
     }
     to {
       opacity: 1;
+      filter: blur(0);
       transform: translateX(0);
     }
   }
@@ -272,10 +463,12 @@
   @keyframes fb-popover-in {
     from {
       opacity: 0;
-      transform: translateY(-6px) scale(0.97);
+      filter: blur(4px);
+      transform: translateY(-8px) scale(0.95);
     }
     to {
       opacity: 1;
+      filter: blur(0);
       transform: translateY(0) scale(1);
     }
   }
@@ -283,10 +476,12 @@
   @keyframes fb-toast-in {
     from {
       opacity: 0;
-      transform: translateY(12px) scale(0.96);
+      filter: blur(4px);
+      transform: translateY(16px) scale(0.94);
     }
     to {
       opacity: 1;
+      filter: blur(0);
       transform: translateY(0) scale(1);
     }
   }
@@ -321,37 +516,52 @@
     }
   }
 
+  @keyframes fb-ambient-breathe {
+    0%, 100% {
+      opacity: 0.55;
+      transform: scale(1) translate3d(0, 0, 0);
+    }
+    50% {
+      opacity: 0.85;
+      transform: scale(1.06) translate3d(12px, -8px, 0);
+    }
+  }
+
+  .fb-ambient-orb {
+    animation: fb-ambient-breathe 9s ease-in-out infinite;
+  }
+
   .fb-enter {
-    animation: fb-enter 320ms var(--fb-ease-out) both;
+    animation: fb-enter 420ms var(--fb-ease-out) both;
   }
 
   .fb-view-enter {
-    animation: fb-view-enter 240ms var(--fb-ease-out) both;
+    animation: fb-view-enter 360ms var(--fb-ease-out) both;
   }
 
   .fb-modal-backdrop {
-    animation: fb-backdrop-in 180ms var(--fb-ease-out) both;
+    animation: fb-backdrop-in 260ms var(--fb-ease-out) both;
   }
 
   .fb-modal-enter {
-    animation: fb-modal-in 240ms var(--fb-ease-out) both;
+    animation: fb-modal-in 320ms var(--fb-ease-out) both;
   }
 
   .fb-drawer-enter {
-    animation: fb-drawer-in 260ms var(--fb-ease-out) both;
+    animation: fb-drawer-in 320ms var(--fb-ease-out) both;
   }
 
   .fb-slide-over {
-    animation: fb-slide-over 280ms var(--fb-ease-out) both;
+    animation: fb-slide-over 340ms var(--fb-ease-out) both;
   }
 
   .fb-popover-enter {
-    animation: fb-popover-in 170ms var(--fb-ease-out) both;
+    animation: fb-popover-in 220ms var(--fb-ease-out) both;
     transform-origin: top right;
   }
 
   .fb-toast-enter {
-    animation: fb-toast-in 240ms var(--fb-ease-out) both;
+    animation: fb-toast-in 300ms var(--fb-ease-out) both;
   }
 
   .fb-toast-progress {
@@ -369,7 +579,7 @@
       var(--fb-shimmer-highlight) 50%,
       transparent 100%
     );
-    animation: fb-shimmer-wave 1.5s linear infinite;
+    animation: fb-shimmer-wave 1.4s linear infinite;
   }
 
   .fb-topbar-loader {
@@ -377,13 +587,13 @@
     animation: fb-indeterminate 1.1s var(--fb-ease) infinite;
   }
 
-  /* Crisp 35ms stagger for up to 6 sibling cards */
-  .fb-stagger > *:nth-child(1) { animation: fb-enter 260ms var(--fb-ease-out) 0ms both; }
-  .fb-stagger > *:nth-child(2) { animation: fb-enter 260ms var(--fb-ease-out) 35ms both; }
-  .fb-stagger > *:nth-child(3) { animation: fb-enter 260ms var(--fb-ease-out) 70ms both; }
-  .fb-stagger > *:nth-child(4) { animation: fb-enter 260ms var(--fb-ease-out) 105ms both; }
-  .fb-stagger > *:nth-child(5) { animation: fb-enter 260ms var(--fb-ease-out) 140ms both; }
-  .fb-stagger > *:nth-child(6) { animation: fb-enter 260ms var(--fb-ease-out) 175ms both; }
+  /* Noticeable cascading blur-reveal stagger wave (55ms intervals) */
+  .fb-stagger > *:nth-child(1) { animation: fb-enter 380ms var(--fb-ease-out) 0ms both; }
+  .fb-stagger > *:nth-child(2) { animation: fb-enter 380ms var(--fb-ease-out) 55ms both; }
+  .fb-stagger > *:nth-child(3) { animation: fb-enter 380ms var(--fb-ease-out) 110ms both; }
+  .fb-stagger > *:nth-child(4) { animation: fb-enter 380ms var(--fb-ease-out) 165ms both; }
+  .fb-stagger > *:nth-child(5) { animation: fb-enter 380ms var(--fb-ease-out) 220ms both; }
+  .fb-stagger > *:nth-child(6) { animation: fb-enter 380ms var(--fb-ease-out) 275ms both; }
 }
 
 @media (prefers-reduced-motion: reduce) {
