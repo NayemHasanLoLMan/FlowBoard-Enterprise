@@ -322,7 +322,7 @@ export function ProjectMeetingsTab({
                   </div>
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
-                  {activeMeeting.meetingUrl && (
+                  {activeMeeting.meetingUrl && /^https?:\/\//i.test(activeMeeting.meetingUrl) && (
                     <a
                       href={activeMeeting.meetingUrl}
                       target="_blank"

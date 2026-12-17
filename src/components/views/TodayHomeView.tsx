@@ -423,7 +423,7 @@ export function TodayHomeView({
                         {m.date === today ? 'Today' : formatDateShort(m.date)} • {m.startTime} {m.timezone} • {m.project.name}
                       </div>
                     </button>
-                    {m.meetingUrl && (
+                    {m.meetingUrl && /^https?:\/\//i.test(m.meetingUrl) && (
                       <a
                         href={m.meetingUrl}
                         target="_blank"

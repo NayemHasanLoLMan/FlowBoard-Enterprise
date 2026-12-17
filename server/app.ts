@@ -236,6 +236,19 @@ export function createServerApp(options: ServerOptions = {}) {
   }
 
   wss?.on('connection', async (ws, req) => {
+    const origin = req.headers.origin;
+    const host = req.headers.host;
+    if (origin && host) {
+      try {
+        if (new URL(origin).host !== host) {
+          ws.close(4003, 'Forbidden origin');
+          return;
+        }
+      } catch {
+        ws.close(4003, 'Invalid origin');
+        return;
+      }
+    }
     const cookies = parseCookieHeader(req.headers.cookie);
     const token = cookies[SESSION_COOKIE_NAME];
     const auth = token ? await db.getUserBySessionToken(token) : null;
@@ -298,8 +311,9 @@ export function createServerApp(options: ServerOptions = {}) {
       contentSecurityPolicy: {
         directives: {
           defaultSrc: ["'self'"],
-          scriptSrc: ["'self'", "'unsafe-inline'"],
-          styleSrc: ["'self'", "'unsafe-inline'"],
+          scriptSrc: ["'self'"],
+          styleSrc: ["'self'", "'unsafe-inline'", 'https://fonts.googleapis.com'],
+          fontSrc: ["'self'", 'https://fonts.gstatic.com', 'data:'],
           imgSrc: ["'self'", 'data:', 'blob:'],
           mediaSrc: ["'self'", 'blob:', 'data:'],
           connectSrc: ["'self'", 'ws:', 'wss:'],
@@ -311,6 +325,37 @@ export function createServerApp(options: ServerOptions = {}) {
       crossOriginEmbedderPolicy: false,
     })
   );
+
+  // Defense-in-depth CSRF protection (Origin + Fetch Metadata) on mutating API calls
+  app.use((req: Request, res: Response, next: NextFunction) => {
+    if (req.method === 'GET' || req.method === 'HEAD' || req.method === 'OPTIONS') {
+      next();
+      return;
+    }
+    if (req.path.startsWith('/api/v1/webhooks/git/')) {
+      next();
+      return;
+    }
+    const fetchSite = String(req.headers['sec-fetch-site'] || '').toLowerCase();
+    if (fetchSite === 'cross-site') {
+      res.status(403).json({ error: 'Cross-site request blocked (CSRF protection)' });
+      return;
+    }
+    const origin = req.headers.origin;
+    const host = req.get('host');
+    if (typeof origin === 'string' && host) {
+      try {
+        if (new URL(origin).host !== host) {
+          res.status(403).json({ error: 'Origin mismatch blocked (CSRF protection)' });
+          return;
+        }
+      } catch {
+        res.status(403).json({ error: 'Invalid Origin header' });
+        return;
+      }
+    }
+    next();
+  });
   app.use(
     express.json({
       limit: '2mb',
@@ -881,6 +926,10 @@ export function createServerApp(options: ServerOptions = {}) {
       res.status(404).json({ error: 'User not found' });
       return;
     }
+    if (existing.isSuperAdmin && !req.user!.isSuperAdmin) {
+      res.status(403).json({ error: 'Forbidden: only a Platform Super Admin can modify a Super Admin account' });
+      return;
+    }
     if (
       existing.role === 'admin' &&
       ((parsed.data.role && parsed.data.role !== 'admin') || parsed.data.status === 'disabled')
@@ -923,6 +972,10 @@ export function createServerApp(options: ServerOptions = {}) {
       res.status(404).json({ error: 'User not found' });
       return;
     }
+    if (target.isSuperAdmin && !req.user!.isSuperAdmin) {
+      res.status(403).json({ error: 'Forbidden: only a Platform Super Admin can reset a Super Admin password' });
+      return;
+    }
     const resetToken = await db.createPasswordResetInvite(targetId);
     if (!resetToken) {
       res.status(404).json({ error: 'User not found' });
@@ -958,6 +1011,10 @@ export function createServerApp(options: ServerOptions = {}) {
     const target = await db.getUserById(targetId);
     if (!target || userOrgId(target) !== orgId) {
       res.status(404).json({ error: 'User not found' });
+      return;
+    }
+    if (target.isSuperAdmin && !req.user!.isSuperAdmin) {
+      res.status(403).json({ error: 'Forbidden: only a Platform Super Admin can delete a Super Admin account' });
       return;
     }
     await db.deleteUser(targetId);
@@ -1722,6 +1779,13 @@ export function createServerApp(options: ServerOptions = {}) {
     if (!parsed.success) {
       res.status(400).json({ error: 'Deliverable name and valid YYYY-MM-DD due date are required' });
       return;
+    }
+    if (parsed.data.ownerId) {
+      const owner = await db.getUserById(parsed.data.ownerId);
+      if (!owner || userOrgId(owner) !== userOrgId(req.user)) {
+        res.status(400).json({ error: 'Deliverable owner must belong to your workspace' });
+        return;
+      }
     }
     const deliverable: Deliverable = {
       id: `del-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
@@ -2571,7 +2635,13 @@ export function createServerApp(options: ServerOptions = {}) {
         }
         break;
       case 'priority':
-        if (parsed.data.value) nextTasks = project.tasks.map((t) => (idSet.has(t.id) ? { ...t, priority: parsed.data.value as Task['priority'] } : t));
+        if (parsed.data.value) {
+          if (!['urgent', 'high', 'medium', 'low'].includes(parsed.data.value)) {
+            res.status(400).json({ error: 'Invalid priority value' });
+            return;
+          }
+          nextTasks = project.tasks.map((t) => (idSet.has(t.id) ? { ...t, priority: parsed.data.value as Task['priority'] } : t));
+        }
         break;
       case 'assignee':
         if (parsed.data.value) {
@@ -2855,11 +2925,16 @@ export function createServerApp(options: ServerOptions = {}) {
       res.status(400).json({ error: 'Invalid issue payload' });
       return;
     }
+    const orgId = userOrgId(req.user);
+    const issueAssignee = await db.getUserById(parsed.data.assigneeId);
+    if (!issueAssignee || userOrgId(issueAssignee) !== orgId) {
+      res.status(400).json({ error: 'Issue assignee must belong to your workspace' });
+      return;
+    }
     const prefix = parsed.data.type === 'Risk' ? 'RSK' : 'ISS';
     const seq = project.nextIssueSeq || 100 + project.issues.length + 1;
     const newIssue: Issue = { id: `iss-${Date.now()}`, key: `${prefix}-${seq}`, status: 'Open', createdAt: new Date().toISOString(), ...parsed.data };
     const withIssue: Project = { ...project, nextIssueSeq: seq + 1, issues: [newIssue, ...project.issues] };
-    const orgId = userOrgId(req.user);
     const outcome = applyIssueAutomations(withIssue, newIssue, await db.getUsers(orgId));
     const saved = await saveProjectWithLock(req, res, outcome.project);
     if (!saved) return;
@@ -3200,9 +3275,19 @@ export function createServerApp(options: ServerOptions = {}) {
       res.status(400).json({ error: 'Invalid meeting update' });
       return;
     }
+    if (parsed.data.meetingUrl && !/^https?:\/\//i.test(parsed.data.meetingUrl)) {
+      res.status(400).json({ error: 'Meeting URL must start with http:// or https://' });
+      return;
+    }
+    const patchMeeting = {
+      ...parsed.data,
+      ...(parsed.data.meetingUrl !== undefined
+        ? { meetingUrl: parsed.data.meetingUrl ? parsed.data.meetingUrl : undefined }
+        : {}),
+    };
     const saved = await saveProjectWithLock(req, res, {
       ...project,
-      meetings: project.meetings.map((m) => (m.id === meetingId ? { ...m, ...parsed.data } : m)),
+      meetings: project.meetings.map((m) => (m.id === meetingId ? { ...m, ...patchMeeting } : m)),
     });
     if (!saved) return;
     notifyWorkspaceUpdated(req.user!.id, 'meeting_updated', project.id);
@@ -3299,6 +3384,11 @@ export function createServerApp(options: ServerOptions = {}) {
     }).safeParse(req.body);
     if (!parsed.success) {
       res.status(400).json({ error: 'Action item text and assignee are required' });
+      return;
+    }
+    const actionAssignee = await db.getUserById(parsed.data.assigneeId);
+    if (!actionAssignee || userOrgId(actionAssignee) !== userOrgId(req.user)) {
+      res.status(400).json({ error: 'Action item assignee must belong to your workspace' });
       return;
     }
     const saved = await saveProjectWithLock(req, res, {
@@ -3399,6 +3489,10 @@ export function createServerApp(options: ServerOptions = {}) {
     }).safeParse(req.body);
     if (!parsed.success) {
       res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid repository configuration' });
+      return;
+    }
+    if (parsed.data.cloneUrl && !/^(https?:\/\/|git@)/i.test(parsed.data.cloneUrl)) {
+      res.status(400).json({ error: 'Repository clone URL must use https://, http://, or git@' });
       return;
     }
     if (parsed.data.webhookSecret) {

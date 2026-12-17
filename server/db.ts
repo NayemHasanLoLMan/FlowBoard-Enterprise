@@ -664,6 +664,11 @@ export class FlowBoardDB implements FlowBoardStore {
       this.db.prepare('DELETE FROM user_invites WHERE token_hash = ?').run(tokenHash);
       return null;
     }
+    const targetUser = this.getUserByIdSync(row.user_id);
+    if (!targetUser || targetUser.status === 'disabled') {
+      this.db.prepare('DELETE FROM user_invites WHERE token_hash = ?').run(tokenHash);
+      return null;
+    }
     const newHash = hashPassword(newPassword);
     this.db.prepare("UPDATE users SET password_hash = ?, status = 'active' WHERE id = ?").run(newHash, row.user_id);
     this.db.prepare('DELETE FROM user_invites WHERE token_hash = ?').run(tokenHash);
@@ -735,6 +740,7 @@ export class FlowBoardDB implements FlowBoardStore {
 
     if (merged.status === 'disabled') {
       this.db.prepare('DELETE FROM sessions WHERE user_id = ?').run(id);
+      this.db.prepare('DELETE FROM user_invites WHERE user_id = ?').run(id);
     }
 
     return this.getUserByIdSync(id);
@@ -798,7 +804,7 @@ export class FlowBoardDB implements FlowBoardStore {
       return null;
     }
     const user = this.getUserByIdSync(row.user_id);
-    if (!user || user.status === 'disabled') return null;
+    if (!user || user.status !== 'active') return null;
     return { user, sessionId: row.id };
   }
 

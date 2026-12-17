@@ -30,12 +30,15 @@ export function hashSessionToken(token: string): string {
   return crypto.createHash('sha256').update(token).digest('hex');
 }
 
+function isSecureCookie(): boolean {
+  return process.env.COOKIE_SECURE === 'true' || Boolean(process.env.VERCEL);
+}
+
 export function setSessionCookie(res: Response, token: string): void {
-  const isProd = process.env.NODE_ENV === 'production' && process.env.COOKIE_SECURE === 'true';
   res.cookie(SESSION_COOKIE_NAME, token, {
     httpOnly: true,
     sameSite: 'lax',
-    secure: isProd,
+    secure: isSecureCookie(),
     path: '/',
     maxAge: SESSION_TTL_MS,
   });
@@ -45,6 +48,7 @@ export function clearSessionCookie(res: Response): void {
   res.clearCookie(SESSION_COOKIE_NAME, {
     httpOnly: true,
     sameSite: 'lax',
+    secure: isSecureCookie(),
     path: '/',
   });
 }
@@ -63,9 +67,8 @@ export function parseCookieHeader(cookieHeader?: string): Record<string, string>
 }
 
 export function getClientIp(req: Request): string {
-  const forwarded = req.headers['x-forwarded-for'];
-  if (typeof forwarded === 'string') return forwarded.split(',')[0].trim();
-  return req.socket.remoteAddress || 'unknown';
+  // Rely on Express's trust-proxy-verified req.ip rather than spoofable leftmost X-Forwarded-For
+  return req.ip || req.socket.remoteAddress || 'unknown';
 }
 
 export function userCanAccessProject(user: User, projectId: string): boolean {

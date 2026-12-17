@@ -15,6 +15,27 @@ const SAFE_INLINE_MIMES = new Set([
   'text/plain',
 ]);
 
+const BLOCKED_EXTENSIONS = new Set([
+  '.html',
+  '.htm',
+  '.xhtml',
+  '.svg',
+  '.xml',
+  '.js',
+  '.mjs',
+  '.cjs',
+  '.jsx',
+  '.ts',
+  '.php',
+  '.exe',
+  '.dll',
+  '.bat',
+  '.cmd',
+  '.sh',
+  '.ps1',
+  '.vbs',
+]);
+
 const TEXT_EXTENSIONS = new Set(['.txt', '.md', '.csv', '.json', '.log']);
 const OFFICE_ZIP_EXTENSIONS: Record<string, string> = {
   '.docx': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
@@ -48,6 +69,9 @@ export function validateUploadedBuffer(
   }
 
   const ext = path.extname(filename || '').toLowerCase();
+  if (BLOCKED_EXTENSIONS.has(ext)) {
+    return { ok: false, error: 'Active web, script, and executable file extensions are blocked for security' };
+  }
 
   // Reject executable binaries (PE/MZ, ELF, Mach-O, shell shebang)
   if (
@@ -112,11 +136,12 @@ export function validateUploadedBuffer(
     return { ok: true, detectedMime: detected };
   }
 
-  // Plain UTF-8 text formats (block HTML/SVG/XML/script payloads)
-  const hasNull = buf.includes(0x00);
+  // Plain UTF-8 text formats (scan up to 4 KB to block embedded HTML/SVG/XML/script payloads)
+  const sample = rawBuf.subarray(0, 4096);
+  const hasNull = sample.includes(0x00);
   if (!hasNull && TEXT_EXTENSIONS.has(ext)) {
-    const headText = buf.toString('utf8').trimStart().toLowerCase();
-    if (/^<(!doctype|html|svg|xml|script|iframe)\b/.test(headText)) {
+    const headText = sample.toString('utf8').trimStart().toLowerCase();
+    if (/^<(!doctype|html|svg|xml|script|iframe)\b/.test(headText) || /<(script|iframe)\b/.test(headText)) {
       return { ok: false, error: 'HTML, SVG, and script markup files are blocked for security' };
     }
     const textMime = ext === '.csv' ? 'text/csv' : ext === '.json' ? 'application/json' : 'text/plain';

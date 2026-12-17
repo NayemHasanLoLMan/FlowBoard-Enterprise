@@ -648,6 +648,11 @@ export class PostgresFlowBoardDB implements FlowBoardStore {
       await this.pool.query('DELETE FROM user_invites WHERE token_hash = $1', [tokenHash]);
       return null;
     }
+    const targetUser = await this.getUserById(row.user_id);
+    if (!targetUser || targetUser.status === 'disabled') {
+      await this.pool.query('DELETE FROM user_invites WHERE token_hash = $1', [tokenHash]);
+      return null;
+    }
     const newHash = hashPassword(newPassword);
     await this.pool.query("UPDATE users SET password_hash = $1, status = 'active' WHERE id = $2", [
       newHash,
@@ -735,6 +740,7 @@ export class PostgresFlowBoardDB implements FlowBoardStore {
 
     if (merged.status === 'disabled') {
       await this.revokeAllSessionsForUser(id);
+      await this.pool.query('DELETE FROM user_invites WHERE user_id = $1', [id]);
     }
 
     return this.getUserById(id);
@@ -802,7 +808,7 @@ export class PostgresFlowBoardDB implements FlowBoardStore {
       return null;
     }
     const user = await this.getUserById(row.user_id);
-    if (!user || user.status === 'disabled') return null;
+    if (!user || user.status !== 'active') return null;
     return { user, sessionId: row.id };
   }
 

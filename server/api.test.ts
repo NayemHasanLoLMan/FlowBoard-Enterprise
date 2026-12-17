@@ -9,7 +9,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createServerApp } from './app';
 import { DEFAULT_SEED_PASSWORD } from './db';
 import { formatIcsDateTime } from './ics';
-import { buildSafeContentDisposition, LocalDiskStorage, validateUploadedFile } from './storage';
+import { buildSafeContentDisposition, LocalDiskStorage, validateUploadedBuffer, validateUploadedFile } from './storage';
 
 interface InjectResponse {
   status: number;
@@ -898,5 +898,136 @@ describe('FlowBoard Enterprise Backend API & RBAC Integration Suite', () => {
     } finally {
       await mtInst.db.close();
     }
+  });
+
+  it('blocks privilege escalation on Super Admin, CSRF cross-site mutations, stored javascript: URLs, suspended invite bypass, and active uploads', async () => {
+    const admin = await loginAs('alex@flowboard.io');
+
+    // 1. Strict CSP header does not allow unsafe-inline scripts
+    const health = await injectRequest(app, { method: 'GET', url: '/api/v1/health' });
+    const csp = String(health.headers['content-security-policy'] || '');
+    expect(csp).toContain("script-src 'self'");
+    expect(csp).not.toContain("script-src 'self' 'unsafe-inline'");
+
+    // 2. CSRF protection blocks cross-site Sec-Fetch-Site and mismatched Origin on mutating requests
+    const csrfFetchSite = await injectRequest(app, {
+      method: 'PATCH',
+      url: '/api/v1/workspace/theme',
+      headers: { Cookie: admin.cookie, 'Sec-Fetch-Site': 'cross-site' },
+      body: { theme: 'dark' },
+    });
+    expect(csrfFetchSite.status).toBe(403);
+
+    const csrfOrigin = await injectRequest(app, {
+      method: 'PATCH',
+      url: '/api/v1/workspace/theme',
+      headers: { Cookie: admin.cookie, Host: 'flow-board-enterprise.vercel.app', Origin: 'https://evil.example' },
+      body: { theme: 'dark' },
+    });
+    expect(csrfOrigin.status).toBe(403);
+
+    // 3. Stored XSS URL scheme validation on meeting PATCH & repo config PATCH + strict bulk priority enum
+    const mtCreate = await injectRequest(app, {
+      method: 'POST',
+      url: '/api/v1/projects/p1/meetings',
+      headers: { Cookie: admin.cookie },
+      body: { title: 'Security Check', date: '2026-08-01', startTime: '10:00', timezone: 'UTC' },
+    });
+    expect(mtCreate.status).toBe(201);
+    const mtId = (mtCreate.body.meeting as { id: string }).id;
+
+    const xssMeetingPatch = await injectRequest(app, {
+      method: 'PATCH',
+      url: `/api/v1/projects/p1/meetings/${mtId}`,
+      headers: { Cookie: admin.cookie },
+      body: { meetingUrl: 'javascript:alert(document.cookie)' },
+    });
+    expect(xssMeetingPatch.status).toBe(400);
+
+    const xssRepoPatch = await injectRequest(app, {
+      method: 'PATCH',
+      url: '/api/v1/projects/p1/repo/config',
+      headers: { Cookie: admin.cookie },
+      body: { cloneUrl: 'javascript:alert(1)' },
+    });
+    expect(xssRepoPatch.status).toBe(400);
+
+    const badBulkPriority = await injectRequest(app, {
+      method: 'POST',
+      url: '/api/v1/projects/p1/tasks/bulk',
+      headers: { Cookie: admin.cookie },
+      body: { taskIds: ['t1'], action: 'priority', value: 'not-a-real-priority' },
+    });
+    expect(badBulkPriority.status).toBe(400);
+
+    // 4. Vertical privilege escalation: non-Super-Admin Workspace Admin CANNOT reset, modify, or delete a Super Admin
+    const subAdminCreate = await injectRequest(app, {
+      method: 'POST',
+      url: '/api/v1/users',
+      headers: { Cookie: admin.cookie },
+      body: {
+        name: 'Regular Admin',
+        email: 'subadmin@flowboard.io',
+        password: 'SubAdminPassword#2026',
+        role: 'admin',
+        title: 'Ops Admin',
+      },
+    });
+    expect(subAdminCreate.status).toBe(201);
+    const subAdmin = await loginAs('subadmin@flowboard.io', 'SubAdminPassword#2026');
+
+    const escPatch = await injectRequest(app, {
+      method: 'PATCH',
+      url: '/api/v1/users/u1',
+      headers: { Cookie: subAdmin.cookie },
+      body: { role: 'viewer' },
+    });
+    expect(escPatch.status).toBe(403);
+
+    const escReset = await injectRequest(app, {
+      method: 'POST',
+      url: '/api/v1/users/u1/reset-password',
+      headers: { Cookie: subAdmin.cookie },
+    });
+    expect(escReset.status).toBe(403);
+
+    const escDelete = await injectRequest(app, {
+      method: 'DELETE',
+      url: '/api/v1/users/u1',
+      headers: { Cookie: subAdmin.cookie },
+    });
+    expect(escDelete.status).toBe(403);
+
+    // 5. Auth bypass: disabling an invited user revokes their invite token so they cannot self-reactivate
+    const invitedRes = await injectRequest(app, {
+      method: 'POST',
+      url: '/api/v1/users',
+      headers: { Cookie: admin.cookie },
+      body: { name: 'Suspended Invite', email: 'suspended@flowboard.io', role: 'dev', title: 'Dev' },
+    });
+    expect(invitedRes.status).toBe(201);
+    const invitedId = (invitedRes.body.user as { id: string }).id;
+    const invitedToken = String(invitedRes.body.inviteToken || '');
+
+    const disableInv = await injectRequest(app, {
+      method: 'PATCH',
+      url: `/api/v1/users/${invitedId}`,
+      headers: { Cookie: admin.cookie },
+      body: { status: 'disabled' },
+    });
+    expect(disableInv.status).toBe(200);
+
+    const bypassAttempt = await injectRequest(app, {
+      method: 'POST',
+      url: '/api/v1/auth/accept-invite',
+      body: { token: invitedToken, password: 'AttemptBypass#2026' },
+    });
+    expect(bypassAttempt.status).toBe(400);
+
+    // 6. Upload validation blocks .svg/.html extensions and padded <script> payloads past 512 bytes
+    expect(validateUploadedBuffer(Buffer.from('plain text'), 'payload.svg', 'any').ok).toBe(false);
+    expect(validateUploadedBuffer(Buffer.from('plain text'), 'payload.html', 'any').ok).toBe(false);
+    const paddedXss = Buffer.from(`${' '.repeat(700)}<script>alert(1)</script>`);
+    expect(validateUploadedBuffer(paddedXss, 'notes.txt', 'any').ok).toBe(false);
   });
 });
