@@ -5,6 +5,7 @@ import {
   Calendar,
   CheckSquare,
   ClipboardList,
+  Crown,
   FileText,
   FolderKanban,
   Moon,
@@ -38,6 +39,7 @@ export function CommandPalette({ open, onClose }: CommandPaletteProps) {
 function CommandPaletteDialog({ onClose }: { onClose: () => void }) {
   const {
     data,
+    currentUser,
     perms,
     accessibleProjects,
     setNavMode,
@@ -115,6 +117,18 @@ function CommandPaletteDialog({ onClose }: { onClose: () => void }) {
               sub: 'Manage roles, project access, and invitations',
               icon: Shield,
               action: () => setNavMode('team'),
+            },
+          ]
+        : []),
+      ...(currentUser?.isSuperAdmin
+        ? [
+            {
+              id: 'nav-superadmin',
+              group: 'Navigation',
+              label: 'Platform Admin Console',
+              sub: 'Inspect all accounts, workspaces, sessions & signup policy',
+              icon: Crown,
+              action: () => setNavMode('superadmin'),
             },
           ]
         : []),
@@ -209,6 +223,7 @@ function CommandPaletteDialog({ onClose }: { onClose: () => void }) {
   }, [
     query,
     data.theme,
+    currentUser?.isSuperAdmin,
     perms.canViewUsers,
     accessibleProjects,
     setNavMode,

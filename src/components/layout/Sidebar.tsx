@@ -558,7 +558,12 @@ export function Sidebar({
                 </div>
                 <div className="min-w-0 flex-1">
                   <div className="text-xs font-medium text-slate-900 dark:text-slate-100 truncate">{currentUser.name}</div>
-                  <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate">{roleMeta.label}</div>
+                  <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate flex items-center gap-1">
+                    <span>{roleMeta.label}</span>
+                    {currentUser.isSuperAdmin && (
+                      <span className="font-mono text-[10px] text-amber-500">• Super Admin</span>
+                    )}
+                  </div>
                 </div>
               </div>
               <div className="mt-2 pt-2 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between font-mono text-[11px] text-slate-400">
@@ -586,7 +591,9 @@ export function Sidebar({
               )}
               {!collapsed && <span>{data.theme === 'dark' ? 'Light' : 'Dark'}</span>}
             </button>
-            {perms.canResetWorkspace && (
+            {data.allowDemoLogin &&
+              perms.canResetWorkspace &&
+              (currentUser.isSuperAdmin || !currentUser.orgId || currentUser.orgId === 'org_default') && (
               <button
                 type="button"
                 onClick={resetDemoData}

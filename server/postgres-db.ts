@@ -85,6 +85,22 @@ interface NotificationRow {
   created_at: string;
 }
 
+function normalizePostgresConnectionString(connectionString: string): string {
+  try {
+    const url = new URL(connectionString);
+    const mode = url.searchParams.get('sslmode')?.toLowerCase();
+    if (mode === 'require' || mode === 'prefer' || mode === 'verify-ca') {
+      url.searchParams.set('sslmode', 'verify-full');
+      return url.toString();
+    }
+  } catch {
+    // Non-URL connection strings are passed through as-is
+  }
+  return connectionString;
+}
+
+const SCHEMA_LOCK_KEY = 74291042;
+
 export class PostgresFlowBoardDB implements FlowBoardStore {
   private readonly pool: Pool;
   private readyPromise: Promise<void> | null = null;
@@ -97,7 +113,7 @@ export class PostgresFlowBoardDB implements FlowBoardStore {
     this.seedMode = options.seedMode ?? 'clean';
     this.adminConfig = options.adminConfig ?? {};
     this.pool = new Pool({
-      connectionString: options.connectionString,
+      connectionString: normalizePostgresConnectionString(options.connectionString),
       max: 5,
       idleTimeoutMillis: 20_000,
       connectionTimeoutMillis: 10_000,
@@ -120,7 +136,11 @@ export class PostgresFlowBoardDB implements FlowBoardStore {
   }
 
   private async initAndSeed(): Promise<void> {
-    await this.pool.query(`
+    // Serialize cold-start schema migrations across concurrent serverless instances to prevent pg_type races
+    const client = await this.pool.connect();
+    try {
+      await client.query('SELECT pg_advisory_lock($1)', [SCHEMA_LOCK_KEY]);
+      await client.query(`
       CREATE TABLE IF NOT EXISTS organizations (
         id TEXT PRIMARY KEY,
         name TEXT NOT NULL,
@@ -240,29 +260,33 @@ export class PostgresFlowBoardDB implements FlowBoardStore {
       ALTER TABLE users ADD COLUMN IF NOT EXISTS login_count INTEGER NOT NULL DEFAULT 0;
     `);
 
-    const existingOrg = await this.pool.query<{ id: string }>('SELECT id FROM organizations WHERE id = $1', [
-      this.orgId,
-    ]);
-    if (existingOrg.rowCount === 0) {
-      await this.seedFresh();
-    }
+      const existingOrg = await client.query<{ id: string }>('SELECT id FROM organizations WHERE id = $1', [
+        this.orgId,
+      ]);
+      if (existingOrg.rowCount === 0) {
+        await this.seedFresh();
+      }
 
-    // Backfill created_at and guarantee platform owner has super_admin privilege
-    const now = new Date().toISOString();
-    await this.pool.query("UPDATE users SET created_at = $1 WHERE created_at = '' OR created_at IS NULL", [now]);
-    const ownerEmail = (this.adminConfig.email || process.env.ADMIN_EMAIL || '').trim().toLowerCase();
-    if (ownerEmail) {
-      await this.pool.query('UPDATE users SET is_super_admin = TRUE WHERE LOWER(email) = $1', [ownerEmail]);
-    }
-    const superCnt = await this.pool.query<{ cnt: string }>(
-      'SELECT COUNT(*)::text AS cnt FROM users WHERE is_super_admin = TRUE'
-    );
-    if (Number(superCnt.rows[0]?.cnt ?? 0) === 0) {
-      await this.pool.query(
-        `UPDATE users SET is_super_admin = TRUE
-         WHERE id = (SELECT id FROM users WHERE org_id = $1 AND role = 'admin' ORDER BY id ASC LIMIT 1)`,
-        [this.orgId]
+      // Backfill created_at and guarantee platform owner has super_admin privilege
+      const now = new Date().toISOString();
+      await client.query("UPDATE users SET created_at = $1 WHERE created_at = '' OR created_at IS NULL", [now]);
+      const ownerEmail = (this.adminConfig.email || process.env.ADMIN_EMAIL || '').trim().toLowerCase();
+      if (ownerEmail) {
+        await client.query('UPDATE users SET is_super_admin = TRUE WHERE LOWER(email) = $1', [ownerEmail]);
+      }
+      const superCnt = await client.query<{ cnt: string }>(
+        'SELECT COUNT(*)::text AS cnt FROM users WHERE is_super_admin = TRUE'
       );
+      if (Number(superCnt.rows[0]?.cnt ?? 0) === 0) {
+        await client.query(
+          `UPDATE users SET is_super_admin = TRUE
+           WHERE id = (SELECT id FROM users WHERE org_id = $1 AND role = 'admin' ORDER BY id ASC LIMIT 1)`,
+          [this.orgId]
+        );
+      }
+    } finally {
+      await client.query('SELECT pg_advisory_unlock($1)', [SCHEMA_LOCK_KEY]).catch(() => undefined);
+      client.release();
     }
   }
 

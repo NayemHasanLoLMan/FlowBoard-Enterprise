@@ -436,6 +436,14 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
     setCurrentUser(null);
     setData({ ...EMPTY_WORKSPACE, theme: getStoredTheme() });
     window.history.replaceState(null, '', '/');
+    try {
+      const cfg = await api.getAuthConfig();
+      setAllowDemoLogin(cfg.allowDemoLogin);
+      setAllowPublicRegistration(Boolean(cfg.allowPublicRegistration));
+      setDemoUsers(cfg.demoUsers);
+    } catch {
+      // ignore transient config refresh failures
+    }
   }, []);
 
   const resetDemoData = useCallback(() => {

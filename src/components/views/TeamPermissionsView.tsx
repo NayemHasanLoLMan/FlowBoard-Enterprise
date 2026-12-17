@@ -183,7 +183,18 @@ export function TeamPermissionsView({
           canManage ? (
             <button
               type="button"
-              onClick={() => setShowInvite((v) => !v)}
+              onClick={() =>
+                setShowInvite((v) => {
+                  const next = !v;
+                  if (next) {
+                    setSelectedProjectIds((prev) => {
+                      const valid = prev.filter((id) => projects.some((p) => p.id === id));
+                      return valid.length > 0 ? valid : projects.slice(0, 1).map((p) => p.id);
+                    });
+                  }
+                  return next;
+                })
+              }
               className="fb-btn-primary"
             >
               <UserPlus className="w-3.5 h-3.5" strokeWidth={1.6} aria-hidden="true" />
