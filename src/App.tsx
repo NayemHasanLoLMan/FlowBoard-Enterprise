@@ -45,6 +45,9 @@ import {
 import { PortfolioDashboard } from './components/views/PortfolioDashboard';
 import { TodayHomeView } from './components/views/TodayHomeView';
 
+const loadProductOverviewPage = () => import('./components/views/ProductOverviewPage');
+const ProductOverviewPage = lazy(() => loadProductOverviewPage().then((m) => ({ default: m.ProductOverviewPage })));
+
 const loadTaskDetailDrawer = () => import('./components/drawer/TaskDetailDrawer');
 const loadCopilotDrawer = () => import('./components/drawer/CopilotDrawer');
 const loadProjectAutomationsTab = () => import('./components/project/ProjectAutomationsTab');
@@ -147,6 +150,11 @@ function WorkspaceApp() {
     applyWorkspace,
     openTaskInProject,
     navigateToProjectTab,
+    toggleTheme,
+    allowDemoLogin,
+    allowPublicRegistration,
+    demoUsers,
+    demoLogin,
   } = useWorkspace();
 
   const { cancelTimerIfTask } = useTimer();
@@ -176,6 +184,19 @@ function WorkspaceApp() {
   const [showImportCsvModal, setShowImportCsvModal] = useState(false);
   const [showShortcutsModal, setShowShortcutsModal] = useState(false);
   const [showCopilot, setShowCopilot] = useState(false);
+  const [unauthView, setUnauthView] = useState<'overview' | 'auth'>(() => {
+    if (typeof window === 'undefined') return 'overview';
+    const params = new URLSearchParams(window.location.search);
+    if (params.get('invite') || params.get('auth')) return 'auth';
+    return 'overview';
+  });
+  const [authInitialMode, setAuthInitialMode] = useState<'login' | 'register' | 'invite'>(() => {
+    if (typeof window === 'undefined') return 'login';
+    const params = new URLSearchParams(window.location.search);
+    if (params.get('invite')) return 'invite';
+    if (params.get('auth') === 'register') return 'register';
+    return 'login';
+  });
   const [pendingOps, setPendingOps] = useState(0);
 
   const anyModalOpen =
@@ -295,7 +316,27 @@ function WorkspaceApp() {
   if (!currentUser) {
     return (
       <>
-        <AuthScreen />
+        {unauthView === 'overview' ? (
+          <Suspense fallback={<WorkspaceSkeleton />}>
+            <ProductOverviewPage
+              theme={data.theme}
+              onToggleTheme={toggleTheme}
+              allowDemoLogin={allowDemoLogin}
+              allowPublicRegistration={allowPublicRegistration}
+              demoUsers={demoUsers}
+              onDemoLogin={demoLogin}
+              onOpenAuth={(mode) => {
+                setAuthInitialMode(mode);
+                setUnauthView('auth');
+              }}
+            />
+          </Suspense>
+        ) : (
+          <AuthScreen
+            initialMode={authInitialMode}
+            onBackToOverview={() => setUnauthView('overview')}
+          />
+        )}
         <ToastStack toasts={toasts} onDismiss={dismissToast} />
       </>
     );

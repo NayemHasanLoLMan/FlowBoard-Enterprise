@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import { getPermissions } from '../constants/rbac';
 import { getInitialData } from '../data/seed';
@@ -7,6 +7,7 @@ import { ProjectDocsTab } from './project/ProjectDocsTab';
 import { ProjectOverviewTab } from './project/ProjectOverviewTab';
 import { ProjectResourcesTab } from './project/ProjectResourcesTab';
 import { PortfolioDashboard } from './views/PortfolioDashboard';
+import { ProductOverviewPage } from './views/ProductOverviewPage';
 import { getProjectFinancials } from '../utils/financials';
 
 describe('UI Security & Rendering Components', () => {
@@ -119,5 +120,33 @@ describe('UI Security & Rendering Components', () => {
     );
     expect(screen.queryByText(/Budget & EVM CPI/i)).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /Create Task/i })).not.toBeInTheDocument();
+  });
+
+  it('renders Claude-style ProductOverviewPage with interactive showcase tabs, role explorer, and auth triggers', () => {
+    const onOpenAuth = vi.fn();
+    render(
+      <ProductOverviewPage
+        theme="dark"
+        onToggleTheme={vi.fn()}
+        allowDemoLogin={false}
+        allowPublicRegistration={true}
+        demoUsers={[]}
+        onDemoLogin={vi.fn()}
+        onOpenAuth={onOpenAuth}
+      />
+    );
+    expect(screen.getByText(/Your delivery workspace for ambitious engineering teams/i)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('tab', { name: /Release gate/i }));
+    expect(screen.getByText(/Automated Release-Readiness Gate/i)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('tab', { name: /Client portal/i }));
+    expect(screen.getByText(/Strict zero-leak projection/i)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('tab', { name: /Client stakeholders/i }));
+    expect(screen.getByText(/Share live progress without leaking internals/i)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: /Create free workspace/i }));
+    expect(onOpenAuth).toHaveBeenCalledWith('register');
   });
 });

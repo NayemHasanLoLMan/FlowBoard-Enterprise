@@ -1,5 +1,6 @@
 import React, { useId, useState } from 'react';
 import {
+  ArrowLeft,
   ArrowRight,
   BarChart3,
   CalendarRange,
@@ -29,7 +30,12 @@ function getInitialInviteFromUrl(): string {
   }
 }
 
-export function AuthScreen() {
+interface AuthScreenProps {
+  initialMode?: 'login' | 'register' | 'invite';
+  onBackToOverview?: () => void;
+}
+
+export function AuthScreen({ initialMode, onBackToOverview }: AuthScreenProps = {}) {
   const {
     data,
     toggleTheme,
@@ -44,7 +50,9 @@ export function AuthScreen() {
     addToast,
   } = useWorkspace();
   const initialInvite = getInitialInviteFromUrl();
-  const [mode, setMode] = useState<'login' | 'invite' | 'register' | 'forgot' | 'totp'>(() => (initialInvite ? 'invite' : 'login'));
+  const [mode, setMode] = useState<'login' | 'invite' | 'register' | 'forgot' | 'totp'>(() =>
+    initialInvite ? 'invite' : initialMode || 'login'
+  );
   const [previewTab, setPreviewTab] = useState<PreviewTab>('board');
   const [orgName, setOrgName] = useState('');
   const [name, setName] = useState('');
@@ -286,7 +294,19 @@ export function AuthScreen() {
 
       {/* Right Sign-In Column */}
       <div className="lg:w-[42%] flex flex-col justify-between p-6 sm:p-10 lg:p-14">
-        <div className="flex justify-end">
+        <div className="flex items-center justify-between gap-2">
+          {onBackToOverview ? (
+            <button
+              type="button"
+              onClick={onBackToOverview}
+              className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 transition-colors"
+            >
+              <ArrowLeft className="w-3.5 h-3.5" strokeWidth={1.6} aria-hidden="true" />
+              Product overview
+            </button>
+          ) : (
+            <span />
+          )}
           <button
             type="button"
             onClick={() => void toggleTheme()}
