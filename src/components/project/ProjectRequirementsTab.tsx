@@ -2,6 +2,7 @@ import React, { useMemo, useState } from 'react';
 import {
   CheckCircle2,
   FileText,
+  GitPullRequestDraft,
   Paperclip,
   Plus,
   Search,
@@ -9,6 +10,7 @@ import {
 } from 'lucide-react';
 import { PRIORITY_META } from '../../constants/rbac';
 import type {
+  ChangeRequestStatus,
   Permissions,
   PriorityId,
   Project,
@@ -18,6 +20,7 @@ import type {
   User,
 } from '../../types';
 import { formatRelativeTime } from '../../utils/dates';
+import { analyzeRequirementChangeImpact } from '../../utils/delivery';
 import { isDoneColumnId } from '../../utils/financials';
 import { PageHeader } from '../common/UIPrimitives';
 
@@ -45,6 +48,13 @@ interface ProjectRequirementsTabProps {
   ) => Promise<void>;
   onCreateTaskFromReq: (reqId: string) => Promise<void>;
   onDeleteRequirement: (reqId: string) => void;
+  onCreateChangeRequest: (payload: {
+    requirementId: string;
+    title: string;
+    reason: string;
+    proposedDeltaPoints: number;
+  }) => Promise<void>;
+  onUpdateChangeRequest: (crId: string, status: ChangeRequestStatus) => Promise<void>;
   onOpenTask: (taskId: string) => void;
 }
 
@@ -71,6 +81,8 @@ export function ProjectRequirementsTab({
   onUpdateRequirement,
   onCreateTaskFromReq,
   onDeleteRequirement,
+  onCreateChangeRequest,
+  onUpdateChangeRequest,
   onOpenTask,
 }: ProjectRequirementsTabProps) {
   const [typeFilter, setTypeFilter] = useState<'all' | RequirementType>('all');
@@ -87,6 +99,10 @@ export function ProjectRequirementsTab({
   const [criteriaText, setCriteriaText] = useState('');
 
   const [newCriterionByReq, setNewCriterionByReq] = useState<Record<string, string>>({});
+  const [impactReqId, setImpactReqId] = useState<string | null>(null);
+  const [crTitle, setCrTitle] = useState('');
+  const [crReason, setCrReason] = useState('');
+  const [crDeltaPts, setCrDeltaPts] = useState(3);
 
   const userMap = useMemo(() => new Map(users.map((u) => [u.id, u])), [users]);
   const taskMap = useMemo(() => new Map(project.tasks.map((t) => [t.id, t])), [project.tasks]);
@@ -359,6 +375,24 @@ export function ProjectRequirementsTab({
                       <option value="done">Done</option>
                     </select>
 
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setImpactReqId((cur) => (cur === req.id ? null : req.id));
+                        setCrTitle('');
+                        setCrReason('');
+                        setCrDeltaPts(3);
+                      }}
+                      className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border text-xs font-semibold transition-colors ${
+                        impactReqId === req.id
+                          ? 'bg-amber-50 border-amber-300 text-amber-800 dark:bg-amber-500/15 dark:border-amber-500/40 dark:text-amber-300'
+                          : 'border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200'
+                      }`}
+                    >
+                      <GitPullRequestDraft className="w-3.5 h-3.5" aria-hidden="true" />
+                      Impact &amp; CR
+                    </button>
+
                     {perms.canEditTasks && (
                       <button
                         type="button"
@@ -478,11 +512,191 @@ export function ProjectRequirementsTab({
                     </a>
                   ))}
                 </div>
+
+                {/* Inline Change-Request Impact Analysis */}
+                {impactReqId === req.id && (() => {
+                  const preview = analyzeRequirementChangeImpact(project, req.id, users, crDeltaPts, perms.canViewBudget);
+                  const riskStyle =
+                    preview.riskLevel === 'high'
+                      ? 'bg-rose-50 text-rose-700 border-rose-200 dark:bg-rose-500/15 dark:text-rose-300 dark:border-rose-500/30'
+                      : preview.riskLevel === 'medium'
+                        ? 'bg-amber-50 text-amber-700 border-amber-200 dark:bg-amber-500/15 dark:text-amber-300 dark:border-amber-500/30'
+                        : 'bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-500/15 dark:text-emerald-300 dark:border-emerald-500/30';
+                  return (
+                    <div className="p-4 rounded-xl bg-amber-50/40 dark:bg-amber-500/5 border border-amber-200/80 dark:border-amber-500/25 space-y-3 text-xs">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="font-bold text-slate-900 dark:text-white flex items-center gap-2">
+                          <GitPullRequestDraft className="w-4 h-4 text-amber-600" aria-hidden="true" />
+                          Change-Request Blast Radius for {req.key}
+                        </div>
+                        <span className={`px-2 py-0.5 rounded font-bold uppercase border ${riskStyle}`}>
+                          {preview.riskLevel} risk
+                        </span>
+                      </div>
+
+                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                        <div className="p-2.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800">
+                          <div className="text-slate-400">Impacted Tasks</div>
+                          <div className="font-mono font-bold text-sm mt-0.5">
+                            {preview.directTaskIds.length} direct + {preview.downstreamTaskIds.length} downstream
+                          </div>
+                        </div>
+                        <div className="p-2.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800">
+                          <div className="text-slate-400">Sprints / Releases</div>
+                          <div className="font-medium mt-0.5 truncate">
+                            {preview.impactedSprintNames.join(', ') || 'None'}
+                            {preview.impactedReleaseNames.length > 0 ? ` • ${preview.impactedReleaseNames.join(', ')}` : ''}
+                          </div>
+                        </div>
+                        <div className="p-2.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800">
+                          <div className="text-slate-400">Effort Delta</div>
+                          <div className="font-mono font-bold text-sm mt-0.5">~{preview.estimatedHoursDelta}h</div>
+                        </div>
+                        <div className="p-2.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800">
+                          <div className="text-slate-400">Est. Cost Impact</div>
+                          <div className="font-mono font-bold text-sm mt-0.5">
+                            {preview.estimatedCostDelta !== null
+                              ? `${project.currency} ${preview.estimatedCostDelta.toLocaleString()}`
+                              : 'Restricted'}
+                          </div>
+                        </div>
+                      </div>
+
+                      {preview.openRiskKeys.length > 0 && (
+                        <div className="text-rose-600 dark:text-rose-400 font-medium">
+                          Open linked RAID risks: {preview.openRiskKeys.join(', ')}
+                        </div>
+                      )}
+
+                      {perms.canManageRequirements && (
+                        <form
+                          onSubmit={async (e) => {
+                            e.preventDefault();
+                            if (!crTitle.trim() || !crReason.trim()) return;
+                            await onCreateChangeRequest({
+                              requirementId: req.id,
+                              title: crTitle.trim(),
+                              reason: crReason.trim(),
+                              proposedDeltaPoints: crDeltaPts,
+                            });
+                            setCrTitle('');
+                            setCrReason('');
+                            setImpactReqId(null);
+                          }}
+                          className="grid grid-cols-1 sm:grid-cols-12 gap-2 pt-1"
+                        >
+                          <input
+                            required
+                            aria-label="Change request title"
+                            value={crTitle}
+                            onChange={(e) => setCrTitle(e.target.value)}
+                            placeholder="Proposed scope change title..."
+                            className="sm:col-span-4 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
+                          />
+                          <input
+                            required
+                            aria-label="Change request justification"
+                            value={crReason}
+                            onChange={(e) => setCrReason(e.target.value)}
+                            placeholder="Business reason / client request..."
+                            className="sm:col-span-4 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
+                          />
+                          <input
+                            type="number"
+                            min={0}
+                            max={200}
+                            aria-label="Additional story points"
+                            value={crDeltaPts}
+                            onChange={(e) => setCrDeltaPts(Math.max(0, Number(e.target.value) || 0))}
+                            className="sm:col-span-2 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 font-mono"
+                            title="Additional story points"
+                          />
+                          <button
+                            type="submit"
+                            className="sm:col-span-2 px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-700 text-white font-semibold"
+                          >
+                            Log CR
+                          </button>
+                        </form>
+                      )}
+                    </div>
+                  );
+                })()}
               </div>
             );
           })
         )}
       </div>
+
+      {/* Change Request Governance Ledger */}
+      {(project.changeRequests || []).length > 0 && (
+        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 space-y-3">
+          <h3 className="text-sm font-bold flex items-center gap-2 text-slate-900 dark:text-white">
+            <GitPullRequestDraft className="w-4 h-4 text-amber-500" aria-hidden="true" />
+            Change Request Ledger ({project.changeRequests!.length})
+          </h3>
+          <div className="divide-y divide-slate-100 dark:divide-slate-800">
+            {project.changeRequests!.map((cr) => {
+              const reqRef = (project.requirements || []).find((r) => r.id === cr.requirementId);
+              const author = userMap.get(cr.createdBy);
+              return (
+                <div key={cr.id} className="py-3 flex flex-wrap items-center justify-between gap-3 text-xs">
+                  <div className="min-w-0 flex-1 space-y-1">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <span className="font-mono font-bold text-amber-700 dark:text-amber-300">{cr.key}</span>
+                      {reqRef && (
+                        <span className="font-mono px-1.5 py-0.5 rounded bg-indigo-50 dark:bg-indigo-500/15 text-indigo-700 dark:text-indigo-300">
+                          {reqRef.key}
+                        </span>
+                      )}
+                      <span className="font-semibold text-slate-900 dark:text-white">{cr.title}</span>
+                      <span
+                        className={`uppercase font-bold px-1.5 py-0.5 rounded ${
+                          cr.status === 'approved'
+                            ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300'
+                            : cr.status === 'rejected'
+                              ? 'bg-rose-50 text-rose-700 dark:bg-rose-500/15 dark:text-rose-300'
+                              : 'bg-amber-50 text-amber-700 dark:bg-amber-500/15 dark:text-amber-300'
+                        }`}
+                      >
+                        {cr.status}
+                      </span>
+                    </div>
+                    <p className="text-slate-500 dark:text-slate-400">{cr.reason}</p>
+                    <div className="text-slate-400">
+                      By {author?.name || 'Unknown'} • {formatRelativeTime(cr.createdAt)} •{' '}
+                      {cr.impact.directTaskIds.length + cr.impact.downstreamTaskIds.length} impacted task(s) • +
+                      {cr.proposedDeltaPoints} pts (~{cr.impact.estimatedHoursDelta}h
+                      {cr.impact.estimatedCostDelta !== null
+                        ? `, ${project.currency} ${cr.impact.estimatedCostDelta.toLocaleString()}`
+                        : ''}
+                      ) • {cr.impact.riskLevel} risk
+                    </div>
+                  </div>
+                  {perms.canApproveRequirements && cr.status === 'proposed' && (
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => void onUpdateChangeRequest(cr.id, 'approved')}
+                        className="px-2.5 py-1 rounded-md bg-emerald-600 hover:bg-emerald-700 text-white font-semibold"
+                      >
+                        Approve
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void onUpdateChangeRequest(cr.id, 'rejected')}
+                        className="px-2.5 py-1 rounded-md border border-slate-200 dark:border-slate-700 text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-500/10 font-semibold"
+                      >
+                        Reject
+                      </button>
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
     </div>
   );
 }

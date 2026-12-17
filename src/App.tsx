@@ -721,6 +721,20 @@ function WorkspaceApp() {
                       },
                     });
                   }}
+                  onCreateChangeRequest={async (payload) => {
+                    await runAction(async () => {
+                      const res = await api.createChangeRequest(activeProject.id, payload);
+                      applyWorkspace(res.workspace);
+                      addToast(`Logged Change Request ${res.changeRequest.key} (${res.changeRequest.impact.riskLevel} risk)`, 'success');
+                    });
+                  }}
+                  onUpdateChangeRequest={async (crId, status) => {
+                    await runAction(async () => {
+                      const res = await api.updateChangeRequest(activeProject.id, crId, status);
+                      applyWorkspace(res.workspace);
+                      addToast(`${res.changeRequest.key} marked ${status}`, 'success');
+                    });
+                  }}
                   onOpenTask={(tId) => setActiveTaskId(tId)}
                 />
               )}
@@ -801,24 +815,42 @@ function WorkspaceApp() {
                     const prevPos = prevTask?.position;
                     const targetColName = activeProject.columns.find((c) => c.id === targetColId)?.name || 'column';
                     const projectId = activeProject.id;
-                    void runAction(async () => {
-                      const res = await api.moveTask(projectId, taskId, targetColId, position);
-                      applyWorkspace(res.workspace);
-                      if (res.triggered.length > 0) {
-                        addToast(`Automation ran: ${res.triggered[0]}`, 'info');
-                      } else if (prevTask && prevColId && prevColId !== targetColId) {
-                        addToast(`Moved ${prevTask.key} to ${targetColName}`, 'info', {
-                          label: 'Undo',
-                          onClick: () => {
-                            void runAction(async () => {
-                              const undoRes = await api.moveTask(projectId, taskId, prevColId, prevPos);
-                              applyWorkspace(undoRes.workspace);
-                              addToast(`Restored ${prevTask.key}`, 'success');
-                            });
-                          },
-                        });
+                    const execMove = async (overrideGuardrails = false) => {
+                      try {
+                        const res = await api.moveTask(projectId, taskId, targetColId, position, overrideGuardrails);
+                        applyWorkspace(res.workspace);
+                        if (res.triggered.length > 0) {
+                          addToast(`Automation ran: ${res.triggered[0]}`, 'info');
+                        } else if (prevTask && prevColId && prevColId !== targetColId) {
+                          addToast(`Moved ${prevTask.key} to ${targetColName}`, 'info', {
+                            label: 'Undo',
+                            onClick: () => {
+                              void runAction(async () => {
+                                const undoRes = await api.moveTask(projectId, taskId, prevColId, prevPos, true);
+                                applyWorkspace(undoRes.workspace);
+                                addToast(`Restored ${prevTask.key}`, 'success');
+                              });
+                            },
+                          });
+                        }
+                      } catch (err) {
+                        if (err instanceof ApiError && err.code === 'WORKFLOW_GUARDRAIL' && err.data?.canOverride) {
+                          const violations = Array.isArray(err.data.violations) ? (err.data.violations as string[]) : [err.message];
+                          setConfirmDialog({
+                            title: 'Workflow Guardrail Blocked Move',
+                            message: `${violations.join(' ')} Override this guardrail and log an audit entry?`,
+                            confirmLabel: 'Override & Move',
+                            variant: 'danger',
+                            onConfirm: () => {
+                              void runAction(() => execMove(true));
+                            },
+                          });
+                          return;
+                        }
+                        throw err;
                       }
-                    });
+                    };
+                    void runAction(() => execMove(false));
                   }}
                   onBulkAction={(taskIds, action, value) => {
                     const exec = () => {
@@ -912,11 +944,28 @@ function WorkspaceApp() {
                     });
                   }}
                   onUpdateRelease={async (releaseId, patch) => {
-                    await runAction(async () => {
-                      const res = await api.updateRelease(activeProject.id, releaseId, patch);
-                      applyWorkspace(res.workspace);
-                      addToast(`Updated release ${res.release.name}`, 'success');
-                    });
+                    const execUpdate = async (force = false) => {
+                      try {
+                        const res = await api.updateRelease(activeProject.id, releaseId, force ? { ...patch, force: true } : patch);
+                        applyWorkspace(res.workspace);
+                        addToast(`Updated release ${res.release.name}`, 'success');
+                      } catch (err) {
+                        if (err instanceof ApiError && err.code === 'RELEASE_GATE_BLOCKED' && err.data?.canOverride) {
+                          setConfirmDialog({
+                            title: 'Release-Readiness Gate Failed',
+                            message: `${err.message}. Force-ship this release anyway and record an audit override?`,
+                            confirmLabel: 'Force Release',
+                            variant: 'danger',
+                            onConfirm: () => {
+                              void runAction(() => execUpdate(true));
+                            },
+                          });
+                          return;
+                        }
+                        throw err;
+                      }
+                    };
+                    await runAction(() => execUpdate(Boolean(patch.force)));
                   }}
                   onDeleteRelease={(releaseId) => {
                     setConfirmDialog({
@@ -1203,6 +1252,13 @@ function WorkspaceApp() {
                     });
                   }}
                   onNewRule={() => setShowNewRuleModal(true)}
+                  onUpdateGuardrails={async (workflowRules) => {
+                    await runAction(async () => {
+                      const res = await api.updateProject(activeProject.id, { workflowRules });
+                      applyWorkspace(res.workspace);
+                      addToast('Workflow transition guardrails saved', 'success');
+                    });
+                  }}
                 />
               )}
             </>

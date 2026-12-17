@@ -1344,4 +1344,224 @@ describe('FlowBoard Enterprise Backend API & RBAC Integration Suite', () => {
     expect(disable2fa.status).toBe(200);
     expect((disable2fa.body.user as { totpEnabled?: boolean }).totpEnabled).toBe(false);
   });
+
+  it('Batch 2: enforces workflow guardrails, release-readiness gate, change requests, and RBAC compliance packs', async () => {
+    const b2Inst = createServerApp({
+      dbPath: ':memory:',
+      uploadsDir: path.join(os.tmpdir(), `flowboard-b2-${Date.now()}`),
+      allowDemoLogin: true,
+    });
+    const b2App = b2Inst.app;
+    const b2Login = async (email: string) => {
+      const res = await injectRequest(b2App, {
+        method: 'POST',
+        url: '/api/v1/auth/login',
+        body: { email, password: DEFAULT_SEED_PASSWORD },
+      });
+      const rawCookie = res.headers['set-cookie'];
+      const cookieStr = Array.isArray(rawCookie) ? rawCookie[0] : String(rawCookie || '');
+      return { status: res.status, cookie: cookieStr.split(';')[0], body: res.body };
+    };
+    try {
+      const admin = await b2Login('alex@flowboard.io');
+      const dev = await b2Login('marcus@flowboard.io');
+      expect(admin.status).toBe(200);
+      expect(dev.status).toBe(200);
+      const ws = admin.body.workspace as {
+        projects: Array<{
+          id: string;
+          columns: Array<{ id: string; category: string }>;
+          tasks: Array<{ id: string; columnId: string; subtasks: Array<{ id: string; text: string; done: boolean }> }>;
+          requirements: Array<{ id: string }>;
+          releases?: Array<{ id: string; status: string }>;
+        }>;
+      };
+      const project = ws.projects[0];
+      const doneCol = project.columns.find((c) => c.category === 'done')!;
+      const todoCol = project.columns.find((c) => c.category === 'todo')!;
+      const reqId = project.requirements[0].id;
+
+      // 1. Enable workflow transition guardrails & release gate
+      const rulesRes = await injectRequest(b2App, {
+        method: 'PATCH',
+        url: `/api/v1/projects/${project.id}`,
+        headers: { Cookie: admin.cookie },
+        body: {
+          workflowRules: {
+            requireAssigneeForInProgress: true,
+            requireNoOpenBlockersForDone: false,
+            requireSubtasksDoneForDone: true,
+            requireLinkedPrMergedForDone: false,
+            requireReleaseGateToShip: true,
+            allowPmOverride: true,
+          },
+        },
+      });
+      expect(rulesRes.status).toBe(200);
+
+      // 2. Create a task with an incomplete subtask, then try moving to Done -> blocked (422) for Dev, overridable by Admin
+      const createTaskRes = await injectRequest(b2App, {
+        method: 'POST',
+        url: `/api/v1/projects/${project.id}/tasks`,
+        headers: { Cookie: admin.cookie },
+        body: {
+          title: 'Guardrail test task',
+          description: 'Testing transition rules',
+          columnId: todoCol.id,
+          priority: 'high',
+          assigneeId: (dev.body.user as { id: string }).id,
+          startDate: '2026-12-17',
+          dueDate: '2026-12-24',
+          storyPoints: 3,
+          tags: [],
+        },
+      });
+      expect(createTaskRes.status).toBe(201);
+      const createdTaskId = (createTaskRes.body.task as { id: string }).id;
+
+      const addSubRes = await injectRequest(b2App, {
+        method: 'PATCH',
+        url: `/api/v1/projects/${project.id}/tasks/${createdTaskId}`,
+        headers: { Cookie: admin.cookie },
+        body: { subtasks: [{ id: 'sub-1', text: 'Complete QA', done: false }] },
+      });
+      expect(addSubRes.status).toBe(200);
+
+      const devBlockedMove = await injectRequest(b2App, {
+        method: 'POST',
+        url: `/api/v1/projects/${project.id}/tasks/${createdTaskId}/move`,
+        headers: { Cookie: dev.cookie },
+        body: { targetColId: doneCol.id, overrideGuardrails: true },
+      });
+      expect(devBlockedMove.status).toBe(422);
+      expect(devBlockedMove.body.code).toBe('WORKFLOW_GUARDRAIL');
+      expect(devBlockedMove.body.canOverride).toBe(false);
+
+      const adminBlockedMove = await injectRequest(b2App, {
+        method: 'POST',
+        url: `/api/v1/projects/${project.id}/tasks/${createdTaskId}/move`,
+        headers: { Cookie: admin.cookie },
+        body: { targetColId: doneCol.id },
+      });
+      expect(adminBlockedMove.status).toBe(422);
+      expect(adminBlockedMove.body.canOverride).toBe(true);
+
+      const adminOverrideMove = await injectRequest(b2App, {
+        method: 'POST',
+        url: `/api/v1/projects/${project.id}/tasks/${createdTaskId}/move`,
+        headers: { Cookie: admin.cookie },
+        body: { targetColId: doneCol.id, overrideGuardrails: true },
+      });
+      expect(adminOverrideMove.status).toBe(200);
+
+      // 3. Release-Readiness Gate blocks shipping an empty/unready release, force: true overrides
+      const newRelRes = await injectRequest(b2App, {
+        method: 'POST',
+        url: `/api/v1/projects/${project.id}/releases`,
+        headers: { Cookie: admin.cookie },
+        body: { name: 'v9.9.0-gate-test', releaseDate: '2027-01-15' },
+      });
+      expect(newRelRes.status).toBe(201);
+      const newRelId = (newRelRes.body.release as { id: string }).id;
+
+      const blockedShip = await injectRequest(b2App, {
+        method: 'PATCH',
+        url: `/api/v1/projects/${project.id}/releases/${newRelId}`,
+        headers: { Cookie: admin.cookie },
+        body: { status: 'released' },
+      });
+      expect(blockedShip.status).toBe(422);
+      expect(blockedShip.body.code).toBe('RELEASE_GATE_BLOCKED');
+
+      const forceShip = await injectRequest(b2App, {
+        method: 'PATCH',
+        url: `/api/v1/projects/${project.id}/releases/${newRelId}`,
+        headers: { Cookie: admin.cookie },
+        body: { status: 'released', force: true },
+      });
+      expect(forceShip.status).toBe(200);
+
+      // 4. Change Request creation (blast radius) + approval + Developer cost masking
+      const crRes = await injectRequest(b2App, {
+        method: 'POST',
+        url: `/api/v1/projects/${project.id}/change-requests`,
+        headers: { Cookie: admin.cookie },
+        body: {
+          requirementId: reqId,
+          title: 'Add audit signature export',
+          reason: 'Requested by enterprise security review',
+          proposedDeltaPoints: 5,
+        },
+      });
+      expect(crRes.status).toBe(201);
+      const cr = crRes.body.changeRequest as { id: string; key: string; impact: { estimatedCostDelta: number | null } };
+      expect(cr.key).toMatch(/^CR-\d+$/);
+      expect(cr.impact.estimatedCostDelta).toBeGreaterThan(0);
+
+      const approveCr = await injectRequest(b2App, {
+        method: 'PATCH',
+        url: `/api/v1/projects/${project.id}/change-requests/${cr.id}`,
+        headers: { Cookie: admin.cookie },
+        body: { status: 'approved' },
+      });
+      expect(approveCr.status).toBe(200);
+
+      // Dev workspace masks CR estimatedCostDelta to null
+      const devWsRes = await injectRequest(b2App, {
+        method: 'GET',
+        url: '/api/v1/workspace',
+        headers: { Cookie: dev.cookie },
+      });
+      const devProj = (
+        devWsRes.body.projects as Array<{ id: string; changeRequests?: Array<{ impact: { estimatedCostDelta: number | null } }> }>
+      ).find((p) => p.id === project.id);
+      expect(devProj?.changeRequests?.[0]?.impact.estimatedCostDelta).toBeNull();
+
+      // 5. Compliance Pack JSON & HTML + RBAC financial redaction for Developer
+      const adminPackJson = await injectRequest(b2App, {
+        method: 'GET',
+        url: `/api/v1/projects/${project.id}/compliance-pack?format=json`,
+        headers: { Cookie: admin.cookie },
+      });
+      expect(adminPackJson.status).toBe(200);
+      expect(adminPackJson.body.financials).toBeTruthy();
+      expect(Array.isArray(adminPackJson.body.traceabilityMatrix)).toBe(true);
+
+      const devPackJson = await injectRequest(b2App, {
+        method: 'GET',
+        url: `/api/v1/projects/${project.id}/compliance-pack?format=json`,
+        headers: { Cookie: dev.cookie },
+      });
+      expect(devPackJson.status).toBe(200);
+      expect(devPackJson.body.financials).toBeNull();
+      expect(devPackJson.body.expenses).toBeNull();
+
+      const adminPackHtml = await injectRequest(b2App, {
+        method: 'GET',
+        url: `/api/v1/projects/${project.id}/compliance-pack?format=html`,
+        headers: { Cookie: admin.cookie },
+      });
+      expect(adminPackHtml.status).toBe(200);
+      expect(String(adminPackHtml.body.raw || '')).toContain('Compliance &amp; Audit Pack');
+
+      // 6. MCP get_release_readiness tool check
+      const mcpGate = await injectRequest(b2App, {
+        method: 'POST',
+        url: '/api/v1/mcp',
+        headers: { Cookie: admin.cookie },
+        body: {
+          jsonrpc: '2.0',
+          id: 20,
+          method: 'tools/call',
+          params: { name: 'get_release_readiness', arguments: { projectId: project.id } },
+        },
+      });
+      expect(mcpGate.status).toBe(200);
+      const mcpText = (mcpGate.body.result as { content?: Array<{ text: string }> })?.content?.[0]?.text || '';
+      expect(mcpText).toContain('v9.9.0-gate-test');
+    } finally {
+      b2Inst.wss?.close();
+      await b2Inst.db.close();
+    }
+  });
 });

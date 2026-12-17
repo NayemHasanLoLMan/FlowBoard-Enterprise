@@ -1,6 +1,7 @@
-import { Activity, Plus, Trash2 } from 'lucide-react';
-import type { AutomationAction, AutomationTrigger, Permissions, Project } from '../../types';
+import { Activity, Plus, ShieldCheck, Trash2 } from 'lucide-react';
+import type { AutomationAction, AutomationTrigger, Permissions, Project, WorkflowGuardrails } from '../../types';
 import { formatRelativeTime } from '../../utils/dates';
+import { getWorkflowGuardrails } from '../../utils/delivery';
 import { EmptyState, PageHeader } from '../common/UIPrimitives';
 
 interface ProjectAutomationsTabProps {
@@ -9,7 +10,45 @@ interface ProjectAutomationsTabProps {
   onToggleRule: (ruleId: string, enabled: boolean) => void;
   onDeleteRule: (ruleId: string) => void;
   onNewRule: () => void;
+  onUpdateGuardrails: (rules: WorkflowGuardrails) => Promise<void>;
 }
+
+const GUARDRAIL_ITEMS: Array<{
+  key: keyof WorkflowGuardrails;
+  label: string;
+  description: string;
+}> = [
+  {
+    key: 'requireAssigneeForInProgress',
+    label: 'Require assignee before In Progress / Review',
+    description: 'Prevents unassigned issues from entering active execution columns.',
+  },
+  {
+    key: 'requireNoOpenBlockersForDone',
+    label: 'Block Done while dependencies or critical blockers are open',
+    description: 'Enforces dependency ordering and linked RAID Blocker / Critical Security clearance.',
+  },
+  {
+    key: 'requireSubtasksDoneForDone',
+    label: 'Require all subtasks checked before Done',
+    description: 'Ensures checklist items are completed before closing an issue.',
+  },
+  {
+    key: 'requireLinkedPrMergedForDone',
+    label: 'Require merged Pull Request before Done',
+    description: 'Verifies at least one merged PR references the task key before completion.',
+  },
+  {
+    key: 'requireReleaseGateToShip',
+    label: 'Enforce Release-Readiness Gate to ship versions',
+    description: 'Blocks marking a release as Released until all blocker checks pass.',
+  },
+  {
+    key: 'allowPmOverride',
+    label: 'Allow PM / Admin audited override',
+    description: 'Permits Project Managers and Admins to force-override a blocked transition with an audit trail entry.',
+  },
+];
 
 const TRIGGER_LABEL: Record<AutomationTrigger, string> = {
   task_moved: 'When task moved across columns',
@@ -49,13 +88,17 @@ export function ProjectAutomationsTab({
   onToggleRule,
   onDeleteRule,
   onNewRule,
+  onUpdateGuardrails,
 }: ProjectAutomationsTabProps) {
+  const guardrails = getWorkflowGuardrails(project);
+  const activeGuardrailCount = GUARDRAIL_ITEMS.filter((g) => g.key !== 'allowPmOverride' && guardrails[g.key]).length;
+
   return (
     <div className="p-6 lg:p-8 max-w-[1440px] mx-auto space-y-6">
       <PageHeader
         kicker={`${project.key} • Workflow rules`}
         title={`Automations (${project.automations.length})`}
-        subtitle="Server-executed Trigger → Condition → Action rules evaluated on task, issue, time, budget, and PR events"
+        subtitle="Server-enforced workflow guardrails and Trigger → Condition → Action rules"
         actions={
           perms.canManageAutomations ? (
             <button
@@ -68,6 +111,50 @@ export function ProjectAutomationsTab({
           ) : undefined
         }
       />
+
+      {/* Server-Enforced Workflow Transition Guardrails */}
+      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h3 className="text-sm font-bold flex items-center gap-2 text-slate-900 dark:text-white">
+              <ShieldCheck className="w-4 h-4 text-indigo-500" aria-hidden="true" />
+              Workflow Transition Guardrails ({activeGuardrailCount} active)
+            </h3>
+            <p className="text-xs text-slate-500 mt-0.5">
+              Validated server-side on every board drag, task status edit, and release ship action.
+            </p>
+          </div>
+        </div>
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+          {GUARDRAIL_ITEMS.map((item) => {
+            const enabled = guardrails[item.key];
+            return (
+              <div
+                key={item.key}
+                className="flex items-start justify-between gap-3 p-3 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200/70 dark:border-slate-800"
+              >
+                <div className="min-w-0">
+                  <div className="text-xs font-semibold text-slate-800 dark:text-slate-100">{item.label}</div>
+                  <div className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">{item.description}</div>
+                </div>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={enabled}
+                  aria-label={item.label}
+                  disabled={!perms.canEditProject}
+                  onClick={() => void onUpdateGuardrails({ ...guardrails, [item.key]: !enabled })}
+                  className={`w-10 h-5 rounded-full transition-colors p-0.5 shrink-0 disabled:opacity-50 ${
+                    enabled ? 'bg-indigo-600' : 'bg-slate-300 dark:bg-slate-700'
+                  }`}
+                >
+                  <div className={`w-4 h-4 rounded-full bg-white transition-transform ${enabled ? 'translate-x-5' : ''}`} />
+                </button>
+              </div>
+            );
+          })}
+        </div>
+      </div>
 
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4 fb-stagger">
         {project.automations.length === 0 ? (

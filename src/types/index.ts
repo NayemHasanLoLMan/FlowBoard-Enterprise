@@ -561,6 +561,46 @@ export interface AutomationRunLog {
   ranAt: string;
 }
 
+export interface WorkflowGuardrails {
+  requireAssigneeForInProgress: boolean;
+  requireNoOpenBlockersForDone: boolean;
+  requireSubtasksDoneForDone: boolean;
+  requireLinkedPrMergedForDone: boolean;
+  requireReleaseGateToShip: boolean;
+  allowPmOverride: boolean;
+}
+
+export type ChangeRequestStatus = 'proposed' | 'approved' | 'rejected';
+
+export interface ChangeRequestImpact {
+  directTaskIds: string[];
+  downstreamTaskIds: string[];
+  impactedSprintNames: string[];
+  impactedReleaseNames: string[];
+  openRiskKeys: string[];
+  impactedPoints: number;
+  proposedDeltaPoints: number;
+  estimatedHoursDelta: number;
+  /** Masked to null for roles without canViewBudget */
+  estimatedCostDelta: number | null;
+  riskLevel: 'low' | 'medium' | 'high';
+}
+
+export interface ChangeRequest {
+  id: string;
+  key: string;
+  requirementId: string;
+  title: string;
+  reason: string;
+  proposedDeltaPoints: number;
+  status: ChangeRequestStatus;
+  impact: ChangeRequestImpact;
+  createdBy: string;
+  createdAt: string;
+  decidedBy?: string;
+  decidedAt?: string;
+}
+
 export interface Project {
   id: string;
   name: string;
@@ -592,6 +632,8 @@ export interface Project {
   repo: Repository;
   automations: AutomationRule[];
   automationLogs: AutomationRunLog[];
+  workflowRules?: WorkflowGuardrails;
+  changeRequests?: ChangeRequest[];
 }
 
 export interface WorkspaceData {

@@ -1,7 +1,8 @@
 import React, { useMemo, useState } from 'react';
-import { Check, Copy, Plus, Trash2 } from 'lucide-react';
+import { AlertTriangle, Check, CheckCircle2, Copy, Plus, ShieldCheck, Trash2 } from 'lucide-react';
 import type { Permissions, Project, Release, ReleaseStatus, User } from '../../types';
 import { formatDateShort, relDate } from '../../utils/dates';
+import { evaluateReleaseReadiness } from '../../utils/delivery';
 import { isDoneColumnId } from '../../utils/financials';
 import { IssueTypeIcon, StatusLozenge } from '../common/JiraPrimitives';
 import { PageHeader, SegmentedControl } from '../common/UIPrimitives';
@@ -11,7 +12,10 @@ interface ProjectReleasesTabProps {
   users: User[];
   perms: Permissions;
   onCreateRelease: (payload: { name: string; description?: string; releaseDate: string }) => Promise<void>;
-  onUpdateRelease: (releaseId: string, patch: { status?: ReleaseStatus; name?: string; releaseDate?: string }) => Promise<void>;
+  onUpdateRelease: (
+    releaseId: string,
+    patch: { status?: ReleaseStatus; name?: string; releaseDate?: string; force?: boolean }
+  ) => Promise<void>;
   onDeleteRelease: (releaseId: string) => void;
   onOpenTask: (taskId: string) => void;
   onToast: (msg: string, type?: 'info' | 'success' | 'error') => void;
@@ -165,6 +169,7 @@ export function ProjectReleasesTab({
             const todoCount = Math.max(0, relTasks.length - doneCount - inProgCount);
             const total = Math.max(1, relTasks.length);
             const isExpanded = expandedId === rel.id;
+            const gate = evaluateReleaseReadiness(project, rel.id);
 
             return (
               <div
@@ -184,6 +189,22 @@ export function ProjectReleasesTab({
                       <span className={`text-xs font-bold uppercase px-1.5 py-0.5 rounded-md ${RELEASE_BADGE[rel.status]}`}>
                         {rel.status}
                       </span>
+                      <button
+                        type="button"
+                        onClick={() => setExpandedId(isExpanded ? null : rel.id)}
+                        className={`inline-flex items-center gap-1 text-xs font-semibold px-2 py-0.5 rounded-md border transition-colors ${
+                          gate.ready
+                            ? 'bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-500/15 dark:text-emerald-300 dark:border-emerald-500/30'
+                            : 'bg-amber-50 text-amber-700 border-amber-200 dark:bg-amber-500/15 dark:text-amber-300 dark:border-amber-500/30'
+                        }`}
+                      >
+                        {gate.ready ? (
+                          <ShieldCheck className="w-3.5 h-3.5" aria-hidden="true" />
+                        ) : (
+                          <AlertTriangle className="w-3.5 h-3.5" aria-hidden="true" />
+                        )}
+                        {gate.ready ? `Gate ready · ${gate.score}%` : `${gate.blockerCount} gate blocker${gate.blockerCount > 1 ? 's' : ''} · ${gate.score}%`}
+                      </button>
                       <span className="text-xs text-slate-400">Target: {formatDateShort(rel.releaseDate, true)}</span>
                     </div>
                     {rel.description && <p className="text-xs text-slate-500">{rel.description}</p>}
@@ -244,7 +265,93 @@ export function ProjectReleasesTab({
                 </div>
 
                 {isExpanded && (
-                  <div className="border-t border-slate-200/80 dark:border-slate-800 bg-slate-100/80 dark:bg-slate-950 p-3">
+                  <div className="border-t border-slate-200/80 dark:border-slate-800 bg-slate-100/80 dark:bg-slate-950 p-4 space-y-4">
+                    {/* Release-Readiness Gate Checks */}
+                    <div className="bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 rounded-lg p-3.5 space-y-2.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <h4 className="text-xs font-bold uppercase tracking-wider text-slate-500 flex items-center gap-1.5">
+                          <ShieldCheck className="w-3.5 h-3.5 text-indigo-500" aria-hidden="true" />
+                          Release-Readiness Gate ({gate.score}%)
+                        </h4>
+                        {project.workflowRules?.requireReleaseGateToShip && (
+                          <span className="text-xs px-2 py-0.5 rounded bg-indigo-50 dark:bg-indigo-500/15 text-indigo-700 dark:text-indigo-300 font-semibold">
+                            Enforced on ship
+                          </span>
+                        )}
+                      </div>
+                      <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
+                        {gate.checks.map((chk) => (
+                          <div
+                            key={chk.id}
+                            className={`p-2.5 rounded-lg border text-xs flex items-start gap-2 ${
+                              chk.passed
+                                ? 'bg-emerald-50/50 dark:bg-emerald-500/5 border-emerald-200/80 dark:border-emerald-500/20'
+                                : chk.severity === 'blocker'
+                                  ? 'bg-rose-50/60 dark:bg-rose-500/10 border-rose-200/80 dark:border-rose-500/25'
+                                  : 'bg-amber-50/60 dark:bg-amber-500/10 border-amber-200/80 dark:border-amber-500/25'
+                            }`}
+                          >
+                            {chk.passed ? (
+                              <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0 mt-0.5" aria-hidden="true" />
+                            ) : (
+                              <AlertTriangle
+                                className={`w-3.5 h-3.5 shrink-0 mt-0.5 ${chk.severity === 'blocker' ? 'text-rose-600' : 'text-amber-600'}`}
+                                aria-hidden="true"
+                              />
+                            )}
+                            <div className="min-w-0">
+                              <div className="font-semibold text-slate-800 dark:text-slate-100">{chk.label}</div>
+                              <div className="text-slate-500 dark:text-slate-400 mt-0.5">{chk.detail}</div>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+
+                    {/* Linked Requirements Traceability */}
+                    {gate.traceability.length > 0 && (
+                      <div className="bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 rounded-lg overflow-hidden">
+                        <div className="px-3.5 py-2 border-b border-slate-200/80 dark:border-slate-800 text-xs font-bold uppercase tracking-wider text-slate-500">
+                          Requirements Traceability ({gate.traceability.length})
+                        </div>
+                        <div className="overflow-x-auto">
+                          <table className="w-full text-xs">
+                            <thead>
+                              <tr className="bg-slate-50 dark:bg-slate-800/60 text-left text-slate-500">
+                                <th className="px-3 py-2 font-semibold">Requirement</th>
+                                <th className="px-3 py-2 font-semibold">Status</th>
+                                <th className="px-3 py-2 font-semibold">AC Verified</th>
+                                <th className="px-3 py-2 font-semibold">Linked PRs</th>
+                                <th className="px-3 py-2 font-semibold">Risks</th>
+                              </tr>
+                            </thead>
+                            <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                              {gate.traceability.map((row) => (
+                                <tr key={row.requirementId}>
+                                  <td className="px-3 py-2">
+                                    <span className="font-mono font-bold text-indigo-600 dark:text-indigo-400 mr-1.5">{row.key}</span>
+                                    <span className="text-slate-700 dark:text-slate-200">{row.title}</span>
+                                  </td>
+                                  <td className="px-3 py-2 uppercase font-semibold text-slate-500">{row.status.replace('_', ' ')}</td>
+                                  <td className="px-3 py-2 font-mono">{row.acVerified}/{row.acTotal}</td>
+                                  <td className="px-3 py-2">
+                                    {row.prs.length === 0 ? '—' : row.prs.map((p) => `#${p.number} (${p.status})`).join(', ')}
+                                  </td>
+                                  <td className="px-3 py-2">
+                                    {row.openRisks.length === 0 ? (
+                                      <span className="text-emerald-600 font-semibold">Clear</span>
+                                    ) : (
+                                      <span className="text-rose-600 font-semibold">{row.openRisks.map((r) => r.key).join(', ')}</span>
+                                    )}
+                                  </td>
+                                </tr>
+                              ))}
+                            </tbody>
+                          </table>
+                        </div>
+                      </div>
+                    )}
+
                     {relTasks.length === 0 ? (
                       <div className="text-xs text-slate-400 py-3 text-center">
                         No issues assigned to {rel.name} yet. Open any issue and set its Fix Version.

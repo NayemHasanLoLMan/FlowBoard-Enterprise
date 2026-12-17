@@ -120,6 +120,13 @@ export function sanitizeWorkspaceForUser(
         },
     automations: perms.canManageAutomations ? p.automations : [],
     automationLogs: perms.canManageAutomations ? p.automationLogs : [],
+    changeRequests: (p.changeRequests || []).map((cr) => ({
+      ...cr,
+      impact: {
+        ...cr.impact,
+        estimatedCostDelta: perms.canViewBudget ? cr.impact.estimatedCostDelta : null,
+      },
+    })),
   }));
 
   // Collect user IDs referenced in accessible projects so collaborator avatars/names resolve

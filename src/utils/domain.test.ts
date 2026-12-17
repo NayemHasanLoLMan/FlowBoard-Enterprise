@@ -16,6 +16,13 @@ import {
   parseLocalDate,
   relDate,
 } from './dates';
+import {
+  analyzeRequirementChangeImpact,
+  buildComplianceExportPack,
+  evaluateReleaseReadiness,
+  evaluateTaskTransition,
+  renderComplianceHtml,
+} from './delivery';
 import { sanitizeCSVCell, toCSV } from './export';
 import { matchesJql, parseJql } from './jql';
 import { getProjectFinancials } from './financials';
@@ -244,5 +251,83 @@ describe('Security & Date Utilities', () => {
     const plain = parseJql('FLW-101');
     expect(plain.isQuery).toBe(false);
     expect(p1.tasks.filter((t) => matchesJql(t, plain, p1, userMap)).map((t) => t.key)).toEqual(['FLW-101']);
+  });
+});
+
+describe('Batch 2 delivery engine (guardrails, release gate, CR impact, compliance pack)', () => {
+  it('enforces workflow transition guardrails and PM/Admin override', () => {
+    const data = getInitialData();
+    const project = {
+      ...data.projects[0],
+      workflowRules: {
+        requireAssigneeForInProgress: true,
+        requireNoOpenBlockersForDone: true,
+        requireSubtasksDoneForDone: true,
+        requireLinkedPrMergedForDone: false,
+        requireReleaseGateToShip: true,
+        allowPmOverride: true,
+      },
+    };
+    const inProgCol = project.columns.find((c) => c.category === 'in_progress')!;
+    const doneCol = project.columns.find((c) => c.category === 'done')!;
+    const todoCol = project.columns.find((c) => c.category === 'todo')!;
+
+    const unassignedTask = { ...project.tasks[0], columnId: todoCol.id, assigneeId: '' };
+    const blockedInProg = evaluateTaskTransition(project, unassignedTask, inProgCol, 'dev', false);
+    expect(blockedInProg.allowed).toBe(false);
+    expect(blockedInProg.canOverride).toBe(false);
+    expect(blockedInProg.violations[0]).toContain('Assignee');
+
+    const taskWithOpenSub = {
+      ...project.tasks[0],
+      columnId: inProgCol.id,
+      subtasks: [{ id: 's1', text: 'Write tests', done: false }],
+    };
+    const devBlockedDone = evaluateTaskTransition(project, taskWithOpenSub, doneCol, 'dev', true);
+    expect(devBlockedDone.allowed).toBe(false);
+
+    const pmOverrideDone = evaluateTaskTransition(project, taskWithOpenSub, doneCol, 'pm', true);
+    expect(pmOverrideDone.allowed).toBe(true);
+    expect(pmOverrideDone.overridden).toBe(true);
+  });
+
+  it('computes release readiness gate, transitive CR blast radius, and HTML-escaped compliance packs', () => {
+    const data = getInitialData();
+    const baseProject = data.projects[0];
+    const req = baseProject.requirements[0];
+    const rel = {
+      id: 'rel-test-1',
+      name: 'v2.5.0',
+      description: 'Test release',
+      releaseDate: '2027-01-20',
+      status: 'unreleased' as const,
+      createdAt: new Date().toISOString(),
+    };
+    const project = {
+      ...baseProject,
+      releases: [rel],
+      tasks: baseProject.tasks.map((t, idx) => (idx === 0 ? { ...t, fixVersionId: rel.id } : t)),
+    };
+
+    const gate = evaluateReleaseReadiness(project, rel.id);
+    expect(gate.checks.length).toBe(5);
+    expect(gate.score).toBeGreaterThanOrEqual(0);
+    expect(gate.score).toBeLessThanOrEqual(100);
+
+    const impactWithBudget = analyzeRequirementChangeImpact(project, req.id, data.users, 5, true);
+    expect(impactWithBudget.directTaskIds.length).toBeGreaterThan(0);
+    expect(impactWithBudget.estimatedHoursDelta).toBe(20);
+    expect(impactWithBudget.estimatedCostDelta).toBeGreaterThan(0);
+
+    const impactMasked = analyzeRequirementChangeImpact(project, req.id, data.users, 5, false);
+    expect(impactMasked.estimatedCostDelta).toBeNull();
+
+    const xssProject = { ...project, name: '<script>alert(1)</script> Core' };
+    const packRedacted = buildComplianceExportPack(xssProject, data.users, data.auditLog, false);
+    expect(packRedacted.financials).toBeNull();
+    expect(packRedacted.expenses).toBeNull();
+    const html = renderComplianceHtml(packRedacted);
+    expect(html).not.toContain('<script>alert(1)</script>');
+    expect(html).toContain('&lt;script&gt;alert(1)&lt;/script&gt;');
   });
 });

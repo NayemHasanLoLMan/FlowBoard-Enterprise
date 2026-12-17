@@ -1,6 +1,7 @@
 import { getPermissions } from '../src/constants/rbac.js';
 import type { Permissions, PriorityId, Project, Task, TaskIssueType, User } from '../src/types/index.js';
 import { relDate } from '../src/utils/dates.js';
+import { evaluateReleaseReadiness } from '../src/utils/delivery.js';
 import { getProjectFinancials, isDoneColumnId } from '../src/utils/financials.js';
 import { userCanAccessProject } from './auth.js';
 import type { FlowBoardStore } from './store.js';
@@ -110,6 +111,18 @@ const MCP_TOOLS: McpToolDef[] = [
     inputSchema: {
       type: 'object',
       properties: { projectId: { type: 'string' } },
+      required: ['projectId'],
+    },
+  },
+  {
+    name: 'get_release_readiness',
+    description: 'Evaluate the Release-Readiness Gate (open issues, RAID blockers, requirements AC sign-off, PRs/CI, and traceability matrix) for a release or all releases in a project.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        projectId: { type: 'string' },
+        releaseId: { type: 'string', description: 'Optional release ID or name (e.g. v2.0.0)' },
+      },
       required: ['projectId'],
     },
   },
@@ -400,6 +413,21 @@ export async function handleMcpRequest(
         pendingExpenses: project.expenses.filter((e) => e.status === 'Pending').length,
       }),
     };
+  }
+
+  if (toolName === 'get_release_readiness') {
+    const relArg = typeof args.releaseId === 'string' ? args.releaseId.trim().toLowerCase() : '';
+    const releases = project.releases || [];
+    const targetReleases = relArg
+      ? releases.filter((r) => r.id.toLowerCase() === relArg || r.name.toLowerCase() === relArg)
+      : releases;
+    const reports = targetReleases.map((r) => ({
+      name: r.name,
+      status: r.status,
+      releaseDate: r.releaseDate,
+      ...evaluateReleaseReadiness(project, r.id),
+    }));
+    return { status: 200, payload: toolText(id, reports) };
   }
 
   return { status: 200, payload: errResult(id, -32602, `Unhandled tool: ${toolName}`) };

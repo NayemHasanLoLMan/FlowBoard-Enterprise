@@ -13,6 +13,7 @@ import { createDefaultColumns } from '../src/data/seed.js';
 import type {
   AutomationCondition,
   AutomationRule,
+  ChangeRequest,
   Deliverable,
   DoraMetrics,
   Expense,
@@ -29,6 +30,7 @@ import type {
   Requirement,
   Task,
   User,
+  WorkflowGuardrails,
 } from '../src/types/index.js';
 import {
   applyBudgetAutomations,
@@ -38,6 +40,13 @@ import {
   evaluateAutomations,
 } from '../src/utils/automations.js';
 import { diffCalendarDays, relDate } from '../src/utils/dates.js';
+import {
+  analyzeRequirementChangeImpact,
+  buildComplianceExportPack,
+  evaluateReleaseReadiness,
+  evaluateTaskTransition,
+  renderComplianceHtml,
+} from '../src/utils/delivery.js';
 import { isDoneColumnId } from '../src/utils/financials.js';
 import { hasDependencyCycle } from '../src/utils/scheduling.js';
 import {
@@ -1676,17 +1685,36 @@ export function createServerApp(options: ServerOptions = {}) {
       charter: z.string().trim().max(2000).optional(),
       totalBudget: z.number().min(0).max(100_000_000).optional(),
       currency: z.enum(['USD', 'EUR', 'GBP', 'CAD']).optional(),
+      workflowRules: z
+        .object({
+          requireAssigneeForInProgress: z.boolean(),
+          requireNoOpenBlockersForDone: z.boolean(),
+          requireSubtasksDoneForDone: z.boolean(),
+          requireLinkedPrMergedForDone: z.boolean(),
+          requireReleaseGateToShip: z.boolean(),
+          allowPmOverride: z.boolean(),
+        })
+        .optional(),
     }).safeParse(req.body);
     if (!parsed.success) {
       res.status(400).json({ error: 'Invalid project update' });
       return;
     }
-    const saved = await saveProjectWithLock(req, res, { ...project, ...parsed.data });
+    const nextProject: Project = {
+      ...project,
+      ...parsed.data,
+      workflowRules: (parsed.data.workflowRules ?? project.workflowRules) as WorkflowGuardrails | undefined,
+    };
+    const saved = await saveProjectWithLock(req, res, nextProject);
     if (!saved) return;
     await db.appendAudit(
       {
         userId: req.user!.id,
-        action: parsed.data.health ? 'updated project health' : 'updated project settings',
+        action: parsed.data.workflowRules
+          ? 'updated workflow guardrails'
+          : parsed.data.health
+            ? 'updated project health'
+            : 'updated project settings',
         target: parsed.data.health ? `${project.name} → ${parsed.data.health}` : project.name,
         project: project.name,
         projectId: project.id,
@@ -1878,12 +1906,35 @@ export function createServerApp(options: ServerOptions = {}) {
       startDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
       releaseDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
       status: z.enum(['unreleased', 'released', 'archived']).optional(),
+      force: z.boolean().optional(),
     }).safeParse(req.body);
     if (!parsed.success) {
       res.status(400).json({ error: 'Invalid release update' });
       return;
     }
-    const updated: Release = { ...existing, ...parsed.data };
+
+    let gateOverridden = false;
+    if (parsed.data.status === 'released' && existing.status !== 'released' && project.workflowRules?.requireReleaseGateToShip) {
+      const readiness = evaluateReleaseReadiness(project, releaseId);
+      if (!readiness.ready) {
+        const canOverride =
+          (project.workflowRules?.allowPmOverride ?? true) && (req.user!.role === 'admin' || req.user!.role === 'pm');
+        if (!parsed.data.force || !canOverride) {
+          res.status(422).json({
+            error: `Release gate blocked ${existing.name}: ${readiness.blockerCount} blocker check(s) failed`,
+            code: 'RELEASE_GATE_BLOCKED',
+            canOverride,
+            readiness,
+          });
+          return;
+        }
+        gateOverridden = true;
+      }
+    }
+
+    const { force: _force, ...releasePatch } = parsed.data;
+    void _force;
+    const updated: Release = { ...existing, ...releasePatch };
     const saved = await saveProjectWithLock(req, res, {
       ...project,
       releases: (project.releases || []).map((r) => (r.id === releaseId ? updated : r)),
@@ -1893,11 +1944,12 @@ export function createServerApp(options: ServerOptions = {}) {
       await db.appendAudit(
         {
           userId: req.user!.id,
-          action: `marked release ${parsed.data.status}`,
+          action: gateOverridden ? 'force-released (gate override)' : `marked release ${parsed.data.status}`,
           target: updated.name,
           project: project.name,
           projectId: project.id,
           category: 'project',
+          details: gateOverridden ? 'PM/Admin overrode failed release-readiness gate' : undefined,
         },
         userOrgId(req.user)
       );
@@ -2444,6 +2496,174 @@ export function createServerApp(options: ServerOptions = {}) {
     res.json({ workspace: await buildSanitizedWorkspace(req.user!) });
   });
 
+  // --- Batch 2: Change-Request Impact Analysis & Compliance Export Pack ---
+  app.post(
+    '/api/v1/projects/:projectId/change-requests',
+    requireAuth,
+    requirePerm('canManageRequirements'),
+    async (req: AuthenticatedRequest, res) => {
+      const project = await getAuthorizedProject(req, res);
+      if (!project) return;
+      const parsed = z
+        .object({
+          requirementId: z.string().min(1),
+          title: z.string().trim().min(3).max(160),
+          reason: z.string().trim().min(3).max(1500),
+          proposedDeltaPoints: z.number().int().min(0).max(200).default(0),
+        })
+        .safeParse(req.body);
+      if (!parsed.success) {
+        res.status(400).json({ error: 'Invalid change request payload' });
+        return;
+      }
+      const reqItem = (project.requirements || []).find((r) => r.id === parsed.data.requirementId);
+      if (!reqItem) {
+        res.status(404).json({ error: 'Requirement not found' });
+        return;
+      }
+      const orgId = userOrgId(req.user);
+      const users = await db.getUsers(orgId);
+      // Store full cost estimate server-side; sanitizeWorkspaceForUser masks it for roles without canViewBudget
+      const impact = analyzeRequirementChangeImpact(project, reqItem.id, users, parsed.data.proposedDeltaPoints, true);
+      const existingCrs = project.changeRequests || [];
+      const cr: ChangeRequest = {
+        id: `cr-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        key: `CR-${existingCrs.length + 1}`,
+        requirementId: reqItem.id,
+        title: parsed.data.title,
+        reason: parsed.data.reason,
+        proposedDeltaPoints: parsed.data.proposedDeltaPoints,
+        status: 'proposed',
+        impact,
+        createdBy: req.user!.id,
+        createdAt: new Date().toISOString(),
+      };
+      const saved = await saveProjectWithLock(req, res, {
+        ...project,
+        changeRequests: [cr, ...existingCrs],
+      });
+      if (!saved) return;
+      await db.appendAudit(
+        {
+          userId: req.user!.id,
+          action: 'submitted change request',
+          target: `${cr.key} (${reqItem.key}) — ${impact.riskLevel} risk`,
+          project: project.name,
+          projectId: project.id,
+          category: 'requirement',
+          details: `${impact.directTaskIds.length} direct, ${impact.downstreamTaskIds.length} downstream tasks`,
+        },
+        orgId
+      );
+      const leads = users.filter((u) => (u.role === 'admin' || u.role === 'pm') && u.id !== req.user!.id);
+      for (const lead of leads) {
+        await db.addNotification(
+          {
+            userId: lead.id,
+            type: 'requirement',
+            title: `Change Request ${cr.key} on ${reqItem.key}`,
+            body: `${req.user!.name} proposed "${cr.title}" (${impact.riskLevel} risk, +${cr.proposedDeltaPoints} pts).`,
+            projectId: project.id,
+            targetTab: 'requirements',
+            targetEntityId: reqItem.id,
+          },
+          orgId
+        );
+      }
+      notifyWorkspaceUpdated(req.user!.id, 'change_request_created', project.id);
+      const perms = getPermissions(req.user!.role);
+      const sanitizedCr: ChangeRequest = {
+        ...cr,
+        impact: {
+          ...cr.impact,
+          estimatedCostDelta: perms.canViewBudget ? cr.impact.estimatedCostDelta : null,
+        },
+      };
+      res.status(201).json({ changeRequest: sanitizedCr, workspace: await buildSanitizedWorkspace(req.user!) });
+    }
+  );
+
+  app.patch(
+    '/api/v1/projects/:projectId/change-requests/:crId',
+    requireAuth,
+    requirePerm('canApproveRequirements'),
+    async (req: AuthenticatedRequest, res) => {
+      const project = await getAuthorizedProject(req, res);
+      if (!project) return;
+      const crId = String(req.params.crId);
+      const existing = (project.changeRequests || []).find((c) => c.id === crId);
+      if (!existing) {
+        res.status(404).json({ error: 'Change request not found' });
+        return;
+      }
+      const parsed = z.object({ status: z.enum(['proposed', 'approved', 'rejected']) }).safeParse(req.body);
+      if (!parsed.success) {
+        res.status(400).json({ error: 'Invalid change request status' });
+        return;
+      }
+      const updated: ChangeRequest = {
+        ...existing,
+        status: parsed.data.status,
+        decidedBy: parsed.data.status === 'proposed' ? undefined : req.user!.id,
+        decidedAt: parsed.data.status === 'proposed' ? undefined : new Date().toISOString(),
+      };
+      const saved = await saveProjectWithLock(req, res, {
+        ...project,
+        changeRequests: (project.changeRequests || []).map((c) => (c.id === crId ? updated : c)),
+      });
+      if (!saved) return;
+      await db.appendAudit(
+        {
+          userId: req.user!.id,
+          action: `${parsed.data.status} change request`,
+          target: `${updated.key}: ${updated.title}`,
+          project: project.name,
+          projectId: project.id,
+          category: 'requirement',
+        },
+        userOrgId(req.user)
+      );
+      notifyWorkspaceUpdated(req.user!.id, 'change_request_updated', project.id);
+      res.json({ changeRequest: updated, workspace: await buildSanitizedWorkspace(req.user!) });
+    }
+  );
+
+  app.get('/api/v1/projects/:projectId/compliance-pack', requireAuth, async (req: AuthenticatedRequest, res) => {
+    const project = await getAuthorizedProject(req, res);
+    if (!project) return;
+    const orgId = userOrgId(req.user);
+    const perms = getPermissions(req.user!.role);
+    const format = req.query.format === 'html' ? 'html' : 'json';
+    const [users, rawAudit] = await Promise.all([db.getUsers(orgId), db.getAuditLogs(200, orgId)]);
+    const allowedAudit = perms.canViewAuditLog
+      ? rawAudit
+      : rawAudit.filter((a) => a.category !== 'budget' && a.category !== 'rbac' && a.category !== 'auth');
+    const pack = buildComplianceExportPack(project, users, allowedAudit, perms.canViewBudget);
+
+    await db.appendAudit(
+      {
+        userId: req.user!.id,
+        action: `exported compliance pack (${format.toUpperCase()})`,
+        target: project.key,
+        project: project.name,
+        projectId: project.id,
+        category: 'project',
+      },
+      orgId
+    );
+
+    const safeSlug = project.key.replace(/[^a-zA-Z0-9_-]/g, '');
+    if (format === 'html') {
+      const html = renderComplianceHtml(pack);
+      res.setHeader('Content-Type', 'text/html; charset=utf-8');
+      res.setHeader('Content-Disposition', `attachment; filename="${safeSlug}-compliance-pack.html"`);
+      res.send(html);
+      return;
+    }
+    res.setHeader('Content-Disposition', `attachment; filename="${safeSlug}-compliance-pack.json"`);
+    res.json(pack);
+  });
+
   // --- Phase 2: Project Document & File Vault ---
   app.post(
     '/api/v1/projects/:projectId/files',
@@ -2882,9 +3102,11 @@ export function createServerApp(options: ServerOptions = {}) {
       return;
     }
 
-    // Remove optimistic lock field before strict allowlist validation
+    // Remove optimistic lock and override fields before strict allowlist validation
     const bodyCopy = { ...(req.body as Record<string, unknown>) };
+    const overrideGuardrails = bodyCopy.overrideGuardrails === true;
     delete bodyCopy.expectedRevision;
+    delete bodyCopy.overrideGuardrails;
     const parsed = patchTaskSchema.safeParse(bodyCopy);
     if (!parsed.success) {
       res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid or disallowed task fields' });
@@ -2936,13 +3158,27 @@ export function createServerApp(options: ServerOptions = {}) {
       tasks: project.tasks.map((t) => (t.id === taskId ? merged : t)),
     };
     let triggered: string[] = [];
+    let guardrailOverridden = false;
     if (columnChanged) {
       const targetCol = project.columns.find((c) => c.id === patch.columnId);
-      if (targetCol && targetCol.wipLimit > 0 && targetCol.wipStrict) {
-        const count = project.tasks.filter((t) => t.columnId === targetCol.id && t.id !== taskId).length;
-        if (count >= targetCol.wipLimit) {
-          res.status(400).json({ error: `Strict WIP limit (${targetCol.wipLimit}) reached in "${targetCol.name}"` });
+      if (targetCol) {
+        const transition = evaluateTaskTransition(project, merged, targetCol, req.user!.role, overrideGuardrails);
+        if (!transition.allowed) {
+          res.status(422).json({
+            error: transition.violations[0] || 'Workflow guardrail blocked this transition',
+            code: 'WORKFLOW_GUARDRAIL',
+            violations: transition.violations,
+            canOverride: transition.canOverride,
+          });
           return;
+        }
+        guardrailOverridden = transition.overridden;
+        if (targetCol.wipLimit > 0 && targetCol.wipStrict) {
+          const count = project.tasks.filter((t) => t.columnId === targetCol.id && t.id !== taskId).length;
+          if (count >= targetCol.wipLimit) {
+            res.status(400).json({ error: `Strict WIP limit (${targetCol.wipLimit}) reached in "${targetCol.name}"` });
+            return;
+          }
         }
       }
       const outcome = applyTaskMoveAutomations(updatedProject, taskId, patch.columnId!, await db.getUsers(orgId));
@@ -2953,6 +3189,20 @@ export function createServerApp(options: ServerOptions = {}) {
 
     const saved = await saveProjectWithLock(req, res, updatedProject);
     if (!saved) return;
+    if (guardrailOverridden) {
+      await db.appendAudit(
+        {
+          userId: req.user!.id,
+          action: 'overrode workflow guardrail',
+          target: existing.key,
+          project: project.name,
+          projectId: project.id,
+          category: 'task',
+          details: 'PM/Admin overrode column transition guardrail',
+        },
+        orgId
+      );
+    }
     notifyWorkspaceUpdated(req.user!.id, 'task_updated', project.id);
     res.json({ task: saved.tasks.find((t) => t.id === taskId), triggered, workspace: await buildSanitizedWorkspace(req.user!) });
   });
@@ -2961,7 +3211,13 @@ export function createServerApp(options: ServerOptions = {}) {
     const project = await getAuthorizedProject(req, res);
     if (!project) return;
     const taskId = String(req.params.taskId);
-    const parsed = z.object({ targetColId: z.string().min(1), position: z.number().int().min(0).optional() }).safeParse(req.body);
+    const parsed = z
+      .object({
+        targetColId: z.string().min(1),
+        position: z.number().int().min(0).optional(),
+        overrideGuardrails: z.boolean().optional(),
+      })
+      .safeParse(req.body);
     if (!parsed.success) {
       res.status(400).json({ error: 'Invalid move payload' });
       return;
@@ -2972,11 +3228,25 @@ export function createServerApp(options: ServerOptions = {}) {
       res.status(404).json({ error: 'Task or column not found' });
       return;
     }
-    if (task.columnId !== targetCol.id && targetCol.wipLimit > 0 && targetCol.wipStrict) {
-      const colCount = project.tasks.filter((t) => t.columnId === targetCol.id).length;
-      if (colCount >= targetCol.wipLimit) {
-        res.status(400).json({ error: `Strict WIP limit (${targetCol.wipLimit}) reached in "${targetCol.name}"` });
+    let guardrailOverridden = false;
+    if (task.columnId !== targetCol.id) {
+      const transition = evaluateTaskTransition(project, task, targetCol, req.user!.role, Boolean(parsed.data.overrideGuardrails));
+      if (!transition.allowed) {
+        res.status(422).json({
+          error: transition.violations[0] || 'Workflow guardrail blocked this move',
+          code: 'WORKFLOW_GUARDRAIL',
+          violations: transition.violations,
+          canOverride: transition.canOverride,
+        });
         return;
+      }
+      guardrailOverridden = transition.overridden;
+      if (targetCol.wipLimit > 0 && targetCol.wipStrict) {
+        const colCount = project.tasks.filter((t) => t.columnId === targetCol.id).length;
+        if (colCount >= targetCol.wipLimit) {
+          res.status(400).json({ error: `Strict WIP limit (${targetCol.wipLimit}) reached in "${targetCol.name}"` });
+          return;
+        }
       }
     }
 
@@ -3022,11 +3292,12 @@ export function createServerApp(options: ServerOptions = {}) {
       await db.appendAudit(
         {
           userId: req.user!.id,
-          action: 'moved task',
+          action: guardrailOverridden ? 'moved task (guardrail override)' : 'moved task',
           target: `${task.key} → ${targetCol.name}`,
           project: project.name,
           projectId: project.id,
           category: 'task',
+          details: guardrailOverridden ? 'PM/Admin overrode transition guardrail' : undefined,
         },
         orgId
       );

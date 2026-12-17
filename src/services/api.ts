@@ -1,6 +1,8 @@
 import type {
   AutomationCondition,
   AutomationRule,
+  ChangeRequest,
+  ChangeRequestStatus,
   Deliverable,
   DeliverableStatus,
   DocumentApprovalStatus,
@@ -25,6 +27,7 @@ import type {
   ThemeMode,
   TimeLogStatus,
   User,
+  WorkflowGuardrails,
   WorkspaceData,
 } from '../types';
 
@@ -32,12 +35,14 @@ export class ApiError extends Error {
   public readonly status: number;
   public readonly code?: string;
   public readonly workspace?: WorkspaceData;
-  constructor(message: string, status: number, code?: string, workspace?: WorkspaceData) {
+  public readonly data?: Record<string, unknown>;
+  constructor(message: string, status: number, code?: string, workspace?: WorkspaceData, data?: Record<string, unknown>) {
     super(message);
     this.name = 'ApiError';
     this.status = status;
     this.code = code;
     this.workspace = workspace;
+    this.data = data;
   }
 }
 
@@ -77,7 +82,8 @@ async function request<T>(url: string, init: RequestInit = {}, projectIdForLock?
       typeof json.error === 'string' ? json.error : `Request failed (${res.status})`,
       res.status,
       typeof json.code === 'string' ? json.code : undefined,
-      freshWs
+      freshWs,
+      json
     );
   }
   const maybeWs = (json as { workspace?: WorkspaceData }).workspace;
@@ -231,7 +237,14 @@ export const api = {
 
   updateProject: (
     projectId: string,
-    patch: { name?: string; health?: HealthStatus; charter?: string; totalBudget?: number; currency?: string }
+    patch: {
+      name?: string;
+      health?: HealthStatus;
+      charter?: string;
+      totalBudget?: number;
+      currency?: string;
+      workflowRules?: WorkflowGuardrails;
+    }
   ) =>
     request<{ workspace: WorkspaceData }>(
       `/api/v1/projects/${encodeURIComponent(projectId)}`,
@@ -296,7 +309,7 @@ export const api = {
   updateRelease: (
     projectId: string,
     releaseId: string,
-    patch: Partial<{ name: string; description: string; startDate: string; releaseDate: string; status: ReleaseStatus }>
+    patch: Partial<{ name: string; description: string; startDate: string; releaseDate: string; status: ReleaseStatus; force: boolean }>
   ) =>
     request<{ release: Release; workspace: WorkspaceData }>(
       `/api/v1/projects/${encodeURIComponent(projectId)}/releases/${encodeURIComponent(releaseId)}`,
@@ -473,6 +486,26 @@ export const api = {
       projectId
     ),
 
+  createChangeRequest: (
+    projectId: string,
+    payload: { requirementId: string; title: string; reason: string; proposedDeltaPoints: number }
+  ) =>
+    request<{ changeRequest: ChangeRequest; workspace: WorkspaceData }>(
+      `/api/v1/projects/${encodeURIComponent(projectId)}/change-requests`,
+      { method: 'POST', body: JSON.stringify(payload) },
+      projectId
+    ),
+
+  updateChangeRequest: (projectId: string, crId: string, status: ChangeRequestStatus) =>
+    request<{ changeRequest: ChangeRequest; workspace: WorkspaceData }>(
+      `/api/v1/projects/${encodeURIComponent(projectId)}/change-requests/${encodeURIComponent(crId)}`,
+      { method: 'PATCH', body: JSON.stringify({ status }) },
+      projectId
+    ),
+
+  getCompliancePackUrl: (projectId: string, format: 'json' | 'html') =>
+    `/api/v1/projects/${encodeURIComponent(projectId)}/compliance-pack?format=${format}`,
+
   // Project File Vault
   uploadProjectFile: (
     projectId: string,
@@ -542,10 +575,10 @@ export const api = {
       projectId
     ),
 
-  moveTask: (projectId: string, taskId: string, targetColId: string, position?: number) =>
+  moveTask: (projectId: string, taskId: string, targetColId: string, position?: number, overrideGuardrails?: boolean) =>
     request<{ triggered: string[]; workspace: WorkspaceData }>(
       `/api/v1/projects/${encodeURIComponent(projectId)}/tasks/${encodeURIComponent(taskId)}/move`,
-      { method: 'POST', body: JSON.stringify({ targetColId, position }) },
+      { method: 'POST', body: JSON.stringify({ targetColId, position, overrideGuardrails }) },
       projectId
     ),
 

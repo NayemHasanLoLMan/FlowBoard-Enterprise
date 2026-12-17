@@ -1,7 +1,9 @@
 import { useMemo, useState } from 'react';
-import { CheckCircle2, Layers, TrendingUp } from 'lucide-react';
+import { CheckCircle2, Download, FileCheck2, Layers, TrendingUp } from 'lucide-react';
+import { api } from '../../services/api';
 import type { Project, User } from '../../types';
 import { formatDateShort } from '../../utils/dates';
+import { buildTraceabilityMatrix } from '../../utils/delivery';
 import { isDoneColumnId } from '../../utils/financials';
 import { IssueTypeIcon, PriorityIcon, StatusLozenge } from '../common/JiraPrimitives';
 import { EmptyState, PageHeader, SegmentedControl } from '../common/UIPrimitives';
@@ -13,7 +15,7 @@ interface ProjectReportsTabProps {
 }
 
 export function ProjectReportsTab({ project, users, onOpenTask }: ProjectReportsTabProps) {
-  const [report, setReport] = useState<'velocity' | 'sprint' | 'cfd'>('velocity');
+  const [report, setReport] = useState<'velocity' | 'sprint' | 'cfd' | 'traceability'>('velocity');
   const defaultSprintId = project.sprints.find((s) => s.status === 'active')?.id || project.sprints[0]?.id || '';
   const [sprintId, setSprintId] = useState<string>(defaultSprintId);
 
@@ -66,23 +68,44 @@ export function ProjectReportsTab({ project, users, onOpenTask }: ProjectReports
     return { todo, inProgress, done, total: Math.max(1, project.tasks.length), byType };
   }, [project]);
 
+  const traceabilityRows = useMemo(() => buildTraceabilityMatrix(project), [project]);
+
   return (
     <div className="p-6 lg:p-8 max-w-[1440px] mx-auto space-y-6">
       <PageHeader
-        kicker={`${project.key} • Analytics`}
+        kicker={`${project.key} • Analytics & Compliance`}
         title="Delivery reports"
-        subtitle="Sprint velocity trends, completion breakdown, and cumulative workflow distribution"
+        subtitle="Sprint velocity, requirements traceability, workflow distribution, and audit-ready compliance packs"
         actions={
-          <SegmentedControl
-            ariaLabel="Report type"
-            value={report}
-            onChange={setReport}
-            options={[
-              { value: 'velocity', label: 'Velocity' },
-              { value: 'sprint', label: 'Sprint' },
-              { value: 'cfd', label: 'Flow & mix' },
-            ]}
-          />
+          <div className="flex flex-wrap items-center gap-2">
+            <SegmentedControl
+              ariaLabel="Report type"
+              value={report}
+              onChange={setReport}
+              options={[
+                { value: 'velocity', label: 'Velocity' },
+                { value: 'sprint', label: 'Sprint' },
+                { value: 'cfd', label: 'Flow & mix' },
+                { value: 'traceability', label: 'Traceability' },
+              ]}
+            />
+            <a
+              href={api.getCompliancePackUrl(project.id, 'html')}
+              download={`${project.key}-compliance-pack.html`}
+              className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 text-xs font-semibold text-slate-700 dark:text-slate-200 transition-colors"
+            >
+              <FileCheck2 className="w-3.5 h-3.5 text-indigo-500" aria-hidden="true" />
+              Compliance HTML
+            </a>
+            <a
+              href={api.getCompliancePackUrl(project.id, 'json')}
+              download={`${project.key}-compliance-pack.json`}
+              className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 text-xs font-semibold text-slate-700 dark:text-slate-200 transition-colors"
+            >
+              <Download className="w-3.5 h-3.5 text-slate-500" aria-hidden="true" />
+              Audit JSON
+            </a>
+          </div>
         }
       />
 
@@ -282,6 +305,106 @@ export function ProjectReportsTab({ project, users, onOpenTask }: ProjectReports
               })}
             </div>
           </div>
+        </div>
+      )}
+      {report === 'traceability' && (
+        <div className="bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 rounded-2xl overflow-hidden fb-view-enter">
+          <div className="px-5 py-4 border-b border-slate-200/80 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+                End-to-End Requirements Traceability Matrix ({traceabilityRows.length})
+              </h3>
+              <p className="text-xs text-slate-500 mt-0.5">
+                Links every specification to acceptance criteria verification, implementation issues, Pull Requests, and RAID risks.
+              </p>
+            </div>
+            <div className="flex items-center gap-2 text-xs">
+              <span className="px-2 py-0.5 rounded bg-emerald-50 dark:bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 font-semibold">
+                {traceabilityRows.filter((r) => r.coverage === 'complete').length} complete
+              </span>
+              <span className="px-2 py-0.5 rounded bg-rose-50 dark:bg-rose-500/15 text-rose-700 dark:text-rose-300 font-semibold">
+                {traceabilityRows.filter((r) => r.coverage === 'gap').length} coverage gaps
+              </span>
+            </div>
+          </div>
+          {traceabilityRows.length === 0 ? (
+            <div className="p-10 text-center text-xs text-slate-400">
+              No requirements registered yet. Add specifications in the Requirements tab to populate traceability.
+            </div>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full text-xs">
+                <thead>
+                  <tr className="bg-slate-50 dark:bg-slate-800/60 text-left text-slate-500">
+                    <th className="px-4 py-2.5 font-semibold">Requirement</th>
+                    <th className="px-4 py-2.5 font-semibold">Status</th>
+                    <th className="px-4 py-2.5 font-semibold">AC Verified</th>
+                    <th className="px-4 py-2.5 font-semibold">Linked Issues</th>
+                    <th className="px-4 py-2.5 font-semibold">PRs</th>
+                    <th className="px-4 py-2.5 font-semibold">Open Risks</th>
+                    <th className="px-4 py-2.5 font-semibold">Coverage</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                  {traceabilityRows.map((row) => (
+                    <tr key={row.requirementId} className="hover:bg-slate-50/60 dark:hover:bg-slate-800/30">
+                      <td className="px-4 py-3">
+                        <span className="font-mono font-bold text-indigo-600 dark:text-indigo-400 mr-1.5">{row.key}</span>
+                        <span className="font-medium text-slate-800 dark:text-slate-100">{row.title}</span>
+                      </td>
+                      <td className="px-4 py-3 uppercase font-semibold text-slate-500">{row.status.replace('_', ' ')}</td>
+                      <td className="px-4 py-3 font-mono">{row.acVerified}/{row.acTotal}</td>
+                      <td className="px-4 py-3">
+                        {row.tasks.length === 0 ? (
+                          <span className="text-rose-500 italic">No linked tasks</span>
+                        ) : (
+                          <div className="flex flex-wrap gap-1">
+                            {row.tasks.map((t) => (
+                              <button
+                                key={t.id}
+                                type="button"
+                                onClick={() => onOpenTask(t.id)}
+                                className={`px-1.5 py-0.5 rounded font-mono text-xs border ${
+                                  t.done
+                                    ? 'bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-500/15 dark:text-emerald-300 dark:border-emerald-500/30'
+                                    : 'bg-indigo-50 text-indigo-700 border-indigo-200 dark:bg-indigo-500/15 dark:text-indigo-300 dark:border-indigo-500/30'
+                                }`}
+                              >
+                                {t.key} {t.done ? '✓' : ''}
+                              </button>
+                            ))}
+                          </div>
+                        )}
+                      </td>
+                      <td className="px-4 py-3">
+                        {row.prs.length === 0 ? '—' : row.prs.map((p) => `#${p.number} ${p.status}`).join(', ')}
+                      </td>
+                      <td className="px-4 py-3">
+                        {row.openRisks.length === 0 ? (
+                          <span className="text-emerald-600 font-semibold">None</span>
+                        ) : (
+                          <span className="text-rose-600 font-semibold">{row.openRisks.map((r) => r.key).join(', ')}</span>
+                        )}
+                      </td>
+                      <td className="px-4 py-3">
+                        <span
+                          className={`inline-flex px-2 py-0.5 rounded font-semibold uppercase text-xs ${
+                            row.coverage === 'complete'
+                              ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300'
+                              : row.coverage === 'gap'
+                                ? 'bg-rose-50 text-rose-700 dark:bg-rose-500/15 dark:text-rose-300'
+                                : 'bg-amber-50 text-amber-700 dark:bg-amber-500/15 dark:text-amber-300'
+                          }`}
+                        >
+                          {row.coverage.replace('_', ' ')}
+                        </span>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
         </div>
       )}
     </div>
