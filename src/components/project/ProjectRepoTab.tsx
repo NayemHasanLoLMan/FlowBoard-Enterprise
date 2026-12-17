@@ -127,17 +127,17 @@ export function ProjectRepoTab({
             <div className="flex items-center gap-2 flex-wrap">
               <GitBranch className="w-4 h-4 text-indigo-500" aria-hidden="true" />
               <span className="font-mono font-bold text-sm">{repo.name}</span>
-              <span className="text-[10px] uppercase font-bold px-2 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300">
+              <span className="text-xs uppercase font-bold px-2 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300">
                 {repo.provider}
               </span>
-              <span className="text-[11px] font-mono px-2 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300">
+              <span className="text-xs font-mono px-2 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300">
                 {repo.branch}
               </span>
-              <span className={`text-[11px] font-semibold px-2 py-0.5 rounded-full border ${ciBadge}`}>
+              <span className={`text-xs font-semibold px-2 py-0.5 rounded-full border ${ciBadge}`}>
                 CI: {repo.ciStatus}
               </span>
               <span
-                className={`text-[11px] font-semibold px-2 py-0.5 rounded-full border ${
+                className={`text-xs font-semibold px-2 py-0.5 rounded-full border ${
                   repo.hasWebhookSecret
                     ? 'bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-500/15 dark:text-emerald-300 dark:border-emerald-500/30'
                     : 'bg-amber-50 text-amber-700 border-amber-200 dark:bg-amber-500/15 dark:text-amber-300 dark:border-amber-500/30'
@@ -187,13 +187,13 @@ export function ProjectRepoTab({
               <ShieldCheck className="w-4 h-4 text-emerald-500" />
               Connect GitHub or GitLab Remote (HMAC-SHA256 / Token Verification Required)
             </div>
-            <div className="p-2.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 font-mono text-[11px] flex items-center justify-between gap-2">
+            <div className="p-2.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 font-mono text-xs flex items-center justify-between gap-2">
               <span className="truncate">POST {webhookEndpoint}</span>
               <span className="text-slate-400 shrink-0">Events: push, pull_request, check_run, deployment_status</span>
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
               <div>
-                <label className="block text-[11px] font-semibold text-slate-500 mb-1">Provider</label>
+                <label className="block text-xs font-semibold text-slate-500 mb-1">Provider</label>
                 <select
                   value={provider}
                   onChange={(e) => setProvider(e.target.value as 'github' | 'gitlab')}
@@ -204,7 +204,7 @@ export function ProjectRepoTab({
                 </select>
               </div>
               <div>
-                <label className="block text-[11px] font-semibold text-slate-500 mb-1">Repository (owner/repo)</label>
+                <label className="block text-xs font-semibold text-slate-500 mb-1">Repository (owner/repo)</label>
                 <input
                   required
                   value={repoName}
@@ -213,7 +213,7 @@ export function ProjectRepoTab({
                 />
               </div>
               <div>
-                <label className="block text-[11px] font-semibold text-slate-500 mb-1">Default Branch</label>
+                <label className="block text-xs font-semibold text-slate-500 mb-1">Default Branch</label>
                 <input
                   required
                   value={branch}
@@ -222,7 +222,7 @@ export function ProjectRepoTab({
                 />
               </div>
               <div>
-                <label className="block text-[11px] font-semibold text-slate-500 mb-1">
+                <label className="block text-xs font-semibold text-slate-500 mb-1">
                   Webhook Secret {repo.hasWebhookSecret ? '(leave blank to keep)' : '(min 8 chars)'}
                 </label>
                 <input
@@ -236,7 +236,7 @@ export function ProjectRepoTab({
               </div>
             </div>
             <div>
-              <label className="block text-[11px] font-semibold text-slate-500 mb-1">Remote URL</label>
+              <label className="block text-xs font-semibold text-slate-500 mb-1">Remote URL</label>
               <input
                 value={cloneUrl}
                 onChange={(e) => setCloneUrl(e.target.value)}
@@ -260,20 +260,20 @@ export function ProjectRepoTab({
       {repo.dora ? (
         <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
           <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-4">
-            <div className="text-[11px] text-slate-400 font-semibold">Deploy Frequency</div>
+            <div className="text-xs text-slate-400 font-semibold">Deploy Frequency</div>
             <div className="text-xl font-bold mt-1">{repo.dora.deployFreqPerWeek} / wk</div>
-            <div className="text-[10px] text-slate-400">From {repo.dora.sampleSize} deployment(s)</div>
+            <div className="text-xs text-slate-400">From {repo.dora.sampleSize} deployment(s)</div>
           </div>
           <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-4">
-            <div className="text-[11px] text-slate-400 font-semibold">PR Lead Time</div>
+            <div className="text-xs text-slate-400 font-semibold">PR Lead Time</div>
             <div className="text-xl font-bold mt-1">{repo.dora.leadTimeHours}h</div>
           </div>
           <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-4">
-            <div className="text-[11px] text-slate-400 font-semibold">Change Failure Rate</div>
+            <div className="text-xs text-slate-400 font-semibold">Change Failure Rate</div>
             <div className="text-xl font-bold mt-1">{repo.dora.changeFailurePct}%</div>
           </div>
           <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-4">
-            <div className="text-[11px] text-slate-400 font-semibold">Mean Time to Recovery</div>
+            <div className="text-xs text-slate-400 font-semibold">Mean Time to Recovery</div>
             <div className="text-xl font-bold mt-1">{repo.dora.mttrHours}h</div>
           </div>
         </div>
@@ -365,7 +365,7 @@ export function ProjectRepoTab({
                       <div className="font-semibold truncate">
                         #{pr.number} {pr.title}
                       </div>
-                      <div className="text-[11px] text-slate-400 mt-0.5 flex items-center gap-2 flex-wrap">
+                      <div className="text-xs text-slate-400 mt-0.5 flex items-center gap-2 flex-wrap">
                         <span className="font-mono">{pr.branch}</span>
                         <span>• {author?.name || pr.authorName || 'Contributor'}</span>
                         {pr.linkedTask && (
@@ -380,14 +380,14 @@ export function ProjectRepoTab({
                       </div>
                     </div>
                     <div className="flex items-center gap-2 shrink-0">
-                      <span className={`text-[10px] font-semibold px-2 py-0.5 rounded-full ${prBadge}`}>
+                      <span className={`text-xs font-semibold px-2 py-0.5 rounded-full ${prBadge}`}>
                         {pr.status}
                       </span>
                       {pr.status !== 'Merged' && pr.status !== 'Closed' && perms.canMergePR && (
                         <button
                           type="button"
                           onClick={() => void onMergePR(pr.id)}
-                          className="px-2.5 py-1 rounded-lg bg-purple-600 hover:bg-purple-700 text-white text-[11px] font-semibold"
+                          className="px-2.5 py-1 rounded-lg bg-purple-600 hover:bg-purple-700 text-white text-xs font-semibold"
                         >
                           Mark Merged
                         </button>
@@ -413,12 +413,12 @@ export function ProjectRepoTab({
               ) : (
                 repo.commits.map((c) => (
                   <div key={c.id} className="flex items-start gap-2.5">
-                    <span className="font-mono text-[11px] text-indigo-600 dark:text-indigo-400 bg-indigo-50 dark:bg-indigo-500/15 px-1.5 py-0.5 rounded shrink-0">
+                    <span className="font-mono text-xs text-indigo-600 dark:text-indigo-400 bg-indigo-50 dark:bg-indigo-500/15 px-1.5 py-0.5 rounded shrink-0">
                       {c.hash}
                     </span>
                     <div className="min-w-0 flex-1">
                       <div className="font-medium truncate">{c.message}</div>
-                      <div className="text-[11px] text-slate-400">
+                      <div className="text-xs text-slate-400">
                         {userMap.get(c.authorId)?.name || c.authorName || 'External Contributor'} • {formatRelativeTime(c.timestamp)}
                       </div>
                     </div>
@@ -451,9 +451,9 @@ export function ProjectRepoTab({
                       <div>
                         <span className="font-semibold">{d.env}</span>{' '}
                         <span className="font-mono text-slate-400">{d.version}</span>
-                        <div className="text-[10px] text-slate-400">{formatRelativeTime(d.timestamp)}</div>
+                        <div className="text-xs text-slate-400">{formatRelativeTime(d.timestamp)}</div>
                       </div>
-                      <span className={`text-[11px] font-semibold px-2 py-0.5 rounded-full ${depBadge}`}>
+                      <span className={`text-xs font-semibold px-2 py-0.5 rounded-full ${depBadge}`}>
                         {d.status}
                       </span>
                     </div>

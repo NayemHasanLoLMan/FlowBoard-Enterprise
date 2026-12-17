@@ -78,20 +78,45 @@ export interface ServerOptions {
   useWebSocket?: boolean;
 }
 
-function createRateLimiter(maxRequests: number, windowMs: number) {
-  const hits = new Map<string, number[]>();
-  return (req: Request, res: Response, next: NextFunction) => {
-    const key = getClientIp(req);
-    const now = Date.now();
-    const recent = (hits.get(key) || []).filter((t) => now - t < windowMs);
-    if (recent.length >= maxRequests) {
-      res.status(429).json({ error: 'Too many authentication attempts. Please try again shortly.' });
-      return;
+function createRateLimiter(db: FlowBoardStore, bucket: string, maxRequests: number, windowMs: number) {
+  return async (req: Request, res: Response, next: NextFunction) => {
+    const key = `${bucket}:${getClientIp(req)}`;
+    try {
+      const allowed = await db.consumeRateLimit(key, maxRequests, windowMs);
+      if (!allowed) {
+        res.status(429).json({ error: 'Too many authentication attempts. Please try again shortly.' });
+        return;
+      }
+      next();
+    } catch {
+      next();
     }
-    recent.push(now);
-    hits.set(key, recent);
-    next();
   };
+}
+
+function isSafeOutboundWebhookUrl(rawUrl: string): boolean {
+  try {
+    const parsed = new URL(rawUrl);
+    if (parsed.protocol !== 'https:') return false;
+    const host = parsed.hostname.toLowerCase();
+    if (
+      host === 'localhost' ||
+      host.endsWith('.local') ||
+      host.endsWith('.internal') ||
+      host === '::1' ||
+      host.startsWith('127.') ||
+      host.startsWith('10.') ||
+      host.startsWith('169.254.') ||
+      host.startsWith('192.168.') ||
+      /^172\.(1[6-9]|2\d|3[0-1])\./.test(host) ||
+      /^fc|^fd|^fe80:/i.test(host)
+    ) {
+      return false;
+    }
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 function bumpDocVersion(currentVersion: string): string {
@@ -531,11 +556,24 @@ export function createServerApp(options: ServerOptions = {}) {
         orgId
       );
     }
+    for (const wh of outcome.webhooks) {
+      if (!isSafeOutboundWebhookUrl(wh.url)) continue;
+      // Fire-and-forget SSRF-safe Slack/Teams/Webhook dispatch (5s timeout, HTTPS public hosts only)
+      void fetch(wh.url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'User-Agent': 'FlowBoard-Enterprise/5.0' },
+        body: JSON.stringify({
+          text: `[FlowBoard • ${project.name}] ${String(wh.payload.rule || 'Automation triggered')}`,
+          ...wh.payload,
+        }),
+        signal: AbortSignal.timeout(5000),
+      }).catch(() => undefined);
+    }
   }
 
-  const authRateLimiter = createRateLimiter(40, 60_000);
+  const authRateLimiter = createRateLimiter(db, 'auth', 40, 60_000);
 
-  // --- Health & Auth Config ---
+  // --- Health, Cron & Auth Config ---
   app.get('/api/v1/health', async (_req, res) => {
     try {
       const meta = await db.getOrgMeta();
@@ -550,6 +588,7 @@ export function createServerApp(options: ServerOptions = {}) {
         emailProvider: emailTransport.providerName,
         allowDemoLogin,
         allowPublicRegistration: effectivePublicReg,
+        wsEnabled: useWebSocket,
         timestamp: new Date().toISOString(),
       });
     } catch (err) {
@@ -561,6 +600,26 @@ export function createServerApp(options: ServerOptions = {}) {
         timestamp: new Date().toISOString(),
       });
     }
+  });
+
+  // Vercel Cron / External Scheduler endpoint for scheduled reminders across all workspaces
+  app.get('/api/v1/cron/reminders', async (req: Request, res: Response) => {
+    const cronSecret = process.env.CRON_SECRET || '';
+    if (!cronSecret) {
+      res.status(401).json({ error: 'CRON_SECRET is not configured on this server' });
+      return;
+    }
+    const authHeader = String(req.headers.authorization || '');
+    const expected = `Bearer ${cronSecret}`;
+    if (
+      authHeader.length !== expected.length ||
+      !crypto.timingSafeEqual(Buffer.from(authHeader), Buffer.from(expected))
+    ) {
+      res.status(401).json({ error: 'Invalid cron authorization token' });
+      return;
+    }
+    const created = await runReminderSweep(db, emailTransport);
+    res.json({ ok: true, created, timestamp: new Date().toISOString() });
   });
 
   app.get('/api/v1/auth/config', async (_req, res) => {
@@ -576,7 +635,7 @@ export function createServerApp(options: ServerOptions = {}) {
           color: u.color,
         }))
       : [];
-    res.json({ allowDemoLogin, allowPublicRegistration: effectivePublicReg, demoUsers });
+    res.json({ allowDemoLogin, allowPublicRegistration: effectivePublicReg, wsEnabled: useWebSocket, demoUsers });
   });
 
   // --- Auth Routes ---
@@ -653,6 +712,44 @@ export function createServerApp(options: ServerOptions = {}) {
     );
     const workspace = await buildSanitizedWorkspace(created);
     res.status(201).json({ user: workspace.users.find((u) => u.id === created.id) ?? created, workspace });
+  });
+
+  app.post('/api/v1/auth/forgot-password', authRateLimiter, async (req, res) => {
+    const parsed = z.object({ email: z.string().email() }).safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Valid email address is required' });
+      return;
+    }
+    const found = await db.getUserAuthByEmail(parsed.data.email);
+    // Always return identical 200 response to prevent email enumeration
+    if (found && found.user.status !== 'disabled') {
+      const resetToken = await db.createPasswordResetInvite(found.user.id);
+      if (resetToken) {
+        const proto = req.headers['x-forwarded-proto'] || req.protocol || 'https';
+        const host = req.get('host') || 'flow-board-enterprise.vercel.app';
+        const resetUrl = `${proto}://${host}/?invite=${encodeURIComponent(resetToken)}`;
+        await emailTransport.send({
+          to: found.user.email,
+          subject: 'Reset your FlowBoard Enterprise password',
+          text: `Hi ${found.user.name},\n\nUse this single-use link (valid for 72 hours) to set a new password:\n${resetUrl}\n\nOr paste token: ${resetToken}`,
+        });
+        await db.appendAudit(
+          {
+            userId: found.user.id,
+            action: 'requested password recovery',
+            target: found.user.email,
+            project: 'Workspace',
+            projectId: null,
+            category: 'auth',
+          },
+          userOrgId(found.user)
+        );
+      }
+    }
+    res.json({
+      ok: true,
+      message: 'If an active account matches that email, a password recovery link has been dispatched.',
+    });
   });
 
   app.post('/api/v1/auth/accept-invite', authRateLimiter, async (req, res) => {
@@ -2362,6 +2459,112 @@ export function createServerApp(options: ServerOptions = {}) {
     })
     .strict();
 
+  // --- CSV / Jira CSV Task Importer ---
+  app.post('/api/v1/projects/:projectId/tasks/import', requireAuth, requirePerm('canEditTasks'), async (req: AuthenticatedRequest, res) => {
+    const project = await getAuthorizedProject(req, res);
+    if (!project) return;
+    const itemSchema = z.object({
+      title: z.string().trim().min(1).max(200),
+      description: z.string().max(10_000).default(''),
+      issueType: z.enum(['task', 'story', 'bug', 'epic']).default('task'),
+      priority: z.enum(['urgent', 'high', 'medium', 'low']).default('medium'),
+      status: z.string().trim().max(60).optional(),
+      storyPoints: z.number().int().min(0).max(100).default(3),
+      startDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+      dueDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+      tags: z.array(z.string().trim().min(1).max(30)).default([]),
+      sprintId: z.string().optional(),
+    });
+    const parsed = z.object({ tasks: z.array(itemSchema).min(1).max(200) }).safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: parsed.error.issues[0]?.message || 'Provide 1–200 valid tasks to import' });
+      return;
+    }
+
+    const resolveCol = (statusLabel?: string): string => {
+      if (statusLabel) {
+        const norm = statusLabel.trim().toLowerCase();
+        const byName = project.columns.find((c) => c.name.toLowerCase() === norm || c.category === norm);
+        if (byName) return byName.id;
+        if (norm.includes('done') || norm.includes('closed') || norm.includes('resolved')) {
+          const doneCol = project.columns.find((c) => c.category === 'done');
+          if (doneCol) return doneCol.id;
+        }
+        if (norm.includes('progress') || norm.includes('doing')) {
+          const ipCol = project.columns.find((c) => c.category === 'in_progress');
+          if (ipCol) return ipCol.id;
+        }
+        if (norm.includes('review') || norm.includes('qa')) {
+          const revCol = project.columns.find((c) => c.category === 'review');
+          if (revCol) return revCol.id;
+        }
+        if (norm.includes('backlog')) {
+          const blCol = project.columns.find((c) => c.category === 'backlog');
+          if (blCol) return blCol.id;
+        }
+      }
+      return (project.columns.find((c) => c.category === 'todo') ?? project.columns[0]).id;
+    };
+
+    const nowIso = new Date().toISOString();
+    const today = relDate(0);
+    const defaultDue = relDate(7);
+    let seq = project.nextSeq;
+    const imported: Task[] = parsed.data.tasks.map((item, idx) => {
+      const colId = resolveCol(item.status);
+      const startDate = item.startDate || today;
+      const dueDate = item.dueDate && diffCalendarDays(startDate, item.dueDate) >= 0 ? item.dueDate : defaultDue;
+      const key = `${project.key}-${seq++}`;
+      return {
+        id: `t-imp-${Date.now()}-${idx}-${Math.random().toString(36).slice(2, 5)}`,
+        key,
+        columnId: colId,
+        position: idx,
+        issueType: item.issueType,
+        sprintId: item.sprintId || undefined,
+        title: item.title,
+        description: item.description,
+        priority: item.priority,
+        assigneeId: req.user!.id,
+        reporterId: req.user!.id,
+        startDate,
+        dueDate,
+        completedAt: isDoneColumnId(project, colId) ? today : undefined,
+        storyPoints: item.storyPoints,
+        tags: item.tags,
+        blockedBy: [],
+        linkedIssues: [],
+        watchers: [req.user!.id],
+        customFields: {},
+        subtasks: [],
+        timeLogs: [],
+        comments: [],
+        attachments: [],
+        activity: [{ id: `act-${Date.now()}-${idx}`, userId: req.user!.id, text: `Imported ${key} via CSV`, createdAt: nowIso }],
+      };
+    });
+
+    const saved = await saveProjectWithLock(req, res, {
+      ...project,
+      nextSeq: seq,
+      tasks: [...imported, ...project.tasks],
+    });
+    if (!saved) return;
+    await db.appendAudit(
+      {
+        userId: req.user!.id,
+        action: `imported ${imported.length} task(s)`,
+        target: `${project.name} (${project.key})`,
+        project: project.name,
+        projectId: project.id,
+        category: 'task',
+      },
+      userOrgId(req.user)
+    );
+    notifyWorkspaceUpdated(req.user!.id, 'tasks_imported', project.id);
+    res.status(201).json({ importedCount: imported.length, workspace: await buildSanitizedWorkspace(req.user!) });
+  });
+
   app.post('/api/v1/projects/:projectId/tasks', requireAuth, requirePerm('canEditTasks'), async (req: AuthenticatedRequest, res) => {
     const project = await getAuthorizedProject(req, res);
     if (!project) return;
@@ -2788,6 +2991,54 @@ export function createServerApp(options: ServerOptions = {}) {
     notifyWorkspaceUpdated(req.user!.id, 'comment_created', project.id);
     res.status(201).json({ comment, workspace: await buildSanitizedWorkspace(req.user!) });
   });
+
+  app.post(
+    '/api/v1/projects/:projectId/tasks/:taskId/comments/:commentId/reactions',
+    requireAuth,
+    requirePerm('canComment'),
+    async (req: AuthenticatedRequest, res) => {
+      const project = await getAuthorizedProject(req, res);
+      if (!project) return;
+      const taskId = String(req.params.taskId);
+      const commentId = String(req.params.commentId);
+      const parsed = z.object({ emoji: z.enum(['👍', '🎉', '👀', '🚀', '❤️']) }).safeParse(req.body);
+      if (!parsed.success) {
+        res.status(400).json({ error: 'Unsupported reaction emoji' });
+        return;
+      }
+      const task = project.tasks.find((t) => t.id === taskId);
+      const comment = task?.comments.find((c) => c.id === commentId);
+      if (!task || !comment) {
+        res.status(404).json({ error: 'Comment not found' });
+        return;
+      }
+      const uid = req.user!.id;
+      const currentReactions = { ...(comment.reactions || {}) };
+      const existingUsers = currentReactions[parsed.data.emoji] || [];
+      const nextUsers = existingUsers.includes(uid)
+        ? existingUsers.filter((id) => id !== uid)
+        : [...existingUsers, uid];
+      if (nextUsers.length === 0) {
+        delete currentReactions[parsed.data.emoji];
+      } else {
+        currentReactions[parsed.data.emoji] = nextUsers;
+      }
+      const saved = await saveProjectWithLock(req, res, {
+        ...project,
+        tasks: project.tasks.map((t) =>
+          t.id === taskId
+            ? {
+                ...t,
+                comments: t.comments.map((c) => (c.id === commentId ? { ...c, reactions: currentReactions } : c)),
+              }
+            : t
+        ),
+      });
+      if (!saved) return;
+      notifyWorkspaceUpdated(req.user!.id, 'comment_reaction', project.id);
+      res.json({ workspace: await buildSanitizedWorkspace(req.user!) });
+    }
+  );
 
   app.post('/api/v1/projects/:projectId/tasks/:taskId/time-logs', requireAuth, requirePerm('canLogTime'), async (req: AuthenticatedRequest, res) => {
     const project = await getAuthorizedProject(req, res);

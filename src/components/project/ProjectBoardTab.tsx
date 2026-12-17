@@ -30,6 +30,7 @@ import {
   Search,
   SlidersHorizontal,
   Trash2,
+  Upload,
   X,
 } from 'lucide-react';
 import { PRIORITY_META } from '../../constants/rbac';
@@ -123,25 +124,25 @@ const SortableTaskCard = React.memo(function SortableTaskCard({
         <div className="flex flex-wrap gap-1 mb-2.5">
           {epic && (
             <span
-              className="inline-flex items-center text-[10px] font-medium px-1.5 py-0.5 rounded-md text-white"
+              className="inline-flex items-center text-xs font-medium px-1.5 py-0.5 rounded-md text-white"
               style={{ backgroundColor: epic.color }}
             >
               {epic.name}
             </span>
           )}
           {release && (
-            <span className="inline-flex items-center text-[10px] font-mono font-semibold px-1.5 py-0.5 rounded-md bg-indigo-50 dark:bg-indigo-950/60 text-indigo-600 dark:text-indigo-400">
+            <span className="inline-flex items-center text-xs font-mono font-semibold px-1.5 py-0.5 rounded-md bg-indigo-50 dark:bg-indigo-950/60 text-indigo-600 dark:text-indigo-400">
               {release.name}
             </span>
           )}
           {activeBlocked && (
-            <span className="inline-flex items-center gap-1 text-[10px] font-bold uppercase px-1.5 py-0.5 rounded-md bg-rose-50 dark:bg-rose-500/15 text-rose-700 dark:text-rose-300 border border-rose-200 dark:border-rose-500/30">
+            <span className="inline-flex items-center gap-1 text-xs font-bold uppercase px-1.5 py-0.5 rounded-md bg-rose-50 dark:bg-rose-500/15 text-rose-700 dark:text-rose-300 border border-rose-200 dark:border-rose-500/30">
               <AlertTriangle className="w-2.5 h-2.5" aria-hidden="true" />
               Blocked
             </span>
           )}
           {task.tags.slice(0, 2).map((tag) => (
-            <span key={tag} className="text-[10px] font-medium px-1.5 py-0.5 rounded-md bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400">
+            <span key={tag} className="text-xs font-medium px-1.5 py-0.5 rounded-md bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400">
               {tag}
             </span>
           ))}
@@ -149,12 +150,12 @@ const SortableTaskCard = React.memo(function SortableTaskCard({
       )}
 
       {/* Classic Jira Card Footer */}
-      <div className="flex items-center justify-between pt-1.5 text-[11px] text-slate-400">
+      <div className="flex items-center justify-between pt-1.5 text-xs text-slate-400">
         <div className="flex items-center gap-1.5 min-w-0">
           <IssueTypeIcon type={task.issueType} className="w-3 h-3" />
-          <span className="font-mono font-semibold text-[11px] text-slate-500 dark:text-slate-400">{task.key}</span>
+          <span className="font-mono font-semibold text-xs text-slate-500 dark:text-slate-400">{task.key}</span>
           {overdue && (
-            <span className="text-[10px] font-semibold text-rose-600 dark:text-rose-400">{formatDateShort(task.dueDate)}</span>
+            <span className="text-xs font-semibold text-rose-600 dark:text-rose-400">{formatDateShort(task.dueDate)}</span>
           )}
           {task.subtasks.length > 0 && (
             <span className="flex items-center gap-0.5" title="Subtasks">
@@ -177,12 +178,12 @@ const SortableTaskCard = React.memo(function SortableTaskCard({
         </div>
         <div className="flex items-center gap-1.5 shrink-0">
           <PriorityIcon priority={task.priority} />
-          <span className="text-[10px] font-bold px-1.5 py-0.2 rounded-full bg-slate-200/80 dark:bg-slate-800 text-slate-900 dark:text-slate-300">
+          <span className="text-xs font-bold px-1.5 py-0.2 rounded-full bg-slate-200/80 dark:bg-slate-800 text-slate-900 dark:text-slate-300">
             {task.storyPoints}
           </span>
           <span
             title={assignee?.name || 'Unassigned'}
-            className={`w-5 h-5 rounded-full ${assignee?.color || 'bg-slate-500'} text-white text-[9px] font-bold flex items-center justify-center`}
+            className={`w-5 h-5 rounded-full ${assignee?.color || 'bg-slate-500'} text-white text-xs font-bold flex items-center justify-center`}
           >
             {assignee?.initials || '?'}
           </span>
@@ -235,11 +236,11 @@ function DroppableColumn({
     >
       <div className="px-3 py-2.5 flex items-center justify-between">
         <div className="flex items-center gap-1.5 min-w-0">
-          <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400 truncate">
+          <span className="text-xs font-medium text-slate-500 dark:text-slate-400 truncate">
             {column.name}
           </span>
           <span
-            className={`text-[11px] font-semibold px-1.5 py-0.2 rounded-full ${
+            className={`text-xs font-semibold px-1.5 py-0.2 rounded-full ${
               wipExceeded
                 ? 'bg-rose-100 text-rose-700 dark:bg-rose-500/20 dark:text-rose-300 font-bold'
                 : 'bg-slate-200/80 dark:bg-slate-800 text-slate-500 dark:text-slate-400'
@@ -255,7 +256,7 @@ function DroppableColumn({
               type="button"
               onClick={() => onToggleStrictWip(column)}
               title={column.wipStrict ? 'Strict WIP enabled (blocks drops)' : 'Soft WIP (warning only)'}
-              className={`text-[10px] font-semibold px-1.5 py-0.5 rounded-md ${
+              className={`text-xs font-semibold px-1.5 py-0.5 rounded-md ${
                 column.wipStrict
                   ? 'bg-rose-100 text-rose-700 dark:bg-rose-500/20 dark:text-rose-300'
                   : 'text-slate-400 hover:bg-white dark:hover:bg-slate-800'
@@ -338,6 +339,7 @@ interface ProjectBoardTabProps {
   onDeleteColumn?: (colId: string) => void;
   onSaveView?: (view: { name: string; sprintFilter: string; priorityFilter: string; assigneeFilter: string; swimlane: SwimlaneMode; searchQuery: string }) => void;
   onDeleteView?: (viewId: string) => void;
+  onOpenImportCsv?: () => void;
 }
 
 export function ProjectBoardTab({
@@ -364,6 +366,7 @@ export function ProjectBoardTab({
   onDeleteColumn,
   onSaveView,
   onDeleteView,
+  onOpenImportCsv,
 }: ProjectBoardTabProps) {
   const activeSprint = project.sprints.find((s) => s.status === 'active');
   const [sprintFilter, setSprintFilter] = useState<string>(activeSprint?.id || 'all');
@@ -607,7 +610,7 @@ export function ProjectBoardTab({
             <button
               type="button"
               onClick={() => setShowSaveView(true)}
-              className="text-[11px] font-semibold text-indigo-600 dark:text-indigo-400 hover:underline"
+              className="text-xs font-semibold text-indigo-600 dark:text-indigo-400 hover:underline"
             >
               + Save Current View
             </button>
@@ -635,7 +638,7 @@ export function ProjectBoardTab({
                 }`}
               />
               {parsedJql.error && (
-                <div className="absolute left-0 top-full mt-1 z-30 px-2 py-1 rounded-md bg-rose-600 text-white text-[10px] shadow-md whitespace-nowrap">
+                <div className="absolute left-0 top-full mt-1 z-30 px-2 py-1 rounded-md bg-rose-600 text-white text-xs shadow-md whitespace-nowrap">
                   {parsedJql.error}
                 </div>
               )}
@@ -652,7 +655,7 @@ export function ProjectBoardTab({
                     title={`Filter by ${u.name}`}
                     aria-pressed={active}
                     onClick={() => setAssigneeFilter((prev) => (prev === u.id ? 'all' : u.id))}
-                    className={`w-7 h-7 rounded-full ${u.color} text-white text-[10px] font-medium flex items-center justify-center border-2 transition-transform hover:z-10 hover:scale-105 ${
+                    className={`w-7 h-7 rounded-full ${u.color} text-white text-xs font-medium flex items-center justify-center border-2 transition-transform hover:z-10 hover:scale-105 ${
                       active ? 'border-indigo-500 ring-2 ring-indigo-500/40 z-10 scale-105' : 'border-white dark:border-slate-900'
                     }`}
                   >
@@ -690,7 +693,7 @@ export function ProjectBoardTab({
               <SlidersHorizontal className="w-3.5 h-3.5" strokeWidth={1.6} aria-hidden="true" />
               <span>Filters</span>
               {activeFilterCount > 0 && (
-                <span className="font-mono text-[10px] px-1.5 py-0.2 rounded-full bg-indigo-600 text-white tabular-nums">
+                <span className="font-mono text-xs px-1.5 py-0.2 rounded-full bg-indigo-600 text-white tabular-nums">
                   {activeFilterCount}
                 </span>
               )}
@@ -709,6 +712,17 @@ export function ProjectBoardTab({
               >
                 <Plus className="w-3.5 h-3.5" strokeWidth={1.8} aria-hidden="true" />
                 <span>Quick add</span>
+              </button>
+            )}
+
+            {perms.canEditTasks && onOpenImportCsv && (
+              <button
+                type="button"
+                onClick={onOpenImportCsv}
+                className="inline-flex items-center gap-1.5 h-9 px-3 rounded-xl text-xs font-medium border bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors"
+              >
+                <Upload className="w-3.5 h-3.5" strokeWidth={1.6} aria-hidden="true" />
+                <span>Import CSV</span>
               </button>
             )}
 
@@ -1000,11 +1014,11 @@ export function ProjectBoardTab({
               {activeDragTask && (
                 <div className="w-72 bg-white dark:bg-slate-900 border border-indigo-600 rounded-xl p-3 shadow-2xl rotate-[1.2deg] scale-[1.02] cursor-grabbing">
                   <div className="flex items-center justify-between gap-2">
-                    <span className="inline-flex items-center gap-1.5 font-mono text-[11px] text-slate-500 dark:text-slate-400">
+                    <span className="inline-flex items-center gap-1.5 font-mono text-xs text-slate-500 dark:text-slate-400">
                       <IssueTypeIcon type={activeDragTask.issueType} className="w-3 h-3" />
                       {activeDragTask.key}
                     </span>
-                    <span className="font-mono text-[10px] font-medium px-1.5 py-0.5 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 tabular-nums">
+                    <span className="font-mono text-xs font-medium px-1.5 py-0.5 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 tabular-nums">
                       {activeDragTask.storyPoints} pts
                     </span>
                   </div>
@@ -1022,7 +1036,7 @@ export function ProjectBoardTab({
             <div className="overflow-x-auto">
               <table className="w-full text-left border-collapse text-xs">
                 <thead>
-                  <tr className="border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/60 text-[11px] font-medium text-slate-400">
+                  <tr className="border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/60 text-xs font-medium text-slate-400">
                     <th className="py-3 px-3 w-8">
                       <input
                         type="checkbox"
@@ -1077,12 +1091,12 @@ export function ProjectBoardTab({
                           </button>
                           <div className="flex flex-wrap gap-1 mt-1">
                             {activeBlocked && (
-                              <span className="text-[10px] px-1.5 py-0.2 rounded-md bg-rose-100 text-rose-700 dark:bg-rose-500/20 dark:text-rose-300 font-semibold">
+                              <span className="text-xs px-1.5 py-0.2 rounded-md bg-rose-100 text-rose-700 dark:bg-rose-500/20 dark:text-rose-300 font-semibold">
                                 Blocked
                               </span>
                             )}
                             {t.tags.map((tag) => (
-                              <span key={tag} className="text-[10px] px-1.5 py-0.2 rounded-md bg-slate-100 dark:bg-slate-800 text-slate-500">
+                              <span key={tag} className="text-xs px-1.5 py-0.2 rounded-md bg-slate-100 dark:bg-slate-800 text-slate-500">
                                 {tag}
                               </span>
                             ))}
@@ -1094,7 +1108,7 @@ export function ProjectBoardTab({
                               aria-label={`Status for ${t.key}`}
                               value={t.columnId}
                               onChange={(e) => onMoveTask(t.id, e.target.value)}
-                              className="px-2 py-1 rounded-md border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-[11px] font-bold uppercase"
+                              className="px-2 py-1 rounded-md border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-bold uppercase"
                             >
                               {project.columns.map((c) => (
                                 <option key={c.id} value={c.id}>{c.name}</option>
@@ -1110,7 +1124,7 @@ export function ProjectBoardTab({
                               aria-label={`Priority for ${t.key}`}
                               value={t.priority}
                               onChange={(e) => void onUpdateTask(t.id, { priority: e.target.value as PriorityId })}
-                              className="px-2 py-1 rounded-md border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-[11px] font-semibold"
+                              className="px-2 py-1 rounded-md border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-semibold"
                             >
                               <option value="urgent">Urgent</option>
                               <option value="high">High</option>
@@ -1127,7 +1141,7 @@ export function ProjectBoardTab({
                               aria-label={`Assignee for ${t.key}`}
                               value={t.assigneeId}
                               onChange={(e) => void onUpdateTask(t.id, { assigneeId: e.target.value })}
-                              className="px-2 py-1 rounded-md border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-[11px]"
+                              className="px-2 py-1 rounded-md border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs"
                             >
                               {nonViewers.map((u) => (
                                 <option key={u.id} value={u.id}>{u.name}</option>
@@ -1164,7 +1178,7 @@ export function ProjectBoardTab({
                               onChange={(e) => {
                                 if (e.target.value) void onUpdateTask(t.id, { dueDate: e.target.value });
                               }}
-                              className="px-1.5 py-0.5 rounded-md border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-[11px]"
+                              className="px-1.5 py-0.5 rounded-md border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs"
                             />
                           ) : (
                             formatDateShort(t.dueDate)

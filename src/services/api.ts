@@ -114,12 +114,19 @@ export interface SessionInfo {
 
 export const api = {
   getAuthConfig: () =>
-    request<{ allowDemoLogin: boolean; allowPublicRegistration: boolean; demoUsers: DemoUserPreview[] }>('/api/v1/auth/config'),
+    request<{ allowDemoLogin: boolean; allowPublicRegistration: boolean; wsEnabled?: boolean; demoUsers: DemoUserPreview[] }>(
+      '/api/v1/auth/config'
+    ),
   me: () => request<AuthResponse>('/api/v1/auth/me'),
   login: (email: string, password: string) =>
     request<AuthResponse>('/api/v1/auth/login', { method: 'POST', body: JSON.stringify({ email, password }) }),
   register: (payload: { name: string; email: string; password: string; title?: string; orgName?: string }) =>
     request<AuthResponse>('/api/v1/auth/register', { method: 'POST', body: JSON.stringify(payload) }),
+  forgotPassword: (email: string) =>
+    request<{ ok: boolean; message: string }>('/api/v1/auth/forgot-password', {
+      method: 'POST',
+      body: JSON.stringify({ email }),
+    }),
   acceptInvite: (token: string, password: string) =>
     request<AuthResponse>('/api/v1/auth/accept-invite', { method: 'POST', body: JSON.stringify({ token, password }) }),
   demoLogin: (userId: string) =>
@@ -480,6 +487,7 @@ export const api = {
       epicId?: string;
       sprintId?: string;
       requirementId?: string;
+      fixVersionId?: string;
       priority: PriorityId;
       assigneeId: string;
       startDate: string;
@@ -775,6 +783,34 @@ export const api = {
 
   markAllNotificationsRead: () =>
     request<{ workspace: WorkspaceData }>('/api/v1/notifications/read-all', { method: 'PATCH' }),
+
+  importTasks: (
+    projectId: string,
+    tasks: Array<{
+      title: string;
+      description?: string;
+      issueType?: 'task' | 'story' | 'bug' | 'epic';
+      priority?: PriorityId;
+      status?: string;
+      storyPoints?: number;
+      startDate?: string;
+      dueDate?: string;
+      tags?: string[];
+      sprintId?: string;
+    }>
+  ) =>
+    request<{ importedCount: number; workspace: WorkspaceData }>(
+      `/api/v1/projects/${encodeURIComponent(projectId)}/tasks/import`,
+      { method: 'POST', body: JSON.stringify({ tasks }) },
+      projectId
+    ),
+
+  toggleCommentReaction: (projectId: string, taskId: string, commentId: string, emoji: '👍' | '🎉' | '👀' | '🚀' | '❤️') =>
+    request<{ workspace: WorkspaceData }>(
+      `/api/v1/projects/${encodeURIComponent(projectId)}/tasks/${encodeURIComponent(taskId)}/comments/${encodeURIComponent(commentId)}/reactions`,
+      { method: 'POST', body: JSON.stringify({ emoji }) },
+      projectId
+    ),
 
   // Platform Super Admin
   getSuperAdminOverview: () => request<SuperAdminOverview>('/api/v1/super-admin/overview'),

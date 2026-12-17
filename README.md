@@ -1,6 +1,6 @@
 # FlowBoard Enterprise v5.0
 
-Full-stack enterprise project management and delivery platform styled with the **Drafting Studio** design system, built with **React 19, TypeScript, Vite 6, Tailwind CSS v4, Express 5, Neon PostgreSQL / Node.js SQLite (`node:sqlite`), Vercel Blob, Zod, Helmet, WebSockets, and `@dnd-kit`**.
+Full-stack **delivery and governance platform for client-facing engineering teams**, styled with the **Warm Drafting Studio (Terracotta Ink)** design system and built on **React 19, TypeScript, Vite 6, Tailwind CSS v4, Express 5, Neon Serverless PostgreSQL (production) / Node.js SQLite (local dev), Vercel Private Blob, Zod, Helmet, and `@dnd-kit`**.
 
 ---
 
@@ -19,24 +19,22 @@ Full-stack enterprise project management and delivery platform styled with the *
 
 ## Key Capabilities
 
-### Jira-Style Agile Workspace & Atlassian Design System
-- **Workspace Shell**: `My Dashboard` (Today Command Home), `All Projects` (Executive Portfolio), `Calendar` (Monday–Sunday workspace grid + project filter + `.ics` feed), `My Work & Time`, and `My Team & RBAC`.
-- **Project Navigation (`Planning / Delivery / Knowledge & Ops`)**: Square project avatar header, live module counters, RBAC lock indicators, and always-accessible 2×2 **Quick Actions** (`Task`, `Req`, `Upload`, `Meeting`).
-- **Summary (Control Panel Hub)**: 5-question overview with overall delivery bar, clickable KPI cards, `Attention Required` & `Coming Up Next` lists, **Deliverables & Approvals**, Milestones, and a filterable **Project Activity Feed**.
-- **Board & Inline List**: `@dnd-kit` Kanban with Jira cards (`IssueTypeIcon`, `PriorityIcon`, Epic/Release pills), clickable **avatar facepile**, `Only My Issues`, **JQL-style query bar** (e.g., `type = bug AND priority = high AND assignee = marcus`), inline **`+ Add Column`**, Strict/Soft WIP limits, inline Quick Add bar, saved views, bulk actions, and inline-editable List cells.
-- **Two-Column Issue Detail Modal**: Breadcrumbs, subtasks progress bar, typed **Linked Issues** (`blocks / is blocked by / relates to / duplicates`) + cycle-safe blockers, attachments, **Tabbed Activity** (`All | Comments | History | Work log`), pinned Details panel (`Assignee`, `Reporter`, `Issue Type`, `Priority`, `Sprint`, `Epic`, `Fix Version`, `Story Points`, `Time Logged`, `Labels`, `Watchers`), `Copy Link`, and **Clone Issue**.
-- **Backlog & Sprints**: Epic filter rail, dense Jira issue rows, sprint capacity tracking, carry-over on completion, and **real historical daily burndown** derived from `task.completedAt`.
-- **Timeline (Gantt + CPM)**: Collapsible **Group by Epic** bars, Critical Path zero-slack highlighting, `Week / Month / Quarter` zoom, and inline date shifting/resizing.
-- **Releases & Agile Reports**: Fix Version management (`unreleased / released / archived`), 3-segment Jira progress bars, Markdown Release Notes export, SVG **Velocity Chart**, **Sprint Completion Report**, and **Cumulative Status / Issue Type Mix**.
+### Delivery & Governance Workspace (Warm Drafting Studio Design System)
+- **Multi-Tenant Cloud Workspaces & Platform Super Admin**: Isolated per-team organizations in Neon PostgreSQL, self-service workspace signup, one-click copyable invite links (`/?invite=<token>`), self-serve password recovery, and a Platform Super Admin console (`/super-admin`) with cross-tenant account/session/storage telemetry.
+- **Daily-Driver Speed**: `⌘K` Command Palette, Linear/Jira keyboard shortcuts (`?`, `C`, `G+T`, `G+B`, `G+S`, `G+C`, `G+P`, `G+M`), Undo toasts on task moves & deletions, role-aware sidebar defaults, native Browser Push notifications, and installable PWA manifest.
+- **Board, Inline List & Jira/CSV Importer**: `@dnd-kit` Kanban with clickable avatar facepile, `Only My Issues`, JQL-style query bar, inline `+ Add Column`, Strict/Soft WIP limits, inline Quick Add bar, saved views, bulk actions, and **CSV / Jira CSV task import** (`POST /api/v1/projects/:id/tasks/import`).
+- **Slide-Over Issue Detail Drawer**: Breadcrumbs, subtasks progress bar, typed **Linked Issues** + cycle-safe blockers, **Custom Fields** key-value editor, attachments, **Rich Markdown Comments with Emoji Reactions**, and pinned Details panel with `Clone Issue`.
+- **Backlog, Sprints & Critical-Path Timeline**: Epic filter rail, sprint capacity & carry-over, real historical daily burndown, Critical Path zero-slack highlighting, and inline Gantt shifting/resizing.
+- **Releases & Agile Reports**: Fix Versions, Markdown Release Notes export, Velocity Chart, and Sprint Completion Report.
 
 ### Built-In Enterprise Modules (No Add-Ons Required)
 - **Requirements Register**: Traceable `REQ-XX` specs (`functional / non_functional / constraint`), approval workflow, acceptance criteria checklists, and one-click task generation.
-- **Pages & Document Vault**: Versioned GFM Markdown Wiki with snapshot restore + categorized Project File Vault with **inline preview modal** (PDF, images, audio, video, text), search, version bumping, and document approval workflow.
-- **Meetings & Recordings**: Schedule with timezone, attendees, agenda, and join link; upload verified audio/video recordings for native HTML5 playback with chapter seeking; action items → tasks; timezone-accurate `.ics` invites.
+- **Pages & Document Vault**: Versioned GFM Markdown Wiki with snapshot restore + categorized Project File Vault backed by **Vercel Private Blob** (production) or local disk (dev) with inline preview and approval workflow.
+- **Meetings & Recordings**: Timezone-aware schedule, verified audio/video recording playback with chapter seeking, action items → tasks, and `.ics` calendar feeds.
 - **Issues & Risks (RAID)**: Likelihood × Impact scoring (`1–25`), mitigation plans, and task links.
-- **People, Budget & EVM**: 4-week PTO-adjusted utilization heatmap, timesheet approvals, Earned Value Management (`CPI`, `SPI`, `EAC`), two-step expense separation of duties, and formula-safe CSV export.
-- **Code & Signed Webhooks**: Signed GitHub (`X-Hub-Signature-256`) and GitLab (`X-Gitlab-Token`) webhook ingestion for `push`, `pull_request` (including `Closed` unmerged PRs), `check_run`, and `deployment_status`, with honest DORA metrics computed strictly from stored deployments.
-- **Structured Automations**: Server-executed `WHEN → IF → THEN` rules with run history logs.
+- **People, Budget & EVM**: 4-week PTO-adjusted utilization heatmap, timesheet approvals, Earned Value Management (`CPI`, `SPI`, `EAC`), two-step expense separation of duties, and server-side masking for Developer & Client Viewer roles.
+- **Code, Signed Webhooks & Outbound Alerts**: Signed GitHub (`X-Hub-Signature-256`) and GitLab (`X-Gitlab-Token`) webhooks with honest DORA metrics + SSRF-safe HTTPS outbound automation webhooks (Slack / Teams / Discord).
+- **Scheduled Reminders**: Vercel Cron endpoint (`GET /api/v1/cron/reminders`, `CRON_SECRET`-authenticated) + visibility-aware 15s auto-sync on serverless (WebSockets on self-hosted Node).
 
 ---
 
@@ -51,20 +49,23 @@ Project-Management/
 │   ├── ARCHITECTURE.md            # System design, data model, WS sync & scaling
 │   ├── API.md                     # Full REST & WebSocket endpoint reference
 │   └── SECURITY.md                # Auth, RBAC matrix, upload checks & hardening
+├── api/
+│   └── index.ts                   # Vercel Serverless Function entrypoint
 ├── server/
-│   ├── index.ts                   # HTTP + WebSocket entrypoint
-│   ├── app.ts                     # Express 5 API, Zod validation, RBAC & webhooks
+│   ├── index.ts                   # Self-hosted HTTP + WebSocket entrypoint
+│   ├── app.ts                     # Express 5 API, Zod validation, CSRF/CSP, RBAC & webhooks
 │   ├── auth.ts                    # Scrypt hashing, sessions & RBAC workspace sanitizer
-│   ├── db.ts                      # SQLite WAL persistence, optimistic locking & seed
-│   ├── storage.ts                 # Magic-byte upload validation & safe file streaming
+│   ├── store.ts                   # Shared FlowBoardStore contract + starter templates
+│   ├── postgres-db.ts             # Production Neon Serverless PostgreSQL store + advisory DDL lock
+│   ├── db.ts                      # Local dev / test SQLite WAL store (full feature parity)
+│   ├── storage.ts                 # Vercel Private Blob & local disk storage + magic-byte checks
 │   ├── ics.ts                     # Timezone-aware RFC 5545 .ics calendar generator
-│   ├── reminders.ts               # Deduplicated project-scoped deadline/meeting sweeps
+│   ├── reminders.ts               # Multi-org deduplicated deadline/sprint/meeting sweeps
 │   ├── email.ts                   # Pluggable Resend / console email transport
-│   ├── postgres-schema.sql        # Reference PostgreSQL + RLS DDL for future migration
-│   └── api.test.ts                # Backend API, auth, RBAC & security integration tests
+│   └── api.test.ts                # Backend API, multi-tenant, RBAC & security integration tests
 ├── src/
-│   ├── App.tsx                    # Workspace shell & route/modal orchestration
-│   ├── index.css                  # Tailwind v4 + Atlassian Design System tokens
+│   ├── App.tsx                    # Workspace shell, keyboard shortcuts, undo toasts & routes
+│   ├── index.css                  # Tailwind v4 + Warm Drafting Studio (Terracotta Ink) tokens
 │   ├── types/index.ts             # Shared domain TypeScript interfaces
 │   ├── constants/rbac.ts          # 4-role permission matrix & metadata
 │   ├── context/                   # WorkspaceContext (WS + URL sync) & TimerContext

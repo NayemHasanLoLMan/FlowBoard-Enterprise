@@ -163,7 +163,7 @@ export function ProjectBudgetTab({
         <div className="px-5 py-4 border-b border-slate-200/80 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2">
           <div>
             <h3 className="text-sm font-medium text-slate-900 dark:text-slate-100">Expense Ledger &amp; Two-Step Approvals</h3>
-            <p className="text-[11px] text-slate-400 flex items-center gap-1 mt-0.5">
+            <p className="text-xs text-slate-400 flex items-center gap-1 mt-0.5">
               <ShieldCheck className="w-3.5 h-3.5 text-emerald-500" aria-hidden="true" />
               Separation of duties enforced server-side • CSV formula injection protected
             </p>
@@ -184,7 +184,7 @@ export function ProjectBudgetTab({
                   <div>
                     <div className="font-semibold text-sm flex items-center gap-2">
                       <span>{e.title}</span>
-                      <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-500">
+                      <span className="text-xs font-mono px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-500">
                         {e.capex ? 'CapEx' : 'OpEx'}
                       </span>
                     </div>
@@ -199,7 +199,7 @@ export function ProjectBudgetTab({
                       {formatCurrency(e.amount, e.currency || currency, true)}
                     </span>
                     <span
-                      className={`text-[10px] font-semibold px-2 py-0.5 rounded-full border ${
+                      className={`text-xs font-semibold px-2 py-0.5 rounded-full border ${
                         e.status === 'Approved'
                           ? 'bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-500/15 dark:text-emerald-300 dark:border-emerald-500/30'
                           : e.status === 'Rejected'

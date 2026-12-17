@@ -181,7 +181,7 @@ export function ProjectReleasesTab({
                       >
                         {rel.name}
                       </button>
-                      <span className={`text-[10px] font-bold uppercase px-1.5 py-0.5 rounded-md ${RELEASE_BADGE[rel.status]}`}>
+                      <span className={`text-xs font-bold uppercase px-1.5 py-0.5 rounded-md ${RELEASE_BADGE[rel.status]}`}>
                         {rel.status}
                       </span>
                       <span className="text-xs text-slate-400">Target: {formatDateShort(rel.releaseDate, true)}</span>
@@ -194,7 +194,7 @@ export function ProjectReleasesTab({
                         <div className="h-full bg-emerald-600" style={{ width: `${(doneCount / total) * 100}%` }} />
                         <div className="h-full bg-indigo-600" style={{ width: `${(inProgCount / total) * 100}%` }} />
                       </div>
-                      <div className="text-[11px] text-slate-400 flex items-center gap-3">
+                      <div className="text-xs text-slate-400 flex items-center gap-3">
                         <span><strong>{relTasks.length}</strong> issues</span>
                         <span className="text-emerald-700 dark:text-emerald-300">{doneCount} done</span>
                         <span className="text-indigo-600 dark:text-indigo-400">{inProgCount} in progress</span>
@@ -268,7 +268,7 @@ export function ProjectReleasesTab({
                               </div>
                               <div className="flex items-center gap-2 shrink-0">
                                 <StatusLozenge category={col?.category || 'todo'} label={col?.name || 'To Do'} />
-                                <span className="text-[11px] text-slate-400">{assignee?.name.split(' ')[0]}</span>
+                                <span className="text-xs text-slate-400">{assignee?.name.split(' ')[0]}</span>
                               </div>
                             </button>
                           );

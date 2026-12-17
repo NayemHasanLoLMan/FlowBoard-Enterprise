@@ -237,7 +237,7 @@ export function ProjectOverviewTab({
               <h2 className="font-display text-3xl font-normal tracking-[-0.02em] text-slate-900 dark:text-slate-50">
                 {project.name}
               </h2>
-              <span className={`inline-flex items-center gap-1.5 text-[11px] font-medium px-2.5 py-0.5 rounded-full border ${HEALTH_META[project.health].badge}`}>
+              <span className={`inline-flex items-center gap-1.5 text-xs font-medium px-2.5 py-0.5 rounded-full border ${HEALTH_META[project.health].badge}`}>
                 <span className={`w-1.5 h-1.5 rounded-full ${HEALTH_META[project.health].dot}`} aria-hidden="true" />
                 {HEALTH_META[project.health].label}
               </span>
@@ -247,7 +247,7 @@ export function ProjectOverviewTab({
 
           {perms.canEditProject && (
             <div className="shrink-0">
-              <label htmlFor={healthId} className="block text-[11px] font-medium text-slate-400 mb-1">
+              <label htmlFor={healthId} className="block text-xs font-medium text-slate-400 mb-1">
                 Project Health
               </label>
               <select
@@ -392,7 +392,7 @@ export function ProjectOverviewTab({
               <AlertCircle className={`w-4 h-4 ${metrics.attentionCount > 0 ? 'text-rose-500' : 'text-emerald-500'}`} aria-hidden="true" />
               Attention Required ({metrics.attentionCount})
             </h3>
-            <span className="text-[11px] text-slate-400">Overdue, blocked &amp; approvals</span>
+            <span className="text-xs text-slate-400">Overdue, blocked &amp; approvals</span>
           </div>
 
           {metrics.attentionCount === 0 ? (
@@ -412,7 +412,7 @@ export function ProjectOverviewTab({
                     <span className="font-mono font-bold text-rose-600 dark:text-rose-400 mr-1.5">{t.key}</span>
                     <span className="font-medium truncate">{t.title}</span>
                   </div>
-                  <span className="text-[10px] font-semibold text-rose-600 dark:text-rose-300 shrink-0">
+                  <span className="text-xs font-semibold text-rose-600 dark:text-rose-300 shrink-0">
                     Overdue {formatDateShort(t.dueDate)}
                   </span>
                 </button>
@@ -428,7 +428,7 @@ export function ProjectOverviewTab({
                     <span className="font-mono font-bold text-amber-700 dark:text-amber-400 mr-1.5">{t.key}</span>
                     <span className="font-medium truncate">{t.title}</span>
                   </div>
-                  <span className="text-[10px] font-semibold text-amber-700 dark:text-amber-300 shrink-0">Blocked</span>
+                  <span className="text-xs font-semibold text-amber-700 dark:text-amber-300 shrink-0">Blocked</span>
                 </button>
               ))}
               {metrics.pendingReqs.map((r) => (
@@ -476,7 +476,7 @@ export function ProjectOverviewTab({
               <Clock className="w-4 h-4 text-indigo-500" aria-hidden="true" />
               Coming Up Next
             </h3>
-            <span className="text-[11px] text-slate-400">Meetings, milestones &amp; deliverables</span>
+            <span className="text-xs text-slate-400">Meetings, milestones &amp; deliverables</span>
           </div>
 
           {metrics.upcomingMeetings.length === 0 &&
@@ -498,7 +498,7 @@ export function ProjectOverviewTab({
                     <Video className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
                     <span className="font-medium truncate">{mt.title}</span>
                   </div>
-                  <span className="text-[11px] font-mono text-emerald-700 dark:text-emerald-300 shrink-0">
+                  <span className="text-xs font-mono text-emerald-700 dark:text-emerald-300 shrink-0">
                     {formatDateShort(mt.date)} {mt.startTime}
                   </span>
                 </button>
@@ -512,7 +512,7 @@ export function ProjectOverviewTab({
                     <Flag className="w-3.5 h-3.5 text-amber-500 shrink-0" />
                     <span className="font-medium truncate">{ms.title}</span>
                   </div>
-                  <span className={`text-[11px] font-mono shrink-0 ${isOverdue(ms.dueDate) ? 'text-rose-500 font-semibold' : 'text-slate-500'}`}>
+                  <span className={`text-xs font-mono shrink-0 ${isOverdue(ms.dueDate) ? 'text-rose-500 font-semibold' : 'text-slate-500'}`}>
                     {formatDateShort(ms.dueDate, true)}
                   </span>
                 </div>
@@ -526,7 +526,7 @@ export function ProjectOverviewTab({
                     <PackageCheck className="w-3.5 h-3.5 text-indigo-500 shrink-0" />
                     <span className="font-medium truncate">{del.name}</span>
                   </div>
-                  <span className="text-[11px] font-mono text-slate-500 shrink-0">
+                  <span className="text-xs font-mono text-slate-500 shrink-0">
                     {formatDateShort(del.dueDate, true)}
                   </span>
                 </div>
@@ -612,7 +612,7 @@ export function ProjectOverviewTab({
                       <div className="flex items-center gap-2">
                         <span className="text-xs font-bold truncate">{sprint.name}</span>
                         <span
-                          className={`text-[10px] font-semibold px-1.5 py-0.5 rounded uppercase ${
+                          className={`text-xs font-semibold px-1.5 py-0.5 rounded uppercase ${
                             sprint.status === 'active'
                               ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-500/20 dark:text-emerald-300'
                               : sprint.status === 'completed'
@@ -623,7 +623,7 @@ export function ProjectOverviewTab({
                           {sprint.status}
                         </span>
                       </div>
-                      <div className="text-[11px] text-slate-400">
+                      <div className="text-xs text-slate-400">
                         {formatDateShort(sprint.startDate)} – {formatDateShort(sprint.endDate)} {sprint.goal && `• ${sprint.goal}`}
                       </div>
                     </div>
@@ -631,7 +631,7 @@ export function ProjectOverviewTab({
                       <button
                         type="button"
                         onClick={() => onUpdateSprintStatus(sprint.id, 'active')}
-                        className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-[10px] font-semibold shrink-0"
+                        className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold shrink-0"
                       >
                         <Play className="w-2.5 h-2.5" /> Start
                       </button>
@@ -640,14 +640,14 @@ export function ProjectOverviewTab({
                       <button
                         type="button"
                         onClick={() => onUpdateSprintStatus(sprint.id, 'completed')}
-                        className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[10px] font-semibold shrink-0"
+                        className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold shrink-0"
                       >
                         <CheckCircle2 className="w-2.5 h-2.5" /> Complete
                       </button>
                     )}
                   </div>
                   <div className="space-y-1">
-                    <div className="flex items-center justify-between text-[11px] text-slate-500">
+                    <div className="flex items-center justify-between text-xs text-slate-500">
                       <span>Completed vs Committed</span>
                       <span className="font-mono font-semibold">{completed} / {committed} pts</span>
                     </div>
@@ -708,9 +708,9 @@ export function ProjectOverviewTab({
                           <span className="w-2.5 h-2.5 rounded-sm" style={{ backgroundColor: ep.color }} />
                           {ep.name}
                         </span>
-                        <span className="text-[11px] font-mono text-slate-500">{epDone}/{epTasks.length} ({epPct}%)</span>
+                        <span className="text-xs font-mono text-slate-500">{epDone}/{epTasks.length} ({epPct}%)</span>
                       </div>
-                      <p className="text-[11px] text-slate-400 mt-0.5">{ep.description}</p>
+                      <p className="text-xs text-slate-400 mt-0.5">{ep.description}</p>
                     </div>
                   );
                 })}
@@ -861,11 +861,11 @@ export function ProjectOverviewTab({
                       <div className="min-w-0 flex-1">
                         <div className="flex items-center gap-2 flex-wrap">
                           <span className="font-bold text-slate-900 dark:text-white">{del.name}</span>
-                          <span className={`text-[10px] font-semibold px-2 py-0.5 rounded-full uppercase ${DELIVERABLE_BADGE[del.status]}`}>
+                          <span className={`text-xs font-semibold px-2 py-0.5 rounded-full uppercase ${DELIVERABLE_BADGE[del.status]}`}>
                             {del.status.replace('_', ' ')}
                           </span>
                           {req && (
-                            <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-indigo-50 dark:bg-indigo-500/15 text-indigo-600 dark:text-indigo-300">
+                            <span className="text-xs font-mono px-1.5 py-0.5 rounded bg-indigo-50 dark:bg-indigo-500/15 text-indigo-600 dark:text-indigo-300">
                               {req.key}
                             </span>
                           )}
@@ -874,14 +874,14 @@ export function ProjectOverviewTab({
                               href={file.url}
                               target="_blank"
                               rel="noopener noreferrer"
-                              className="text-[10px] px-1.5 py-0.5 rounded bg-slate-200 dark:bg-slate-700 hover:underline"
+                              className="text-xs px-1.5 py-0.5 rounded bg-slate-200 dark:bg-slate-700 hover:underline"
                             >
                               {file.filename}
                             </a>
                           )}
                         </div>
                         {del.evidence && <div className="text-slate-500 mt-1">Evidence: {del.evidence}</div>}
-                        <div className="text-[11px] text-slate-400 mt-1 flex items-center gap-2 flex-wrap">
+                        <div className="text-xs text-slate-400 mt-1 flex items-center gap-2 flex-wrap">
                           <span>Owner: {owner?.name || 'Unassigned'}</span>
                           <span className={overdue ? 'text-rose-500 font-semibold' : ''}>
                             • Due {formatDateShort(del.dueDate, true)}
@@ -893,7 +893,7 @@ export function ProjectOverviewTab({
                           <button
                             type="button"
                             onClick={() => void onUpdateDeliverable(del.id, { status: 'in_review' })}
-                            className="px-2 py-1 rounded-lg border border-slate-200 dark:border-slate-700 hover:bg-white dark:hover:bg-slate-800 text-[11px] font-semibold"
+                            className="px-2 py-1 rounded-lg border border-slate-200 dark:border-slate-700 hover:bg-white dark:hover:bg-slate-800 text-xs font-semibold"
                           >
                             Submit Review
                           </button>
@@ -902,7 +902,7 @@ export function ProjectOverviewTab({
                           <button
                             type="button"
                             onClick={() => void onUpdateDeliverable(del.id, { status: 'approved' })}
-                            className="px-2 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-semibold"
+                            className="px-2 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold"
                           >
                             Approve
                           </button>
@@ -911,7 +911,7 @@ export function ProjectOverviewTab({
                           <button
                             type="button"
                             onClick={() => void onUpdateDeliverable(del.id, { status: 'rejected' })}
-                            className="px-2 py-1 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-[11px] font-semibold"
+                            className="px-2 py-1 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold"
                           >
                             Reject
                           </button>
@@ -1037,7 +1037,7 @@ export function ProjectOverviewTab({
               aria-label="Filter project activity"
               value={activityFilter}
               onChange={(e) => setActivityFilter(e.target.value)}
-              className="px-2 py-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-[11px]"
+              className="px-2 py-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs"
             >
               <option value="all">All Events</option>
               <option value="task">Tasks</option>
@@ -1058,7 +1058,7 @@ export function ProjectOverviewTab({
                 return (
                   <div key={entry.id} className="flex items-start gap-2.5 text-xs pb-2.5 border-b border-slate-100 dark:border-slate-800/70 last:border-0">
                     <span
-                      className={`w-6 h-6 rounded-full ${actor?.color || 'bg-slate-500'} text-white text-[10px] font-bold flex items-center justify-center shrink-0 mt-0.5`}
+                      className={`w-6 h-6 rounded-full ${actor?.color || 'bg-slate-500'} text-white text-xs font-bold flex items-center justify-center shrink-0 mt-0.5`}
                     >
                       {actor?.initials || '?'}
                     </span>
@@ -1068,7 +1068,7 @@ export function ProjectOverviewTab({
                         <span className="text-slate-500 dark:text-slate-400">{entry.action}</span>{' '}
                         <span className="font-medium">{entry.target}</span>
                       </div>
-                      <div className="text-[10px] text-slate-400 mt-0.5 flex items-center gap-1.5">
+                      <div className="text-xs text-slate-400 mt-0.5 flex items-center gap-1.5">
                         <span className="uppercase font-mono px-1.5 py-0.2 rounded bg-slate-100 dark:bg-slate-800">{entry.category}</span>
                         <span>{formatRelativeTime(entry.timestamp)}</span>
                       </div>

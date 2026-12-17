@@ -296,6 +296,7 @@ export interface Comment {
   /** ISO-8601 UTC timestamp */
   createdAt: string;
   editedAt?: string;
+  reactions?: Record<string, string[]>;
 }
 
 export interface Attachment {
@@ -624,6 +625,8 @@ export interface ToastItem {
   id: string;
   message: string;
   type: 'info' | 'success' | 'error';
+  actionLabel?: string;
+  onAction?: () => void;
 }
 
 export interface ConfirmDialogState {

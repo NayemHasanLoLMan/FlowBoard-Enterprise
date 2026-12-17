@@ -254,6 +254,12 @@ export class PostgresFlowBoardDB implements FlowBoardStore {
         updated_at TEXT NOT NULL
       );
 
+      CREATE TABLE IF NOT EXISTS rate_limits (
+        key TEXT PRIMARY KEY,
+        window_start BIGINT NOT NULL,
+        count INTEGER NOT NULL
+      );
+
       ALTER TABLE users ADD COLUMN IF NOT EXISTS is_super_admin BOOLEAN NOT NULL DEFAULT FALSE;
       ALTER TABLE users ADD COLUMN IF NOT EXISTS created_at TEXT NOT NULL DEFAULT '';
       ALTER TABLE users ADD COLUMN IF NOT EXISTS last_login_at TEXT;
@@ -455,6 +461,27 @@ export class PostgresFlowBoardDB implements FlowBoardStore {
       theme: row?.theme ?? 'dark',
       schemaVersion: row?.schema_version ?? SCHEMA_VERSION,
     };
+  }
+
+  public async listOrganizationIds(): Promise<string[]> {
+    await this.ensureReady();
+    const res = await this.pool.query<{ id: string }>('SELECT id FROM organizations ORDER BY created_at ASC');
+    return res.rows.map((r) => r.id);
+  }
+
+  public async consumeRateLimit(key: string, maxRequests: number, windowMs: number): Promise<boolean> {
+    await this.ensureReady();
+    const now = Date.now();
+    const res = await this.pool.query<{ count: number }>(
+      `INSERT INTO rate_limits (key, window_start, count)
+       VALUES ($1, $2, 1)
+       ON CONFLICT (key) DO UPDATE SET
+         window_start = CASE WHEN $2 - rate_limits.window_start >= $3 THEN $2 ELSE rate_limits.window_start END,
+         count = CASE WHEN $2 - rate_limits.window_start >= $3 THEN 1 ELSE rate_limits.count + 1 END
+       RETURNING count`,
+      [key, now, windowMs]
+    );
+    return Number(res.rows[0]?.count ?? 1) <= maxRequests;
   }
 
   public async setTheme(theme: ThemeMode, orgId = this.orgId): Promise<void> {

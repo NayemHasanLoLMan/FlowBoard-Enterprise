@@ -411,23 +411,23 @@ export function ProjectDocsTab({
                       <div className="min-w-0 flex-1 space-y-1">
                         <div className="flex items-center gap-2 flex-wrap">
                           <span className="font-semibold text-sm text-slate-900 dark:text-white truncate">{f.filename}</span>
-                          <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-indigo-50 dark:bg-indigo-500/15 text-indigo-600 dark:text-indigo-300 font-bold">
+                          <span className="text-xs font-mono px-1.5 py-0.5 rounded bg-indigo-50 dark:bg-indigo-500/15 text-indigo-600 dark:text-indigo-300 font-bold">
                             v{f.version}
                           </span>
-                          <span className={`text-[10px] font-semibold px-2 py-0.5 rounded-full uppercase ${DOC_STATUS_BADGE[status]}`}>
+                          <span className={`text-xs font-semibold px-2 py-0.5 rounded-full uppercase ${DOC_STATUS_BADGE[status]}`}>
                             {status.replace('_', ' ')}
                           </span>
-                          <span className="text-[10px] px-2 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300">
+                          <span className="text-xs px-2 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300">
                             {f.folder}
                           </span>
                           {linkedReq && (
-                            <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-emerald-50 dark:bg-emerald-500/15 text-emerald-700 dark:text-emerald-300">
+                            <span className="text-xs font-mono px-2 py-0.5 rounded bg-emerald-50 dark:bg-emerald-500/15 text-emerald-700 dark:text-emerald-300">
                               {linkedReq.key}
                             </span>
                           )}
                         </div>
                         {f.description && <div className="text-slate-500">{f.description}</div>}
-                        <div className="text-[11px] text-slate-400">
+                        <div className="text-xs text-slate-400">
                           {(f.size / 1024).toFixed(1)} KB • Uploaded by {uploader?.name || 'Unknown'} {formatRelativeTime(f.uploadedAt)}
                           {approver && f.approvedAt ? ` • ${status === 'approved' ? 'Approved' : 'Reviewed'} by ${approver.name}` : ''}
                         </div>
@@ -511,7 +511,7 @@ export function ProjectDocsTab({
                 <div className="flex items-center justify-between gap-2 pb-2 border-b border-slate-200 dark:border-slate-800">
                   <div className="min-w-0">
                     <div className="text-sm font-bold truncate">{previewFile.filename}</div>
-                    <div className="text-[11px] text-slate-400">
+                    <div className="text-xs text-slate-400">
                       v{previewFile.version} • {previewFile.folder} • {previewFile.mimeType}
                     </div>
                   </div>
@@ -605,11 +605,11 @@ export function ProjectDocsTab({
                   >
                     <div className="flex items-center justify-between gap-2">
                       <span className="text-xs font-semibold truncate">{d.title}</span>
-                      <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-500 shrink-0">
+                      <span className="text-xs font-mono px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-500 shrink-0">
                         {d.version}
                       </span>
                     </div>
-                    <div className="text-[11px] text-slate-400 mt-1">
+                    <div className="text-xs text-slate-400 mt-1">
                       {d.category} • {formatRelativeTime(d.updatedAt)}
                     </div>
                   </button>
@@ -676,7 +676,7 @@ export function ProjectDocsTab({
                   </div>
                   {splitPreview && (
                     <div className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-950/40 overflow-y-auto max-h-[340px]">
-                      <div className="text-[10px] font-medium text-slate-400 mb-2">Live Preview</div>
+                      <div className="text-xs font-medium text-slate-400 mb-2">Live Preview</div>
                       <SafeMarkdown content={draftContent} />
                     </div>
                   )}
@@ -707,10 +707,10 @@ export function ProjectDocsTab({
                 <div className="flex flex-wrap items-start justify-between gap-3 pb-4 mb-5 border-b border-slate-200 dark:border-slate-800">
                   <div>
                     <div className="flex items-center gap-2 mb-1">
-                      <span className="text-[11px] font-semibold px-2 py-0.5 rounded bg-indigo-50 dark:bg-indigo-500/15 text-indigo-600 dark:text-indigo-400">
+                      <span className="text-xs font-semibold px-2 py-0.5 rounded bg-indigo-50 dark:bg-indigo-500/15 text-indigo-600 dark:text-indigo-400">
                         {activeDoc.category}
                       </span>
-                      <span className="text-[11px] font-mono text-slate-400">{activeDoc.version}</span>
+                      <span className="text-xs font-mono text-slate-400">{activeDoc.version}</span>
                     </div>
                     <h2 className="text-lg font-bold">{activeDoc.title}</h2>
                     <div className="text-xs text-slate-400 mt-0.5">
@@ -771,13 +771,13 @@ export function ProjectDocsTab({
                                   void onRestoreVersion(activeDoc.id, ver.version);
                                   setShowHistory(false);
                                 }}
-                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-semibold"
+                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold"
                               >
                                 <RotateCcw className="w-3 h-3" /> Restore
                               </button>
                             )}
                           </div>
-                          <pre className="text-[11px] font-mono text-slate-500 whitespace-pre-wrap line-clamp-3">{ver.content}</pre>
+                          <pre className="text-xs font-mono text-slate-500 whitespace-pre-wrap line-clamp-3">{ver.content}</pre>
                         </div>
                       ))
                     )}

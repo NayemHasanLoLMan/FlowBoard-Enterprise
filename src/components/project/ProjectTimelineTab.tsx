@@ -219,7 +219,7 @@ export function ProjectTimelineTab({
         <div className="overflow-x-auto">
           <div className="min-w-[820px]">
             {/* Axis Row */}
-            <div className="grid grid-cols-12 border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/40 text-[11px] font-semibold text-slate-500">
+            <div className="grid grid-cols-12 border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/40 text-xs font-semibold text-slate-500">
               <div className="col-span-4 px-4 py-2.5 border-r border-slate-200 dark:border-slate-800">
                 Task / Milestone &amp; Dependencies
               </div>
@@ -227,7 +227,7 @@ export function ProjectTimelineTab({
                 {axisTicks.map((t, idx) => (
                   <span
                     key={idx}
-                    className="absolute top-2.5 text-[10px] -translate-x-1/2 whitespace-nowrap"
+                    className="absolute top-2.5 text-xs -translate-x-1/2 whitespace-nowrap"
                     style={{ left: `${t.pct}%` }}
                   >
                     {t.label}
@@ -248,7 +248,7 @@ export function ProjectTimelineTab({
                     <span className={`truncate ${m.completed ? 'line-through text-slate-400' : 'text-amber-700 dark:text-amber-300'}`}>
                       ◆ {m.title}
                     </span>
-                    <span className={`text-[10px] shrink-0 ${overdue ? 'text-rose-600' : 'text-slate-400'}`}>
+                    <span className={`text-xs shrink-0 ${overdue ? 'text-rose-600' : 'text-slate-400'}`}>
                       {formatDateShort(m.dueDate)}
                     </span>
                   </div>
@@ -289,7 +289,7 @@ export function ProjectTimelineTab({
                         {isCollapsed ? <ChevronRight className="w-3.5 h-3.5 text-slate-400" /> : <ChevronDown className="w-3.5 h-3.5 text-slate-400" />}
                         <span className="w-2.5 h-2.5 rounded shrink-0" style={{ backgroundColor: grp.color }} />
                         <span className="truncate">{grp.name}</span>
-                        <span className="text-[10px] font-mono text-slate-400 ml-auto">{grp.tasks.length}</span>
+                        <span className="text-xs font-mono text-slate-400 ml-auto">{grp.tasks.length}</span>
                       </button>
                       <div className="col-span-8 relative h-9 overflow-hidden">
                         {todayPct >= 0 && todayPct <= 100 && (
@@ -329,12 +329,12 @@ export function ProjectTimelineTab({
                                 <IssueTypeIcon type={t.issueType} className="w-3 h-3" />
                                 <span>{t.key}: {t.title}</span>
                                 {isCritical && (
-                                  <span className="text-[9px] font-bold px-1 py-0.2 rounded-md bg-rose-100 text-rose-700 dark:bg-rose-500/20 dark:text-rose-300 shrink-0">
+                                  <span className="text-xs font-bold px-1 py-0.2 rounded-md bg-rose-100 text-rose-700 dark:bg-rose-500/20 dark:text-rose-300 shrink-0">
                                     CPM
                                   </span>
                                 )}
                               </div>
-                              <div className="text-[10px] text-slate-400">
+                              <div className="text-xs text-slate-400">
                                 {formatDateShort(t.startDate)} → {formatDateShort(t.dueDate)}
                                 {t.blockedBy.length > 0 && ` • Dep: ${t.blockedBy.join(', ')}`}
                                 {!isCritical && slack > 0 && ` • Slack ${slack}d`}
@@ -348,7 +348,7 @@ export function ProjectTimelineTab({
                                   onClick={() => shiftTask(t, -1)}
                                   aria-label={`Shift ${t.key} earlier by 1 day`}
                                   title="Shift -1d"
-                                  className="px-1.5 py-0.5 text-[10px] rounded-md border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800"
+                                  className="px-1.5 py-0.5 text-xs rounded-md border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800"
                                 >
                                   ←
                                 </button>
@@ -357,7 +357,7 @@ export function ProjectTimelineTab({
                                   onClick={() => shiftTask(t, 1)}
                                   aria-label={`Shift ${t.key} later by 1 day`}
                                   title="Shift +1d"
-                                  className="px-1.5 py-0.5 text-[10px] rounded-md border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800"
+                                  className="px-1.5 py-0.5 text-xs rounded-md border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800"
                                 >
                                   →
                                 </button>
@@ -366,7 +366,7 @@ export function ProjectTimelineTab({
                                   onClick={() => resizeTask(t, 1)}
                                   aria-label={`Extend ${t.key} duration by 1 day`}
                                   title="Extend +1d"
-                                  className="px-1.5 py-0.5 text-[10px] rounded-md border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800"
+                                  className="px-1.5 py-0.5 text-xs rounded-md border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800"
                                 >
                                   +1d
                                 </button>
@@ -382,7 +382,7 @@ export function ProjectTimelineTab({
                               <button
                                 type="button"
                                 onClick={() => onOpenTask(t.id)}
-                                className={`absolute top-2.5 h-7 rounded-md px-2 flex items-center justify-between text-[11px] font-semibold text-white shadow-xs hover:brightness-110 transition-colors overflow-hidden ${
+                                className={`absolute top-2.5 h-7 rounded-md px-2 flex items-center justify-between text-xs font-semibold text-white shadow-xs hover:brightness-110 transition-colors overflow-hidden ${
                                   isCritical ? 'ring-2 ring-rose-400' : ''
                                 }`}
                                 style={{
@@ -392,10 +392,10 @@ export function ProjectTimelineTab({
                                 }}
                               >
                                 <span className="truncate">{t.key}</span>
-                                <span className="text-[10px] opacity-90 shrink-0 ml-1">{assignee?.initials || '?'}</span>
+                                <span className="text-xs opacity-90 shrink-0 ml-1">{assignee?.initials || '?'}</span>
                               </button>
                             ) : (
-                              <span className="absolute inset-0 flex items-center justify-center text-[10px] text-slate-400 italic">
+                              <span className="absolute inset-0 flex items-center justify-center text-xs text-slate-400 italic">
                                 Outside current date window ({formatDateShort(t.startDate)} – {formatDateShort(t.dueDate)})
                               </span>
                             )}

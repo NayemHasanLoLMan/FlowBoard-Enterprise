@@ -106,7 +106,11 @@ interface WorkspaceContextValue {
   focusedEntityId: string | null;
   setFocusedEntityId: React.Dispatch<React.SetStateAction<string | null>>;
   toasts: ToastItem[];
-  addToast: (message: string, type?: ToastItem['type']) => void;
+  addToast: (
+    message: string,
+    type?: ToastItem['type'],
+    action?: { label: string; onClick: () => void }
+  ) => void;
   dismissToast: (id: string) => void;
   confirmDialog: ConfirmDialogState | null;
   setConfirmDialog: React.Dispatch<React.SetStateAction<ConfirmDialogState | null>>;
@@ -136,7 +140,9 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
   const [wsConnected, setWsConnected] = useState(false);
   const [allowDemoLogin, setAllowDemoLogin] = useState(false);
   const [allowPublicRegistration, setAllowPublicRegistration] = useState(false);
+  const [wsEnabled, setWsEnabled] = useState(false);
   const [demoUsers, setDemoUsers] = useState<DemoUserPreview[]>([]);
+  const seenNotifIdsRef = useRef<Set<string>>(new Set());
 
   const [navMode, setNavMode] = useState<NavMode>(initialRoute.navMode);
   const [activeProjectId, setActiveProjectId] = useState<string>(initialRoute.projectId || 'p1');
@@ -156,15 +162,21 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
     setToasts((prev) => prev.filter((t) => t.id !== id));
   }, []);
 
-  const addToast = useCallback((message: string, type: ToastItem['type'] = 'info') => {
-    const id = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
-    setToasts((prev) => [...prev.slice(-4), { id, message, type }]);
-    const timer = setTimeout(() => {
-      toastTimersRef.current.delete(id);
-      setToasts((prev) => prev.filter((t) => t.id !== id));
-    }, 4000);
-    toastTimersRef.current.set(id, timer);
-  }, []);
+  const addToast = useCallback(
+    (message: string, type: ToastItem['type'] = 'info', action?: { label: string; onClick: () => void }) => {
+      const id = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+      setToasts((prev) => [
+        ...prev.slice(-4),
+        { id, message, type, actionLabel: action?.label, onAction: action?.onClick },
+      ]);
+      const timer = setTimeout(() => {
+        toastTimersRef.current.delete(id);
+        setToasts((prev) => prev.filter((t) => t.id !== id));
+      }, action ? 6500 : 4000);
+      toastTimersRef.current.set(id, timer);
+    },
+    []
+  );
 
   useEffect(() => {
     const timers = toastTimersRef.current;
@@ -179,7 +191,28 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
     setData({ ...ws, theme: getStoredTheme() });
     setCurrentUser((prev) => {
       if (!prev) return null;
-      return ws.users.find((u) => u.id === prev.id) ?? prev;
+      const nextUser = ws.users.find((u) => u.id === prev.id) ?? prev;
+      if (
+        nextUser.notificationPrefs?.browserPush &&
+        typeof window !== 'undefined' &&
+        'Notification' in window &&
+        Notification.permission === 'granted'
+      ) {
+        const seen = seenNotifIdsRef.current;
+        if (seen.size > 0) {
+          for (const n of ws.notifications) {
+            if (!n.read && !seen.has(n.id)) {
+              try {
+                new Notification(n.title, { body: n.body });
+              } catch {
+                // ignore browser notification errors
+              }
+            }
+          }
+        }
+        for (const n of ws.notifications) seen.add(n.id);
+      }
+      return nextUser;
     });
   }, []);
 
@@ -201,11 +234,13 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
         if (configRes.status === 'fulfilled') {
           setAllowDemoLogin(configRes.value.allowDemoLogin);
           setAllowPublicRegistration(Boolean(configRes.value.allowPublicRegistration));
+          setWsEnabled(Boolean(configRes.value.wsEnabled));
           setDemoUsers(configRes.value.demoUsers);
         }
         if (meRes.status === 'fulfilled') {
           setCurrentUser(meRes.value.user);
           syncProjectRevisions(meRes.value.workspace);
+          seenNotifIdsRef.current = new Set(meRes.value.workspace.notifications.map((n) => n.id));
           setData({ ...meRes.value.workspace, theme: getStoredTheme() });
         }
       } finally {
@@ -233,14 +268,30 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
     let pollTimer: ReturnType<typeof setInterval> | null = null;
     let consecutiveFailures = 0;
 
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        void refreshWorkspace();
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+
     const startQuietPolling = () => {
       if (pollTimer || closed) return;
       pollTimer = setInterval(() => {
         if (document.visibilityState === 'visible') {
           void refreshWorkspace();
         }
-      }, 30_000);
+      }, 15_000);
     };
+
+    if (!wsEnabled) {
+      startQuietPolling();
+      return () => {
+        closed = true;
+        document.removeEventListener('visibilitychange', onVisibility);
+        if (pollTimer) clearInterval(pollTimer);
+      };
+    }
 
     const connect = () => {
       if (closed) return;
@@ -286,11 +337,12 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
     connect();
     return () => {
       closed = true;
+      document.removeEventListener('visibilitychange', onVisibility);
       if (retryTimer) clearTimeout(retryTimer);
       if (pollTimer) clearInterval(pollTimer);
       if (ws) ws.close();
     };
-  }, [currentUserId, refreshWorkspace]);
+  }, [currentUserId, wsEnabled, refreshWorkspace]);
 
   const perms = useMemo(() => getPermissions(currentUser?.role ?? 'viewer'), [currentUser?.role]);
 

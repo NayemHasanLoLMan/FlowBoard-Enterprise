@@ -35,7 +35,7 @@ export function MobileBottomNav({
       <button
         type="button"
         onClick={onSelectToday}
-        className={`flex flex-col items-center justify-center gap-0.5 min-w-[56px] py-1 rounded-lg text-[11px] font-medium transition-colors active:scale-95 ${
+        className={`flex flex-col items-center justify-center gap-0.5 min-w-[56px] py-1 rounded-lg text-xs font-medium transition-colors active:scale-95 ${
           navMode === 'today' ? 'text-indigo-600 dark:text-indigo-400' : 'text-slate-500 dark:text-slate-400'
         }`}
       >
@@ -47,7 +47,7 @@ export function MobileBottomNav({
         type="button"
         onClick={onSelectBoard}
         disabled={!hasActiveProject}
-        className={`flex flex-col items-center justify-center gap-0.5 min-w-[56px] py-1 rounded-lg text-[11px] font-medium transition-colors active:scale-95 disabled:opacity-40 ${
+        className={`flex flex-col items-center justify-center gap-0.5 min-w-[56px] py-1 rounded-lg text-xs font-medium transition-colors active:scale-95 disabled:opacity-40 ${
           navMode === 'project' ? 'text-indigo-600 dark:text-indigo-400' : 'text-slate-500 dark:text-slate-400'
         }`}
       >
@@ -69,7 +69,7 @@ export function MobileBottomNav({
       <button
         type="button"
         onClick={onSelectCalendar}
-        className={`flex flex-col items-center justify-center gap-0.5 min-w-[56px] py-1 rounded-lg text-[11px] font-medium transition-colors active:scale-95 ${
+        className={`flex flex-col items-center justify-center gap-0.5 min-w-[56px] py-1 rounded-lg text-xs font-medium transition-colors active:scale-95 ${
           navMode === 'calendar' ? 'text-indigo-600 dark:text-indigo-400' : 'text-slate-500 dark:text-slate-400'
         }`}
       >
@@ -80,7 +80,7 @@ export function MobileBottomNav({
       <button
         type="button"
         onClick={onOpenMenu}
-        className="flex flex-col items-center justify-center gap-0.5 min-w-[56px] py-1 rounded-lg text-[11px] font-medium text-slate-500 dark:text-slate-400 transition-colors active:scale-95"
+        className="flex flex-col items-center justify-center gap-0.5 min-w-[56px] py-1 rounded-lg text-xs font-medium text-slate-500 dark:text-slate-400 transition-colors active:scale-95"
       >
         <Menu className="w-4 h-4" strokeWidth={1.6} aria-hidden="true" />
         <span>More</span>

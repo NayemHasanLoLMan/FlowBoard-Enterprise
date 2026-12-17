@@ -143,7 +143,7 @@ export function ProjectAutomationsTab({
                 </div>
               </div>
 
-              <div className="flex items-center justify-between text-[11px] text-slate-400 pt-2 border-t border-slate-100 dark:border-slate-800">
+              <div className="flex items-center justify-between text-xs text-slate-400 pt-2 border-t border-slate-100 dark:border-slate-800">
                 <span>{a.enabled ? 'Active' : 'Paused'}</span>
                 <span>
                   Executed <strong className="text-slate-700 dark:text-slate-200">{a.runs}</strong> times
@@ -174,7 +174,7 @@ export function ProjectAutomationsTab({
                   <span className="font-semibold">{log.ruleName}</span>
                   <span className="text-slate-500 ml-2">{log.summary}</span>
                 </div>
-                <span className="text-[11px] text-slate-400">{formatRelativeTime(log.ranAt)}</span>
+                <span className="text-xs text-slate-400">{formatRelativeTime(log.ranAt)}</span>
               </div>
             ))}
           </div>

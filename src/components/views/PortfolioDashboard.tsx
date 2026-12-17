@@ -220,7 +220,7 @@ export function PortfolioDashboard({
                       <div className="h-full rounded-full bg-indigo-600 fb-progress-fill" style={{ width: `${pct}%` }} />
                     </div>
                   </div>
-                  <div className="mt-4 pt-3 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between font-mono text-[11px] tabular-nums text-slate-400">
+                  <div className="mt-4 pt-3 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between font-mono text-xs tabular-nums text-slate-400">
                     <span>{p.tasks.length} tasks • {p.milestones.length} milestones</span>
                     {perms.canViewBudget ? (
                       <span className={fin.burnRate >= 85 ? 'text-amber-600 font-medium' : ''}>
@@ -251,13 +251,13 @@ export function PortfolioDashboard({
               <div key={user.id} className="space-y-1.5">
                 <div className="flex items-center justify-between text-xs">
                   <div className="flex items-center gap-2 min-w-0">
-                    <span className={`w-6 h-6 rounded-full ${user.color} text-white text-[10px] font-medium flex items-center justify-center shrink-0`}>
+                    <span className={`w-6 h-6 rounded-full ${user.color} text-white text-xs font-medium flex items-center justify-center shrink-0`}>
                       {user.initials}
                     </span>
                     <span className="font-medium text-slate-900 dark:text-slate-100 truncate">{user.name}</span>
                     <span className="text-slate-400 truncate hidden sm:inline">• {user.title}</span>
                   </div>
-                  <span className={`font-mono text-[11px] tabular-nums shrink-0 ${pct > 100 ? 'text-rose-500' : 'text-slate-500 dark:text-slate-400'}`}>
+                  <span className={`font-mono text-xs tabular-nums shrink-0 ${pct > 100 ? 'text-rose-500' : 'text-slate-500 dark:text-slate-400'}`}>
                     {logged}h / {cap}h ({pct}%) • {openTasks} open
                   </span>
                 </div>
@@ -326,7 +326,7 @@ export function PortfolioDashboard({
                 return (
                   <div key={a.id} className="flex items-start gap-3 text-xs pb-2.5 border-b border-slate-100 dark:border-slate-800 last:border-0">
                     <span
-                      className={`w-6 h-6 rounded-full ${actor?.color || 'bg-slate-500'} text-white text-[10px] font-medium flex items-center justify-center shrink-0 mt-0.5`}
+                      className={`w-6 h-6 rounded-full ${actor?.color || 'bg-slate-500'} text-white text-xs font-medium flex items-center justify-center shrink-0 mt-0.5`}
                     >
                       {actor?.initials || '??'}
                     </span>
@@ -336,7 +336,7 @@ export function PortfolioDashboard({
                         {a.action}{' '}
                         <span className="font-medium text-indigo-600 dark:text-indigo-400">{a.target}</span>
                       </p>
-                      <div className="font-mono text-[11px] text-slate-400 mt-0.5 flex items-center gap-2">
+                      <div className="font-mono text-xs text-slate-400 mt-0.5 flex items-center gap-2">
                         <span>{a.project}</span>
                         <span>•</span>
                         <span title={a.timestamp}>{formatRelativeTime(a.timestamp)}</span>

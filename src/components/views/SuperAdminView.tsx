@@ -285,7 +285,7 @@ export function SuperAdminView({ currentUserId, onToast, onConfirm }: SuperAdmin
           <div className="mt-2 font-display text-3xl font-normal tabular-nums text-slate-900 dark:text-white">
             {metrics.totalUsers}
           </div>
-          <div className="mt-2 flex items-center gap-2 text-[11px] font-mono text-slate-500 dark:text-slate-400">
+          <div className="mt-2 flex items-center gap-2 text-xs font-mono text-slate-500 dark:text-slate-400">
             <span className="text-emerald-600 dark:text-emerald-400">{metrics.activeUsers} active</span>
             <span>•</span>
             <span>{metrics.invitedUsers} invited</span>
@@ -306,7 +306,7 @@ export function SuperAdminView({ currentUserId, onToast, onConfirm }: SuperAdmin
           <div className="mt-2 font-display text-3xl font-normal tabular-nums text-slate-900 dark:text-white">
             {metrics.totalOrganizations}
           </div>
-          <div className="mt-2 text-[11px] font-mono text-slate-500 dark:text-slate-400">
+          <div className="mt-2 text-xs font-mono text-slate-500 dark:text-slate-400">
             {metrics.totalProjects} projects • {metrics.totalTasks} tasks • +{metrics.signupsLast7d} (7d)
           </div>
         </div>
@@ -319,7 +319,7 @@ export function SuperAdminView({ currentUserId, onToast, onConfirm }: SuperAdmin
           <div className="mt-2 font-display text-3xl font-normal tabular-nums text-slate-900 dark:text-white">
             {metrics.activeSessions}
           </div>
-          <div className="mt-2 text-[11px] font-mono text-slate-500 dark:text-slate-400">
+          <div className="mt-2 text-xs font-mono text-slate-500 dark:text-slate-400">
             {metrics.activeLogins24h} active in last 24h
           </div>
         </div>
@@ -332,7 +332,7 @@ export function SuperAdminView({ currentUserId, onToast, onConfirm }: SuperAdmin
           <div className="mt-2 font-display text-3xl font-normal tabular-nums text-slate-900 dark:text-white">
             {formatBytes(metrics.totalStorageBytes)}
           </div>
-          <div className="mt-2 flex items-center gap-2 text-[11px] font-mono text-slate-500 dark:text-slate-400">
+          <div className="mt-2 flex items-center gap-2 text-xs font-mono text-slate-500 dark:text-slate-400">
             <span className="inline-flex items-center gap-1">
               <Database className="w-3 h-3" />
               {settings.storageEngine === 'postgres' ? 'Neon Postgres' : 'SQLite'}
@@ -376,7 +376,7 @@ export function SuperAdminView({ currentUserId, onToast, onConfirm }: SuperAdmin
             <div className="font-semibold text-amber-900 dark:text-amber-200">
               Password reset link generated for {issuedReset.email} (valid 72h, active sessions revoked)
             </div>
-            <code className="block font-mono text-[11px] break-all text-amber-800 dark:text-amber-300">
+            <code className="block font-mono text-xs break-all text-amber-800 dark:text-amber-300">
               {resetLink}
             </code>
           </div>
@@ -468,18 +468,18 @@ export function SuperAdminView({ currentUserId, onToast, onConfirm }: SuperAdmin
                             <div className="font-medium text-slate-900 dark:text-white flex items-center gap-1.5">
                               <span className="truncate">{u.name}</span>
                               {u.isSuperAdmin && (
-                                <span className="inline-flex items-center gap-1 text-[10px] font-mono px-1.5 py-0.5 rounded-md bg-amber-500/15 text-amber-600 dark:text-amber-300 border border-amber-500/25">
+                                <span className="inline-flex items-center gap-1 text-xs font-mono px-1.5 py-0.5 rounded-md bg-amber-500/15 text-amber-600 dark:text-amber-300 border border-amber-500/25">
                                   <Crown className="w-2.5 h-2.5" /> Super Admin
                                 </span>
                               )}
                             </div>
-                            <div className="text-[11px] text-slate-400 truncate">{u.email}</div>
+                            <div className="text-xs text-slate-400 truncate">{u.email}</div>
                           </div>
                         </div>
                       </td>
                       <td className="py-3.5 px-3">
                         <div className="font-medium text-slate-700 dark:text-slate-200">{u.orgName}</div>
-                        <div className="font-mono text-[10px] text-slate-400">{u.orgId}</div>
+                        <div className="font-mono text-xs text-slate-400">{u.orgId}</div>
                       </td>
                       <td className="py-3.5 px-3">
                         <select
@@ -496,7 +496,7 @@ export function SuperAdminView({ currentUserId, onToast, onConfirm }: SuperAdmin
                       </td>
                       <td className="py-3.5 px-3">
                         <span
-                          className={`inline-flex items-center px-2 py-0.5 rounded-md text-[11px] font-medium capitalize ${
+                          className={`inline-flex items-center px-2 py-0.5 rounded-md text-xs font-medium capitalize ${
                             u.status === 'active'
                               ? 'bg-emerald-500/12 text-emerald-600 dark:text-emerald-400'
                               : u.status === 'invited'
@@ -599,10 +599,10 @@ export function SuperAdminView({ currentUserId, onToast, onConfirm }: SuperAdmin
                   <div className="flex items-start justify-between gap-2">
                     <div className="min-w-0">
                       <h3 className="text-sm font-semibold text-slate-900 dark:text-white truncate">{org.name}</h3>
-                      <div className="font-mono text-[11px] text-slate-400 truncate">{org.id}</div>
+                      <div className="font-mono text-xs text-slate-400 truncate">{org.id}</div>
                     </div>
                     {isPrimary && (
-                      <span className="text-[10px] font-mono px-2 py-0.5 rounded-md bg-indigo-500/12 text-indigo-600 dark:text-indigo-300 border border-indigo-500/20 shrink-0">
+                      <span className="text-xs font-mono px-2 py-0.5 rounded-md bg-indigo-500/12 text-indigo-600 dark:text-indigo-300 border border-indigo-500/20 shrink-0">
                         Primary
                       </span>
                     )}
@@ -616,19 +616,19 @@ export function SuperAdminView({ currentUserId, onToast, onConfirm }: SuperAdmin
                 <div className="grid grid-cols-3 gap-2 pt-3 border-t border-slate-200/70 dark:border-white/8 text-center">
                   <div>
                     <div className="text-base font-semibold tabular-nums text-slate-900 dark:text-white">{org.memberCount}</div>
-                    <div className="text-[11px] text-slate-400">Members</div>
+                    <div className="text-xs text-slate-400">Members</div>
                   </div>
                   <div>
                     <div className="text-base font-semibold tabular-nums text-slate-900 dark:text-white">{org.projectCount}</div>
-                    <div className="text-[11px] text-slate-400">Projects</div>
+                    <div className="text-xs text-slate-400">Projects</div>
                   </div>
                   <div>
                     <div className="text-base font-semibold tabular-nums text-slate-900 dark:text-white">{org.taskCount}</div>
-                    <div className="text-[11px] text-slate-400">Tasks</div>
+                    <div className="text-xs text-slate-400">Tasks</div>
                   </div>
                 </div>
 
-                <div className="flex items-center justify-between pt-3 border-t border-slate-200/70 dark:border-white/8 text-[11px] text-slate-400">
+                <div className="flex items-center justify-between pt-3 border-t border-slate-200/70 dark:border-white/8 text-xs text-slate-400">
                   <span>
                     {formatBytes(org.storageBytes)} • Created {formatDateShort(org.createdAt)}
                   </span>
@@ -660,7 +660,7 @@ export function SuperAdminView({ currentUserId, onToast, onConfirm }: SuperAdmin
                 <span className="font-medium text-slate-800 dark:text-slate-200">{row.target}</span>
                 {row.details && <span className="text-slate-400 ml-2">({row.details})</span>}
               </div>
-              <div className="flex items-center gap-2 shrink-0 text-[11px] font-mono text-slate-400">
+              <div className="flex items-center gap-2 shrink-0 text-xs font-mono text-slate-400">
                 <span className="px-2 py-0.5 rounded bg-slate-100 dark:bg-white/6 text-slate-600 dark:text-slate-300">
                   {row.orgName}
                 </span>

@@ -138,16 +138,16 @@ export function ProjectIssuesTab({
                 <div key={i.id} className="p-4 flex flex-col sm:flex-row sm:items-start justify-between gap-3">
                   <div className="space-y-1.5 min-w-0 flex-1">
                     <div className="flex items-center gap-2 flex-wrap">
-                      <span className="text-[11px] font-mono text-slate-400">{i.key}</span>
-                      <span className={`text-[10px] font-semibold px-2 py-0.5 rounded-full border ${TYPE_BADGE[i.type]}`}>
+                      <span className="text-xs font-mono text-slate-400">{i.key}</span>
+                      <span className={`text-xs font-semibold px-2 py-0.5 rounded-full border ${TYPE_BADGE[i.type]}`}>
                         {i.type}
                       </span>
-                      <span className={`text-[10px] font-bold uppercase px-2 py-0.5 rounded ${SEV_BADGE[i.severity]}`}>
+                      <span className={`text-xs font-bold uppercase px-2 py-0.5 rounded ${SEV_BADGE[i.severity]}`}>
                         {i.severity}
                       </span>
                       <span
                         title={`Likelihood ${i.likelihood}/5 × Impact ${i.impact}/5`}
-                        className={`inline-flex items-center gap-1 text-[10px] font-mono font-bold px-2 py-0.5 rounded ${
+                        className={`inline-flex items-center gap-1 text-xs font-mono font-bold px-2 py-0.5 rounded ${
                           riskScore >= 15
                             ? 'bg-rose-100 text-rose-700 dark:bg-rose-500/20 dark:text-rose-300'
                             : riskScore >= 9
@@ -162,7 +162,7 @@ export function ProjectIssuesTab({
                         <button
                           type="button"
                           onClick={() => onOpenTaskByKey(i.linkedTaskKey)}
-                          className="text-[11px] font-mono text-indigo-600 dark:text-indigo-400 hover:underline"
+                          className="text-xs font-mono text-indigo-600 dark:text-indigo-400 hover:underline"
                         >
                           #{i.linkedTaskKey}
                         </button>
@@ -175,7 +175,7 @@ export function ProjectIssuesTab({
                       </div>
                     )}
                     {i.notes && <div className="text-xs text-slate-500">{i.notes}</div>}
-                    <div className="text-[11px] text-slate-400">
+                    <div className="text-xs text-slate-400">
                       Logged {formatRelativeTime(i.createdAt)} • Owner: {owner?.name || 'Unassigned'}
                     </div>
                   </div>

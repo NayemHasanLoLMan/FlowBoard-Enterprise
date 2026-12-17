@@ -153,7 +153,7 @@ export function ProjectRequirementsTab({
         >
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <div className="sm:col-span-2">
-              <label className="block text-[11px] font-semibold text-slate-500 mb-1">Requirement Title</label>
+              <label className="block text-xs font-semibold text-slate-500 mb-1">Requirement Title</label>
               <input
                 required
                 value={title}
@@ -163,7 +163,7 @@ export function ProjectRequirementsTab({
               />
             </div>
             <div>
-              <label className="block text-[11px] font-semibold text-slate-500 mb-1">Type</label>
+              <label className="block text-xs font-semibold text-slate-500 mb-1">Type</label>
               <select
                 value={type}
                 onChange={(e) => setType(e.target.value as RequirementType)}
@@ -177,7 +177,7 @@ export function ProjectRequirementsTab({
           </div>
 
           <div>
-            <label className="block text-[11px] font-semibold text-slate-500 mb-1">Specification Statement</label>
+            <label className="block text-xs font-semibold text-slate-500 mb-1">Specification Statement</label>
             <textarea
               required
               rows={2}
@@ -190,7 +190,7 @@ export function ProjectRequirementsTab({
 
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <div>
-              <label className="block text-[11px] font-semibold text-slate-500 mb-1">Priority</label>
+              <label className="block text-xs font-semibold text-slate-500 mb-1">Priority</label>
               <select
                 value={priority}
                 onChange={(e) => setPriority(e.target.value as PriorityId)}
@@ -203,7 +203,7 @@ export function ProjectRequirementsTab({
               </select>
             </div>
             <div>
-              <label className="block text-[11px] font-semibold text-slate-500 mb-1">Target Sprint</label>
+              <label className="block text-xs font-semibold text-slate-500 mb-1">Target Sprint</label>
               <select
                 value={sprintId}
                 onChange={(e) => setSprintId(e.target.value)}
@@ -214,7 +214,7 @@ export function ProjectRequirementsTab({
               </select>
             </div>
             <div>
-              <label className="block text-[11px] font-semibold text-slate-500 mb-1">Epic</label>
+              <label className="block text-xs font-semibold text-slate-500 mb-1">Epic</label>
               <select
                 value={epicId}
                 onChange={(e) => setEpicId(e.target.value)}
@@ -227,7 +227,7 @@ export function ProjectRequirementsTab({
           </div>
 
           <div>
-            <label className="block text-[11px] font-semibold text-slate-500 mb-1">Acceptance Criteria (one per line)</label>
+            <label className="block text-xs font-semibold text-slate-500 mb-1">Acceptance Criteria (one per line)</label>
             <textarea
               rows={3}
               value={criteriaText}
@@ -324,19 +324,19 @@ export function ProjectRequirementsTab({
                       <span className="text-xs font-mono font-bold px-2 py-0.5 rounded bg-indigo-50 dark:bg-indigo-500/15 text-indigo-700 dark:text-indigo-300">
                         {req.key}
                       </span>
-                      <span className="text-[10px] font-semibold px-2 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300">
+                      <span className="text-xs font-semibold px-2 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300">
                         {TYPE_LABEL[req.type]}
                       </span>
-                      <span className={`text-[10px] font-semibold px-2 py-0.5 rounded border ${PRIORITY_META[req.priority].badge}`}>
+                      <span className={`text-xs font-semibold px-2 py-0.5 rounded border ${PRIORITY_META[req.priority].badge}`}>
                         {PRIORITY_META[req.priority].label}
                       </span>
-                      <span className={`text-[10px] font-bold uppercase px-2 py-0.5 rounded ${STATUS_BADGE[req.status]}`}>
+                      <span className={`text-xs font-bold uppercase px-2 py-0.5 rounded ${STATUS_BADGE[req.status]}`}>
                         {req.status.replace('_', ' ')}
                       </span>
                     </div>
                     <h3 className="text-sm font-bold text-slate-900 dark:text-white">{req.title}</h3>
                     <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">{req.statement}</p>
-                    <div className="text-[11px] text-slate-400">
+                    <div className="text-xs text-slate-400">
                       Owner: {owner?.name || 'Unknown'} • Updated {formatRelativeTime(req.updatedAt)}
                       {approver && ` • Approved by ${approver.name}`}
                     </div>
@@ -442,9 +442,9 @@ export function ProjectRequirementsTab({
 
                 {/* Traceability Links (Tasks + Files) */}
                 <div className="flex flex-wrap items-center gap-2 text-xs pt-1">
-                  <span className="text-[11px] font-semibold text-slate-400">Traceability:</span>
+                  <span className="text-xs font-semibold text-slate-400">Traceability:</span>
                   {linkedTasks.length === 0 ? (
-                    <span className="text-[11px] text-slate-400 italic">No linked tasks yet</span>
+                    <span className="text-xs text-slate-400 italic">No linked tasks yet</span>
                   ) : (
                     linkedTasks.map((t) => {
                       const done = isDoneColumnId(project, t.columnId);
@@ -453,7 +453,7 @@ export function ProjectRequirementsTab({
                           key={t.id}
                           type="button"
                           onClick={() => onOpenTask(t.id)}
-                          className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md font-mono text-[11px] border ${
+                          className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md font-mono text-xs border ${
                             done
                               ? 'bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-500/15 dark:text-emerald-300 dark:border-emerald-500/30'
                               : 'bg-indigo-50 text-indigo-700 border-indigo-200 dark:bg-indigo-500/15 dark:text-indigo-300 dark:border-indigo-500/30'
@@ -471,7 +471,7 @@ export function ProjectRequirementsTab({
                       href={f.url}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:text-indigo-600"
+                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-xs bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:text-indigo-600"
                     >
                       <Paperclip className="w-3 h-3" />
                       {f.filename} (v{f.version})

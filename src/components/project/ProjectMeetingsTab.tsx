@@ -225,7 +225,7 @@ export function ProjectMeetingsTab({
               className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
             />
             <div>
-              <div className="text-[11px] font-semibold text-slate-500 mb-1">Select Attendees</div>
+              <div className="text-xs font-semibold text-slate-500 mb-1">Select Attendees</div>
               <div className="flex flex-wrap gap-1.5">
                 {users.map((u) => {
                   const active = selectedAttendees.includes(u.id);
@@ -234,7 +234,7 @@ export function ProjectMeetingsTab({
                       key={u.id}
                       type="button"
                       onClick={() => toggleAttendee(u.id)}
-                      className={`px-2 py-0.5 rounded-md text-[11px] border ${
+                      className={`px-2 py-0.5 rounded-md text-xs border ${
                         active
                           ? 'bg-indigo-600 text-white border-indigo-600'
                           : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300'
@@ -282,7 +282,7 @@ export function ProjectMeetingsTab({
               <div className="flex items-center justify-between gap-2">
                 <span className="text-xs font-semibold truncate">{m.title}</span>
                 <span
-                  className={`text-[10px] font-semibold px-1.5 py-0.5 rounded shrink-0 ${
+                  className={`text-xs font-semibold px-1.5 py-0.5 rounded shrink-0 ${
                     m.audioUrl
                       ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-500/20 dark:text-emerald-300'
                       : m.status === 'Upcoming'
@@ -293,7 +293,7 @@ export function ProjectMeetingsTab({
                   {m.audioUrl ? 'Media Ready' : m.status}
                 </span>
               </div>
-              <div className="text-[11px] text-slate-400 mt-1">
+              <div className="text-xs text-slate-400 mt-1">
                 {formatDateShort(m.date, true)} • {m.startTime || '14:00'} {m.timezone || 'UTC'} ({m.duration})
               </div>
             </button>
@@ -359,7 +359,7 @@ export function ProjectMeetingsTab({
                     <button
                       type="button"
                       onClick={handleSpeedChange}
-                      className="px-2 py-0.5 rounded bg-white/10 hover:bg-white/20 font-mono text-[11px]"
+                      className="px-2 py-0.5 rounded bg-white/10 hover:bg-white/20 font-mono text-xs"
                     >
                       Speed: {playbackRate}x
                     </button>
@@ -390,7 +390,7 @@ export function ProjectMeetingsTab({
                           key={`${ch.time}-${ch.label}`}
                           type="button"
                           onClick={() => seekChapter(ch.seconds)}
-                          className="text-[11px] px-2.5 py-1 rounded-lg bg-white/10 hover:bg-indigo-500/40"
+                          className="text-xs px-2.5 py-1 rounded-lg bg-white/10 hover:bg-indigo-500/40"
                         >
                           <span className="font-mono text-indigo-300 mr-1.5">{ch.time}</span>
                           {ch.label}
@@ -446,12 +446,12 @@ export function ProjectMeetingsTab({
                         <div className="font-medium flex items-center gap-2 flex-wrap">
                           <span>{ai.text}</span>
                           {linkedReq && (
-                            <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-indigo-50 dark:bg-indigo-500/15 text-indigo-600 dark:text-indigo-300">
+                            <span className="text-xs font-mono px-1.5 py-0.5 rounded bg-indigo-50 dark:bg-indigo-500/15 text-indigo-600 dark:text-indigo-300">
                               {linkedReq.key}
                             </span>
                           )}
                         </div>
-                        <div className="text-[11px] text-slate-400 mt-0.5">Owner: {owner?.name || 'Unassigned'}</div>
+                        <div className="text-xs text-slate-400 mt-0.5">Owner: {owner?.name || 'Unassigned'}</div>
                       </div>
                       {ai.converted ? (
                         ai.convertedTaskId ? (

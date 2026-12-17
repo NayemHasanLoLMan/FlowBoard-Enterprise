@@ -32,6 +32,18 @@ export function ToastStack({ toasts, onDismiss }: ToastStackProps) {
               <Info className="w-4 h-4 shrink-0" aria-hidden="true" />
             )}
             <span className="flex-1">{t.message}</span>
+            {t.actionLabel && t.onAction && (
+              <button
+                type="button"
+                onClick={() => {
+                  t.onAction?.();
+                  onDismiss?.(t.id);
+                }}
+                className="px-2.5 py-1 rounded-lg bg-white/15 hover:bg-white/25 text-white font-semibold text-xs shrink-0 transition-colors"
+              >
+                {t.actionLabel}
+              </button>
+            )}
             {onDismiss && (
               <button
                 type="button"

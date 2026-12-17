@@ -1,51 +1,48 @@
-# FlowBoard Design & Motion System ("Obsidian Precision")
+# FlowBoard Enterprise — Design System (Warm Drafting Studio)
 
-FlowBoard uses the **Obsidian Precision** design system — a dark-first, commercial-grade workspace inspired by Linear, Plane, and Height that keeps all 14 enterprise delivery modules calm, fast, and visually cohesive across all 22 screens.
-
----
-
-## 1. Visual Identity & Color Tokens
-
-All tokens live in [`src/index.css`](../src/index.css) with dark mode enabled by default (`<html class="dark">` + persistent `fb_theme_v2` toggle).
-
-### Neutral Obsidian Ramp
-- **Dark Canvas:** `#0A0B0E` (`slate-950`)
-- **Dark Sidebar Rail:** `#0D0E12`
-- **Dark Raised Surface (Cards / Topbar):** `#12141A` (`slate-900`)
-- **Dark Interactive Surface:** `#1C1F27` (`slate-800`)
-- **Dark Hairline Border:** `#1C1F27` / `rgba(255,255,255,0.08)`
-- **Light Canvas / Surface:** `#FAFAFA` (`slate-50`) / `#FFFFFF`
-
-### Signal & Semantic Accents
-- **Electric Cobalt (Primary Action / Focus / Active Rail):** `#2563EB` (`indigo-600`), `#3B82F6` (`indigo-500`), `#60A5FA` (`indigo-400`).
-- **Semantic Status Colors:** Emerald (`#10B981`), Amber (`#F59E0B`), Rose (`#F43F5E`).
-- **Zero Legacy Jira Tokens:** All 215 legacy `#DCDFE4`, `#38414A`, `#0C66E4`, `#0055CC`, and `rounded-[4px]` styles have been purged across every project module and drawer.
+This is the single canonical visual specification for FlowBoard Enterprise v5.0, matching the shipped tokens in [src/index.css](../src/index.css) and [index.html](../index.html).
 
 ---
 
-## 2. Typography & Visual Hierarchy
+## 1. Visual Identity: Warm Drafting Studio (Terracotta Ink)
 
-Loaded in [`index.html`](../index.html):
-- **Display Headings (`Plus Jakarta Sans`):** `24–26px` (`PageHeader`), `46px` (Sign-In hero), weight `600`, tight `-0.025em` tracking.
-- **Interface & Body (`Geist`):** `15px` topbar titles, `14px` section headings, `13px` sidebar/card rows, `12px` controls.
-- **Metrics & Ledger Stamps (`Geist Mono` + `tabular-nums`):** Issue keys (`FB-14`), points, burn rates, CPI/SPI, dates, and keyboard keycaps.
+FlowBoard is positioned as a **precision delivery and governance workspace for client-facing engineering teams**. Its aesthetic pairs calm architectural graphite surfaces with a warm terracotta ink accent and tactile frosted-glass depth:
+
+| Token | Dark Mode (Default) | Light Mode | Usage |
+| :--- | :--- | :--- | :--- |
+| Canvas | `#111110` | `#F9F8F6` | Primary application background |
+| Elevated surface | `#181716` | `#FFFFFF` | Cards, panels, modals, slide-over drawer |
+| Recessed / toolbar | `#22211F` | `#F1EFEA` | Sub-surfaces, inputs, hover states |
+| Primary ink | `#EFEBE4` | `#1C1B19` | Primary headings and body copy |
+| Secondary ink | `#ABA69C` | `#57534E` | Descriptions, metadata, timestamps |
+| Terracotta Ink accent | `#C85225` / `#DD774D` | `#C85225` | Primary actions, active rail indicator, spotlight halo |
+| Semantic status | Emerald `#10B981` / Amber `#F59E0B` / Rose `#F43F5E` | Same | Health, SLA, WIP alerts, budget variance |
+
+> **Implementation note:** Tailwind's `indigo-*` utility scale is aliased in `src/index.css` to the Terracotta Ink ramp (`#C85225`) so existing component utilities remain consistent across dark and light themes without duplicating utility classes.
 
 ---
 
-## 3. Shared Commercial Primitives (`src/components/common/UIPrimitives.tsx`)
+## 2. Typography & Minimum Readability Floor
 
-- **`PageHeader`:** Consistent architectural header applied across all workspace views and project tabs.
-- **`SegmentedControl`:** Real animated sliding pill (`translateX` glide) used on Auth mode, Sign-In showcase, Board (`Kanban | List`), Calendar (`Month | Week`), My Work (`This week | Last week | All`), Docs (`Wiki | File vault`), Reports (`Velocity | Sprint | Flow`), and Releases.
-- **`EmptyState`:** Custom architectural SVG spot illustrations (`tasks`, `sprints`, `meetings`, `docs`, `reports`, `calendar`, `general`) on `.fb-dot-grid` panels with clear CTAs.
-- **`ViewSkeleton` & `WorkspaceSkeleton`:** Zero-CLS shimmer skeletons for cold boot and lazy-loaded tab chunks.
+- **Display headings:** `Newsreader` (optical editorial serif for page headers and hero headlines)
+- **UI & body copy:** `Geist` (`13px–14px` base density)
+- **Tabular numbers, issue keys & timestamps:** `Geist Mono` (`tabular-nums`)
+- **Minimum font size:** **`12px` (`text-xs`)** across all badges, captions, timestamps, and metadata (zero `9px–11px` micro-text).
 
 ---
 
-## 4. Motion, Transformations & Anti-Overwhelm Flow
+## 3. Depth, Lighting & Motion System (`src/index.css`)
 
-All animations are pure CSS, GPU-composited (`transform`, `opacity`), and gated behind `@media (prefers-reduced-motion: no-preference)`:
-- **Smooth CSS-Grid Accordions (`.fb-collapse`):** `grid-template-rows: 0fr → 1fr` height transitions on Sidebar groups (`Planning`, `Delivery`, `Knowledge & operations`) and the Board's collapsible `Filters` shelf.
-- **Right-Docked Slide-Over Inspector (`TaskDetailDrawer.tsx`):** Slides smoothly from the right edge (`fb-slide-over`) with an **Expand / Dock** button to toggle centered full-width inspection without losing board context.
-- **Interactive Sign-In Showcase (`AuthScreen.tsx`):** Pairs the bespoke dark studio photograph ([`public/assets/obsidian-hero.jpg`](../public/assets/obsidian-hero.jpg)) with a live interactive `Board | Timeline | Metrics` preview and morphing `Loader2` submit button.
-- **Code-Splitting & Hover Preloading (`App.tsx`):** Heavy tabs and the Task Inspector are split via `React.lazy` + `<Suspense fallback={<ViewSkeleton />}>` and preloaded on sidebar hover/focus (`react-best-practices`).
-- **Mobile & Tablet Navigation (`MobileBottomNav.tsx`):** Persistent `< lg` bottom bar with safe-area padding, bottom-sheet modal rounding, and elevated toast positioning.
+- **Frosted Glass (`.fb-glass`, `.fb-glass-sidebar`):** `backdrop-filter: blur(20px) saturate(140%)` on topbar, sidebar, popovers, drawers, and cards.
+- **60fps Cursor Spotlight (`.fb-spotlight`):** Global `requestAnimationFrame` pointer tracker sets `--mx`/`--my` CSS variables for a subtle radial terracotta highlight on interactive cards.
+- **Simplistic Tactile Buttons (`.fb-btn-primary`, `.fb-btn-glass`):** Generous `40px–48px` hit targets with crisp borders and active spring compression.
+- **Smooth Transitions & Reduced Motion:** `.fb-view-enter` blur-reveal on navigation, `.fb-drawer-enter` slide-over for `TaskDetailDrawer`, `.fb-collapse` CSS-grid accordions, and full `@media (prefers-reduced-motion: reduce)` support.
+
+---
+
+## 4. Daily-Driver Ergonomics
+
+- **Role-Aware Sidebar Defaults:** `Developer` opens `Planning` + `Delivery` by default; `Client Viewer` opens `Planning` only, keeping module density focused.
+- **Keyboard-First Navigation:** `⌘K` / `Ctrl+K` Command Palette, `?` Shortcuts Cheat Sheet, `C` Create Task, `Esc` Close, and `G`-chord jumps (`G T` Today, `G B` Board, `G S` Backlog/Sprints, `G C` Calendar, `G P` Portfolio, `G M` My Work).
+- **Undo Toasts:** Moving or deleting tasks offers a 6.5-second one-click **Undo** action right in the toast bar.
+- **Responsive & Installable PWA:** Mobile bottom navigation (`< lg`), `useFocusTrap` on every modal/drawer, and `public/manifest.webmanifest`.

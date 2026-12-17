@@ -93,7 +93,7 @@ function SidebarBtn({
       {!collapsed && <span className="truncate flex-1 text-left">{label}</span>}
       {!collapsed && restricted && <Lock className="w-3.5 h-3.5 shrink-0 text-slate-400" strokeWidth={1.5} aria-hidden="true" />}
       {!collapsed && !restricted && badge !== undefined && badge !== 0 && (
-        <span className="font-mono text-[11px] tabular-nums text-slate-400 dark:text-slate-500 shrink-0">
+        <span className="font-mono text-xs tabular-nums text-slate-400 dark:text-slate-500 shrink-0">
           {badge}
         </span>
       )}
@@ -109,7 +109,7 @@ function ActiveTimerBanner({ collapsed }: { collapsed: boolean }) {
     <div className="mx-3 mt-3 p-2.5 rounded-xl bg-white dark:bg-slate-900 border border-rose-200 dark:border-rose-500/30 flex items-center justify-between gap-2">
       <div className="min-w-0">
         {!collapsed && (
-          <div className="font-mono text-[11px] text-rose-600 dark:text-rose-400 truncate">
+          <div className="font-mono text-xs text-rose-600 dark:text-rose-400 truncate">
             Tracking {activeTimer.taskKey}
           </div>
         )}
@@ -166,11 +166,11 @@ export function Sidebar({
     resetDemoData,
   } = useWorkspace();
 
-  const [openGroups, setOpenGroups] = useState<Record<string, boolean>>({
+  const [openGroups, setOpenGroups] = useState<Record<string, boolean>>(() => ({
     Planning: true,
-    Delivery: false,
+    Delivery: currentUser?.role === 'dev',
     'Knowledge & operations': false,
-  });
+  }));
 
   useEffect(() => {
     if (!mobileOpen) return;
@@ -267,7 +267,7 @@ export function Sidebar({
                 <div className="text-[15px] font-medium tracking-[-0.01em] text-slate-900 dark:text-slate-100 leading-tight truncate">
                   FlowBoard
                 </div>
-                <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate leading-tight">
+                <div className="text-xs text-slate-500 dark:text-slate-400 truncate leading-tight">
                   {data.organizationName}
                 </div>
               </div>
@@ -409,7 +409,7 @@ export function Sidebar({
                   {!collapsed && <span className="truncate flex-1 text-left">{p.name}</span>}
                   {!collapsed && (
                     <span
-                      className={`font-mono text-[11px] tabular-nums ${
+                      className={`font-mono text-xs tabular-nums ${
                         isSelected && navMode === 'project'
                           ? 'text-slate-300 dark:text-slate-600'
                           : 'text-slate-400 dark:text-slate-500'
@@ -443,7 +443,7 @@ export function Sidebar({
                         <span>{grp.heading}</span>
                         <span className="inline-flex items-center gap-1.5">
                           {!isOpen && (
-                            <span className="font-mono text-[10px] tabular-nums text-slate-400">
+                            <span className="font-mono text-xs tabular-nums text-slate-400">
                               {grp.items.length}
                             </span>
                           )}
@@ -558,15 +558,15 @@ export function Sidebar({
                 </div>
                 <div className="min-w-0 flex-1">
                   <div className="text-xs font-medium text-slate-900 dark:text-slate-100 truncate">{currentUser.name}</div>
-                  <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate flex items-center gap-1">
+                  <div className="text-xs text-slate-500 dark:text-slate-400 truncate flex items-center gap-1">
                     <span>{roleMeta.label}</span>
                     {currentUser.isSuperAdmin && (
-                      <span className="font-mono text-[10px] text-amber-500">• Super Admin</span>
+                      <span className="font-mono text-xs text-amber-500">• Super Admin</span>
                     )}
                   </div>
                 </div>
               </div>
-              <div className="mt-2 pt-2 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between font-mono text-[11px] text-slate-400">
+              <div className="mt-2 pt-2 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between font-mono text-xs text-slate-400">
                 <span className="flex items-center gap-1.5 tabular-nums">
                   <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" aria-hidden="true" />
                   {onlineCount} online

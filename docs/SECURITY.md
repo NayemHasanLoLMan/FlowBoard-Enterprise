@@ -1,59 +1,58 @@
-# Security Model & Production Checklist
+# Security Model & Production Architecture
 
-## Authentication & Sessions
-- **Password hashing:** Node `crypto.scryptSync` with 16-byte random per-user salt (`scrypt$<salt>$<hash>`) verified with `crypto.timingSafeEqual` (`server/auth.ts`).
-- **Sessions:** 32-byte random tokens stored as SHA-256 hashes in SQLite (`sessions` table), delivered via `HttpOnly`, `SameSite=Lax` cookies (`Secure` enabled when `NODE_ENV=production` and `COOKIE_SECURE=true`), with 7-day TTL and user-facing session revocation.
-- **Rate limiting:** Auth endpoints (`login`, `register`, `accept-invite`, `demo-login`) enforce IP rate limits (`40 req / 60s`).
-- **Safe production defaults:**
-  - `ALLOW_DEMO_LOGIN` defaults to **`false`** when `NODE_ENV=production`.
-  - `ALLOW_PUBLIC_REGISTRATION` defaults to **`false`** (invitation-only via single-use tokens).
-  - If `SEED_DEFAULT_PASSWORD` is unset in production, a random per-boot secret is generated instead of falling back to a public demo password.
+## Authentication, Sessions & Recovery
+- **Password hashing:** Node `crypto.scryptSync` with 16-byte random per-user salt (`scrypt$<salt>$<hash>`) verified via `crypto.timingSafeEqual` (`server/auth.ts`).
+- **Sessions:** 32-byte random tokens stored as SHA-256 hashes in **Neon PostgreSQL** (`sessions` table; SQLite in local dev), delivered via `HttpOnly`, `SameSite=Lax`, `Secure` cookies (auto-enforced on Vercel and when `COOKIE_SECURE=true`), with 7-day TTL, active-account verification, and session revocation.
+- **Persistent rate limiting:** Auth endpoints (`login`, `register`, `forgot-password`, `accept-invite`, `demo-login`, `change-password`) enforce **database-backed sliding-window rate limits** (`rate_limits` table shared across all serverless instances) keyed by Express's trust-proxy-verified `req.ip`.
+- **Self-serve password recovery:** `POST /api/v1/auth/forgot-password` generates a single-use 72-hour reset token for non-disabled accounts without enumerating whether an email exists.
+- **Suspended-account safety:** Disabling a user immediately revokes all active sessions AND deletes pending invite/reset tokens; `acceptInvite` rejects disabled accounts.
 
 ---
 
-## Role-Based Access Control (RBAC)
+## Multi-Tenant Isolation & Role-Based Access Control (RBAC)
 
-Enforced **on the server** before data is mutated or serialized (`server/auth.ts`, `server/app.ts`, `src/constants/rbac.ts`):
+Enforced **server-side** before any data is mutated or serialized (`server/auth.ts`, `server/app.ts`, `src/constants/rbac.ts`). Every query and mutation is scoped by `orgId`; regular Workspace Admins cannot access other organizations or modify Platform Super Admin (`isSuperAdmin: true`) accounts.
 
-| Capability | Admin | Project Manager (`pm`) | Developer (`dev`) | Client Viewer (`viewer`) |
-| :--- | :---: | :---: | :---: | :---: |
-| Manage users, roles & invites | Yes | No | No | No |
-| Create / delete projects | Yes | Create only | No | No |
-| Edit tasks, sprints, requirements | Yes | Yes | Tasks & draft reqs | No (read + comment) |
-| Approve requirements / docs / deliverables | Yes | Yes | No | No |
-| View & approve Budget / EVM / hourly rates | Yes | Yes | No | Masked (`0` / `[]` / `null`) |
-| View Repository / configure webhooks / merge PRs | Yes | Yes | View + Manage + Merge (no webhook secret config) | Stripped |
-| Manage Automations | Yes | Yes | No | Stripped |
-| View full user directory | All users | Project collaborators | Project collaborators | Collaborators only; emails, departments, capacity, PTO & foreign `projectIds` masked |
+| Capability | Platform Super Admin | Workspace Admin (`admin`) | Project Manager (`pm`) | Developer (`dev`) | Client Viewer (`viewer`) |
+| :--- | :---: | :---: | :---: | :---: | :---: |
+| Cross-tenant telemetry, moderation & signup toggle | Yes | No (`403`) | No (`403`) | No (`403`) | No (`403`) |
+| Manage team members, roles & invite links (own org) | Yes | Yes (non-super only) | No | No | No |
+| Create / delete projects | Yes | Yes | Create only | No | No |
+| Edit tasks, import CSV, custom fields, draft reqs | Yes | Yes | Yes | Yes | No (read + comment) |
+| Approve requirements / docs / deliverables | Yes | Yes | Yes | No | No |
+| View & manage Budget / EVM / expenses / hourly rates | Yes | Yes | Yes | **Masked (`0` / `[]` / `null`)** | **Masked (`0` / `[]` / `null`)** |
+| View Repository / manage & merge PRs | Yes | Yes | Yes | Yes (no webhook secret config) | Stripped |
+| Manage Automations | Yes | Yes | Yes | No | Stripped |
+| View user directory | All orgs | Own org | Project collaborators | Project collaborators | Collaborators only; PII & foreign `projectIds` masked |
 
 ### Separation of Duties & Isolation
 - **Expense approvals:** The submitter cannot self-approve an expense when another active Admin/PM with access to that project exists (`403`).
-- **Last-admin guard:** Demoting or disabling the last active Workspace Admin is rejected (`400`).
-- **Project-scoped notifications:** Reminders, `@mentions`, expense approvals, meeting invites, and automation lead alerts are strictly filtered to active users with access to that project.
+- **Last-admin guard:** Demoting or disabling the last active Workspace Admin in an organization is rejected (`400`).
+- **Project-scoped notifications:** Reminders, `@mentions`, expense approvals, meeting invites, and automation alerts are filtered strictly to active users inside the same organization with access to that project.
 
 ---
 
-## File Upload & Download Security (`server/storage.ts`)
-- **Magic-byte validation:** Every uploaded file (task attachment, vault document, meeting recording) is inspected by its first 512 bytes before acceptance — client-supplied `Content-Type` headers are never trusted.
-- **Blocked content:** Executable binaries (`MZ`, `ELF`, `#!`), HTML, SVG, XML, and script files are rejected and unlinked immediately.
-- **Path traversal prevention:** `LocalDiskStorage` verifies containment using `path.relative(baseDir, resolved)` (immune to sibling-directory prefix attacks like `/uploads_evil`).
-- **Safe download headers:** Always emits `X-Content-Type-Options: nosniff` and RFC 5987 sanitized `Content-Disposition` (CRLF stripped; unsafe MIME types forced to `attachment`; `?download=1` forces download).
+## File Upload & Private Cloud Storage (`server/storage.ts`)
+- **Private object storage:** Production uploads persist to **Vercel Private Blob** (`access: 'private'`) and stream exclusively through authenticated `/api/v1/files/:fileId` after `orgId` and project-access checks.
+- **Magic-byte & extension validation:** Every upload is validated by its file signature AND an explicit active-extension blocklist (`.html`, `.svg`, `.xml`, `.js`, `.php`, `.exe`, `.sh`, etc.) plus a 4 KB `<script>`/`<iframe>` text scan.
+- **Safe download headers:** Always emits `X-Content-Type-Options: nosniff` and RFC 5987 sanitized `Content-Disposition` (CRLF stripped; unsafe MIME types forced to `attachment`).
 
 ---
 
-## Web & Webhook Hardening
-- **Helmet CSP:** Restricts `script-src`, `style-src`, `img-src`, `media-src`, `connect-src`, `frame-src 'self'`, `frame-ancestors 'self'`, and `object-src 'none'`.
-- **Signed Git Webhooks:** `POST /api/v1/webhooks/git/:projectId` requires a configured secret and verifies GitHub `X-Hub-Signature-256` (HMAC-SHA256 over raw body) or GitLab `X-Gitlab-Token` using `crypto.timingSafeEqual`. Unsigned payloads are rejected (`401`).
-- **Strict PATCH allowlists:** Task updates use Zod `.strict()` schemas so protected arrays (`timeLogs`, `comments`, `attachments`, `activity`) cannot be mass-assigned.
-- **XSS & CSV safety:** Markdown wiki renders via a safe React block parser (no `dangerouslySetInnerHTML`, blocks `javascript:` URLs); CSV exports neutralize leading `=`, `+`, `-`, `@` formulas.
+## Web, CSRF, Cron & Webhook Hardening
+- **Strict Helmet CSP:** `script-src 'self'` (zero `'unsafe-inline'` scripts — theme pre-paint runs from `/theme-init.js`), `object-src 'none'`, `frame-ancestors 'self'`.
+- **CSRF & CSWSH protection:** All mutating `/api/v1/*` routes (except HMAC-signed Git webhooks) verify `Sec-Fetch-Site !== 'cross-site'` and matching `Origin`/`Host`; WebSocket `/ws` upgrades enforce matching `Origin`/`Host`.
+- **Signed Git webhooks:** `POST /api/v1/webhooks/git/:projectId` requires a per-project webhook secret and validates GitHub `X-Hub-Signature-256` or GitLab `X-Gitlab-Token` via `crypto.timingSafeEqual`.
+- **SSRF-safe outbound webhooks:** Automation webhook dispatches require public `https://` hosts and block `localhost`, private IPv4/IPv6 ranges, and `.local`/`.internal` destinations.
+- **Scheduled Cron security:** `GET /api/v1/cron/reminders` requires `Authorization: Bearer <CRON_SECRET>` verified via `crypto.timingSafeEqual`.
+- **XSS & CSV safety:** Wiki and comments render via pure React parsers (zero `dangerouslySetInnerHTML`, `^https?://` URL allowlists on links/meetings/clone URLs); CSV exports neutralize formula prefixes.
 
 ---
 
-## Production Deployment Checklist
-
-- [ ] Set `NODE_ENV=production`, `ALLOW_DEMO_LOGIN=false`, `ALLOW_PUBLIC_REGISTRATION=false`
-- [ ] Terminate TLS (Nginx / Caddy / Cloud Load Balancer) and set `COOKIE_SECURE=true`
-- [ ] Set a strong `SEED_DEFAULT_PASSWORD` (or pre-provision Admin user)
-- [ ] Mount `/app/data` on backed-up persistent storage
-- [ ] Configure `RESEND_API_KEY` and `EMAIL_FROM` for real invitation and reminder emails
-- [ ] Set a strong per-project webhook secret before connecting GitHub/GitLab webhooks
+## Production Environment Variables
+- `DATABASE_URL` / `DATABASE_URL_POOLED` — Neon Serverless PostgreSQL connection string (`sslmode=verify-full` normalized automatically)
+- `BLOB_READ_WRITE_TOKEN` — Vercel Private Blob store token
+- `ADMIN_EMAIL` / `ADMIN_PASSWORD` — Initial Platform Super Admin account
+- `CRON_SECRET` — Bearer token for Vercel Cron `/api/v1/cron/reminders`
+- `RESEND_API_KEY` & `EMAIL_FROM` — Outbound email provider for invites, password recovery, and reminders
+- `ALLOW_DEMO_LOGIN=false`, `COOKIE_SECURE=true`, `PRODUCTION_SEED_MODE=clean`

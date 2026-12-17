@@ -202,9 +202,11 @@ export interface FlowBoardStore {
   seedFresh(preserveTheme?: ThemeMode): Promise<void>;
 
   getOrgMeta(orgId?: string): Promise<{ name: string; theme: ThemeMode; schemaVersion: number }>;
+  listOrganizationIds(): Promise<string[]>;
   setTheme(theme: ThemeMode, orgId?: string): Promise<void>;
   getPlatformSetting(key: string): Promise<string | null>;
   setPlatformSetting(key: string, value: string): Promise<void>;
+  consumeRateLimit(key: string, maxRequests: number, windowMs: number): Promise<boolean>;
 
   createOrganizationWithAdmin(input: {
     orgName: string;

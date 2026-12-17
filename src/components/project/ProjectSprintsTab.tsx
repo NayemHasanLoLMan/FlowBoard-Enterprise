@@ -179,7 +179,7 @@ export function ProjectSprintsTab({
           className="bg-white dark:bg-slate-900 border border-indigo-200 dark:border-indigo-500/40 rounded-2xl p-5 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 text-xs"
         >
           <div>
-            <label className="block text-[11px] font-semibold text-slate-500 mb-1">Sprint Name</label>
+            <label className="block text-xs font-semibold text-slate-500 mb-1">Sprint Name</label>
             <input
               required
               value={name}
@@ -188,7 +188,7 @@ export function ProjectSprintsTab({
             />
           </div>
           <div>
-            <label className="block text-[11px] font-semibold text-slate-500 mb-1">Sprint Goal</label>
+            <label className="block text-xs font-semibold text-slate-500 mb-1">Sprint Goal</label>
             <input
               value={goal}
               onChange={(e) => setGoal(e.target.value)}
@@ -197,7 +197,7 @@ export function ProjectSprintsTab({
             />
           </div>
           <div>
-            <label className="block text-[11px] font-semibold text-slate-500 mb-1">Start Date</label>
+            <label className="block text-xs font-semibold text-slate-500 mb-1">Start Date</label>
             <input
               type="date"
               required
@@ -207,7 +207,7 @@ export function ProjectSprintsTab({
             />
           </div>
           <div>
-            <label className="block text-[11px] font-semibold text-slate-500 mb-1">End Date</label>
+            <label className="block text-xs font-semibold text-slate-500 mb-1">End Date</label>
             <input
               type="date"
               required
@@ -218,7 +218,7 @@ export function ProjectSprintsTab({
           </div>
           <div className="flex flex-col justify-between">
             <div>
-              <label className="block text-[11px] font-semibold text-slate-500 mb-1">Capacity (pts)</label>
+              <label className="block text-xs font-semibold text-slate-500 mb-1">Capacity (pts)</label>
               <input
                 type="number"
                 min={1}
@@ -250,7 +250,7 @@ export function ProjectSprintsTab({
       {/* Jira Epic Filter Rail + Sprint Pills Bar */}
       {project.epics.length > 0 && (
         <div className="flex flex-wrap items-center gap-1.5 text-xs">
-          <span className="text-[11px] font-medium text-slate-400 mr-1">Epics:</span>
+          <span className="text-xs font-medium text-slate-400 mr-1">Epics:</span>
           <button
             type="button"
             onClick={() => setEpicFilter('all')}
@@ -308,7 +308,7 @@ export function ProjectSprintsTab({
             >
               <span>{s.name}</span>
               <span
-                className={`text-[10px] uppercase px-1.5 py-0.5 rounded ${
+                className={`text-xs uppercase px-1.5 py-0.5 rounded ${
                   isSel
                     ? 'bg-white/20 text-white'
                     : s.status === 'active'
@@ -386,7 +386,7 @@ export function ProjectSprintsTab({
                       }}
                     />
                   </div>
-                  <div className="text-[11px] text-slate-400">
+                  <div className="text-xs text-slate-400">
                     Completed: <strong className="text-emerald-600">{donePoints} pts</strong> • Remaining:{' '}
                     <strong>{Math.max(0, committedPoints - donePoints)} pts</strong>
                   </div>
@@ -430,7 +430,7 @@ export function ProjectSprintsTab({
                   <TrendingDown className="w-4 h-4 text-indigo-500" aria-hidden="true" />
                   Daily Sprint Burndown (Remaining Story Points)
                 </h4>
-                <div className="flex items-center gap-3 text-[11px] text-slate-400">
+                <div className="flex items-center gap-3 text-xs text-slate-400">
                   <span className="flex items-center gap-1">
                     <span className="w-3 h-0.5 bg-slate-400 inline-block" /> Ideal
                   </span>
@@ -448,7 +448,7 @@ export function ProjectSprintsTab({
                     return (
                       <g key={frac}>
                         <line x1="36" y1={y} x2="505" y2={y} stroke="currentColor" className="text-slate-200 dark:text-slate-800" strokeDasharray="3 3" />
-                        <text x="6" y={y + 4} className="fill-slate-400 text-[10px] font-mono">{labelVal}</text>
+                        <text x="6" y={y + 4} className="fill-slate-400 text-xs font-mono">{labelVal}</text>
                       </g>
                     );
                   })}
@@ -480,8 +480,8 @@ export function ProjectSprintsTab({
                       })
                       .join(' ')}
                   />
-                  <text x="36" y="180" className="fill-slate-400 text-[10px]">Day 0 ({formatDateShort(selectedSprint.startDate)})</text>
-                  <text x="415" y="180" className="fill-slate-400 text-[10px]">End ({formatDateShort(selectedSprint.endDate)})</text>
+                  <text x="36" y="180" className="fill-slate-400 text-xs">Day 0 ({formatDateShort(selectedSprint.startDate)})</text>
+                  <text x="415" y="180" className="fill-slate-400 text-xs">End ({formatDateShort(selectedSprint.endDate)})</text>
                 </svg>
               ) : (
                 <div className="h-44 flex items-center justify-center text-xs text-slate-400">
@@ -496,7 +496,7 @@ export function ProjectSprintsTab({
             <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 space-y-3">
               <div className="flex items-center justify-between">
                 <h4 className="text-sm font-bold">Product Backlog ({backlogTasks.length})</h4>
-                <span className="text-[11px] text-slate-400">Click → to pull into {selectedSprint.name}</span>
+                <span className="text-xs text-slate-400">Click → to pull into {selectedSprint.name}</span>
               </div>
               {backlogTasks.length === 0 ? (
                 <div className="text-xs text-slate-400 py-8 text-center">No unassigned open tasks in the backlog.</div>
@@ -516,7 +516,7 @@ export function ProjectSprintsTab({
                           <span className="font-mono text-slate-400 shrink-0">{t.key}</span>
                           <span className="font-medium truncate">{t.title}</span>
                           {epic && (
-                            <span className="hidden sm:inline text-[9px] font-bold uppercase px-1.5 py-0.2 rounded-md text-white shrink-0" style={{ backgroundColor: epic.color }}>
+                            <span className="hidden sm:inline text-xs font-bold uppercase px-1.5 py-0.2 rounded-md text-white shrink-0" style={{ backgroundColor: epic.color }}>
                               {epic.name}
                             </span>
                           )}
@@ -524,8 +524,8 @@ export function ProjectSprintsTab({
                         <div className="flex items-center gap-2 shrink-0">
                           <StatusLozenge category={col?.category || 'todo'} label={col?.name || 'To Do'} />
                           <PriorityIcon priority={t.priority} />
-                          <span className="text-[10px] font-bold px-1.5 py-0.2 rounded-full bg-slate-200/80 dark:bg-slate-800">{t.storyPoints}</span>
-                          <span title={assignee?.name} className={`w-5 h-5 rounded-full ${assignee?.color || 'bg-slate-500'} text-white text-[9px] font-bold flex items-center justify-center`}>
+                          <span className="text-xs font-bold px-1.5 py-0.2 rounded-full bg-slate-200/80 dark:bg-slate-800">{t.storyPoints}</span>
+                          <span title={assignee?.name} className={`w-5 h-5 rounded-full ${assignee?.color || 'bg-slate-500'} text-white text-xs font-bold flex items-center justify-center`}>
                             {assignee?.initials || '?'}
                           </span>
                           {perms.canEditTasks && (
@@ -533,7 +533,7 @@ export function ProjectSprintsTab({
                               type="button"
                               onClick={() => void onAssignTaskSprint(t.id, selectedSprint.id)}
                               aria-label={`Add ${t.key} to ${selectedSprint.name}`}
-                              className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-semibold"
+                              className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold"
                             >
                               Add <ArrowRight className="w-3 h-3" />
                             </button>
@@ -573,8 +573,8 @@ export function ProjectSprintsTab({
                         <div className="flex items-center gap-2 shrink-0">
                           <StatusLozenge category={col?.category || 'todo'} label={col?.name || 'To Do'} />
                           <PriorityIcon priority={t.priority} />
-                          <span className="text-[10px] font-bold px-1.5 py-0.2 rounded-full bg-slate-200/80 dark:bg-slate-800">{t.storyPoints}</span>
-                          <span title={assignee?.name} className={`w-5 h-5 rounded-full ${assignee?.color || 'bg-slate-500'} text-white text-[9px] font-bold flex items-center justify-center`}>
+                          <span className="text-xs font-bold px-1.5 py-0.2 rounded-full bg-slate-200/80 dark:bg-slate-800">{t.storyPoints}</span>
+                          <span title={assignee?.name} className={`w-5 h-5 rounded-full ${assignee?.color || 'bg-slate-500'} text-white text-xs font-bold flex items-center justify-center`}>
                             {assignee?.initials || '?'}
                           </span>
                           {perms.canEditTasks && !done && (
@@ -582,7 +582,7 @@ export function ProjectSprintsTab({
                               type="button"
                               onClick={() => void onAssignTaskSprint(t.id, null)}
                               aria-label={`Remove ${t.key} back to Backlog`}
-                              className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-slate-200/80 dark:border-slate-800 hover:bg-slate-100 dark:hover:bg-slate-800 text-[11px] font-medium"
+                              className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-slate-200/80 dark:border-slate-800 hover:bg-slate-100 dark:hover:bg-slate-800 text-xs font-medium"
                             >
                               <ArrowLeft className="w-3 h-3" /> Backlog
                             </button>

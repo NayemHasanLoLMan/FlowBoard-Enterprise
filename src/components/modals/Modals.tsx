@@ -347,7 +347,7 @@ export function NewProjectModal({ existingKeys, onClose, onCreate }: NewProjectM
         {error && <div className="p-2.5 rounded-lg bg-rose-50 dark:bg-rose-500/10 text-rose-600 text-xs font-medium">{error}</div>}
         <div className="grid grid-cols-3 gap-3">
           <div className="col-span-2">
-            <label htmlFor={ids.name} className="block text-[11px] font-semibold text-slate-500 mb-1">Project Name</label>
+            <label htmlFor={ids.name} className="block text-xs font-semibold text-slate-500 mb-1">Project Name</label>
             <input
               id={ids.name}
               required
@@ -358,7 +358,7 @@ export function NewProjectModal({ existingKeys, onClose, onCreate }: NewProjectM
             />
           </div>
           <div>
-            <label htmlFor={ids.key} className="block text-[11px] font-semibold text-slate-500 mb-1">Key (2–6 chars)</label>
+            <label htmlFor={ids.key} className="block text-xs font-semibold text-slate-500 mb-1">Key (2–6 chars)</label>
             <input
               id={ids.key}
               required
@@ -372,7 +372,7 @@ export function NewProjectModal({ existingKeys, onClose, onCreate }: NewProjectM
         </div>
         <div className="grid grid-cols-2 gap-3">
           <div>
-            <label htmlFor={ids.budget} className="block text-[11px] font-semibold text-slate-500 mb-1">Total Budget (0 allowed)</label>
+            <label htmlFor={ids.budget} className="block text-xs font-semibold text-slate-500 mb-1">Total Budget (0 allowed)</label>
             <input
               id={ids.budget}
               type="number"
@@ -384,7 +384,7 @@ export function NewProjectModal({ existingKeys, onClose, onCreate }: NewProjectM
             />
           </div>
           <div>
-            <label htmlFor={ids.currency} className="block text-[11px] font-semibold text-slate-500 mb-1">Currency</label>
+            <label htmlFor={ids.currency} className="block text-xs font-semibold text-slate-500 mb-1">Currency</label>
             <select
               id={ids.currency}
               value={currency}
@@ -399,7 +399,7 @@ export function NewProjectModal({ existingKeys, onClose, onCreate }: NewProjectM
           </div>
         </div>
         <div>
-          <label htmlFor={ids.template} className="block text-[11px] font-semibold text-slate-500 mb-1">Starter Template</label>
+          <label htmlFor={ids.template} className="block text-xs font-semibold text-slate-500 mb-1">Starter Template</label>
           <select
             id={ids.template}
             value={template}
@@ -412,7 +412,7 @@ export function NewProjectModal({ existingKeys, onClose, onCreate }: NewProjectM
           </select>
         </div>
         <div>
-          <span className="block text-[11px] font-semibold text-slate-500 mb-1">Project Color</span>
+          <span className="block text-xs font-semibold text-slate-500 mb-1">Project Color</span>
           <div className="flex items-center gap-2">
             {['#6366f1', '#0ea5e9', '#10b981', '#f43f5e', '#f59e0b', '#8b5cf6'].map((c) => (
               <button
@@ -427,7 +427,7 @@ export function NewProjectModal({ existingKeys, onClose, onCreate }: NewProjectM
           </div>
         </div>
         <div>
-          <label htmlFor={ids.charter} className="block text-[11px] font-semibold text-slate-500 mb-1">Project Charter</label>
+          <label htmlFor={ids.charter} className="block text-xs font-semibold text-slate-500 mb-1">Project Charter</label>
           <textarea
             id={ids.charter}
             value={charter}
@@ -512,7 +512,7 @@ export function NewIssueModal({ users, tasks, onClose, onCreate }: NewIssueModal
         className="space-y-3"
       >
         <div>
-          <label htmlFor={ids.title} className="block text-[11px] font-semibold text-slate-500 mb-1">Summary</label>
+          <label htmlFor={ids.title} className="block text-xs font-semibold text-slate-500 mb-1">Summary</label>
           <input
             id={ids.title}
             required
@@ -524,7 +524,7 @@ export function NewIssueModal({ users, tasks, onClose, onCreate }: NewIssueModal
         </div>
         <div className="grid grid-cols-2 gap-3">
           <div>
-            <label htmlFor={ids.type} className="block text-[11px] font-semibold text-slate-500 mb-1">Category</label>
+            <label htmlFor={ids.type} className="block text-xs font-semibold text-slate-500 mb-1">Category</label>
             <select
               id={ids.type}
               value={type}
@@ -538,7 +538,7 @@ export function NewIssueModal({ users, tasks, onClose, onCreate }: NewIssueModal
             </select>
           </div>
           <div>
-            <label htmlFor={ids.sev} className="block text-[11px] font-semibold text-slate-500 mb-1">Severity</label>
+            <label htmlFor={ids.sev} className="block text-xs font-semibold text-slate-500 mb-1">Severity</label>
             <select
               id={ids.sev}
               value={severity}
@@ -552,7 +552,7 @@ export function NewIssueModal({ users, tasks, onClose, onCreate }: NewIssueModal
             </select>
           </div>
           <div>
-            <label htmlFor={ids.like} className="block text-[11px] font-semibold text-slate-500 mb-1">Likelihood (1–5)</label>
+            <label htmlFor={ids.like} className="block text-xs font-semibold text-slate-500 mb-1">Likelihood (1–5)</label>
             <select
               id={ids.like}
               value={likelihood}
@@ -563,7 +563,7 @@ export function NewIssueModal({ users, tasks, onClose, onCreate }: NewIssueModal
             </select>
           </div>
           <div>
-            <label htmlFor={ids.imp} className="block text-[11px] font-semibold text-slate-500 mb-1">Impact (1–5)</label>
+            <label htmlFor={ids.imp} className="block text-xs font-semibold text-slate-500 mb-1">Impact (1–5)</label>
             <select
               id={ids.imp}
               value={impact}
@@ -574,7 +574,7 @@ export function NewIssueModal({ users, tasks, onClose, onCreate }: NewIssueModal
             </select>
           </div>
           <div>
-            <label htmlFor={ids.assignee} className="block text-[11px] font-semibold text-slate-500 mb-1">Owner</label>
+            <label htmlFor={ids.assignee} className="block text-xs font-semibold text-slate-500 mb-1">Owner</label>
             <select
               id={ids.assignee}
               value={assigneeId}
@@ -585,7 +585,7 @@ export function NewIssueModal({ users, tasks, onClose, onCreate }: NewIssueModal
             </select>
           </div>
           <div>
-            <label htmlFor={ids.task} className="block text-[11px] font-semibold text-slate-500 mb-1">Linked Task</label>
+            <label htmlFor={ids.task} className="block text-xs font-semibold text-slate-500 mb-1">Linked Task</label>
             <select
               id={ids.task}
               value={linkedTaskKey}
@@ -598,7 +598,7 @@ export function NewIssueModal({ users, tasks, onClose, onCreate }: NewIssueModal
           </div>
         </div>
         <div>
-          <label htmlFor={ids.mit} className="block text-[11px] font-semibold text-slate-500 mb-1">Mitigation Plan</label>
+          <label htmlFor={ids.mit} className="block text-xs font-semibold text-slate-500 mb-1">Mitigation Plan</label>
           <input
             id={ids.mit}
             value={mitigationPlan}
@@ -608,7 +608,7 @@ export function NewIssueModal({ users, tasks, onClose, onCreate }: NewIssueModal
           />
         </div>
         <div>
-          <label htmlFor={ids.notes} className="block text-[11px] font-semibold text-slate-500 mb-1">Notes</label>
+          <label htmlFor={ids.notes} className="block text-xs font-semibold text-slate-500 mb-1">Notes</label>
           <textarea
             id={ids.notes}
             value={notes}
@@ -663,7 +663,7 @@ export function NewExpenseModal({ currency, onClose, onCreate }: NewExpenseModal
       >
         {error && <div className="p-2.5 rounded-lg bg-rose-50 dark:bg-rose-500/10 text-rose-600 text-xs font-medium">{error}</div>}
         <div>
-          <label htmlFor={ids.title} className="block text-[11px] font-semibold text-slate-500 mb-1">Description</label>
+          <label htmlFor={ids.title} className="block text-xs font-semibold text-slate-500 mb-1">Description</label>
           <input
             id={ids.title}
             required
@@ -675,7 +675,7 @@ export function NewExpenseModal({ currency, onClose, onCreate }: NewExpenseModal
         </div>
         <div className="grid grid-cols-2 gap-3">
           <div>
-            <label htmlFor={ids.cat} className="block text-[11px] font-semibold text-slate-500 mb-1">Category</label>
+            <label htmlFor={ids.cat} className="block text-xs font-semibold text-slate-500 mb-1">Category</label>
             <select
               id={ids.cat}
               value={category}
@@ -691,7 +691,7 @@ export function NewExpenseModal({ currency, onClose, onCreate }: NewExpenseModal
             </select>
           </div>
           <div>
-            <label htmlFor={ids.amt} className="block text-[11px] font-semibold text-slate-500 mb-1">Amount ({currency})</label>
+            <label htmlFor={ids.amt} className="block text-xs font-semibold text-slate-500 mb-1">Amount ({currency})</label>
             <input
               id={ids.amt}
               type="number"
@@ -709,7 +709,7 @@ export function NewExpenseModal({ currency, onClose, onCreate }: NewExpenseModal
           <input id={ids.capex} type="checkbox" checked={capex} onChange={(e) => setCapex(e.target.checked)} className="rounded accent-indigo-600" />
           Capital Expenditure (CapEx)
         </label>
-        <p className="text-[11px] text-slate-400">
+        <p className="text-xs text-slate-400">
           Separation of duties: newly submitted expenses enter Pending status for approval by another Admin or PM.
         </p>
         <div className="flex justify-end gap-2 pt-2">
@@ -771,7 +771,7 @@ export function NewRuleModal({ users, onClose, onCreate }: NewRuleModalProps) {
         className="space-y-3"
       >
         <div>
-          <label htmlFor={ids.name} className="block text-[11px] font-semibold text-slate-500 mb-1">Rule Name</label>
+          <label htmlFor={ids.name} className="block text-xs font-semibold text-slate-500 mb-1">Rule Name</label>
           <input
             id={ids.name}
             required
@@ -783,7 +783,7 @@ export function NewRuleModal({ users, onClose, onCreate }: NewRuleModalProps) {
         </div>
 
         <div>
-          <label htmlFor={ids.trig} className="block text-[11px] font-semibold text-slate-500 mb-1">WHEN (Event Trigger)</label>
+          <label htmlFor={ids.trig} className="block text-xs font-semibold text-slate-500 mb-1">WHEN (Event Trigger)</label>
           <select
             id={ids.trig}
             value={trigger}
@@ -845,7 +845,7 @@ export function NewRuleModal({ users, onClose, onCreate }: NewRuleModalProps) {
         </div>
 
         <div className="space-y-2">
-          <label htmlFor={ids.act} className="block text-[11px] font-semibold text-slate-500">THEN (Execute Action)</label>
+          <label htmlFor={ids.act} className="block text-xs font-semibold text-slate-500">THEN (Execute Action)</label>
           <select
             id={ids.act}
             value={actionType}
@@ -865,7 +865,7 @@ export function NewRuleModal({ users, onClose, onCreate }: NewRuleModalProps) {
 
           {needsActionValue && (
             <div>
-              <label htmlFor={ids.aval} className="block text-[11px] font-semibold text-slate-500 mb-1">Action Parameter</label>
+              <label htmlFor={ids.aval} className="block text-xs font-semibold text-slate-500 mb-1">Action Parameter</label>
               {actionType === 'assign_user' ? (
                 <select
                   id={ids.aval}

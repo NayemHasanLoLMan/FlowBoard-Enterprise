@@ -85,6 +85,22 @@ export function Topbar({ onOpenMobileMenu, onOpenCommandPalette, onNewTask, isBu
   };
 
   const savePrefs = async (next: NotificationPreferences) => {
+    if (next.browserPush && !currentUser.notificationPrefs?.browserPush) {
+      if (typeof window === 'undefined' || !('Notification' in window)) {
+        addToast('Browser notifications are not supported in this browser', 'error');
+        return;
+      }
+      if (Notification.permission === 'default') {
+        const perm = await Notification.requestPermission();
+        if (perm !== 'granted') {
+          addToast('Browser notification permission was denied', 'error');
+          return;
+        }
+      } else if (Notification.permission === 'denied') {
+        addToast('Enable notifications in browser site settings first', 'error');
+        return;
+      }
+    }
     try {
       const res = await api.updateNotificationPrefs(next);
       applyWorkspace(res.workspace);
@@ -150,14 +166,14 @@ export function Topbar({ onOpenMobileMenu, onOpenCommandPalette, onNewTask, isBu
 
       <div className="flex items-center gap-2 shrink-0">
         <span
-          title={wsConnected ? 'Real-time WebSocket connected' : 'Background sync active'}
+          title={wsConnected ? 'Real-time WebSocket connected' : 'Auto-sync polling every 15s + on focus'}
           className="hidden md:inline-flex items-center gap-1.5 text-xs text-slate-400 px-2"
         >
           <span
-            className={`w-1.5 h-1.5 rounded-full ${wsConnected ? 'bg-emerald-500' : 'bg-slate-400'}`}
+            className={`w-1.5 h-1.5 rounded-full ${wsConnected ? 'bg-emerald-500' : 'bg-indigo-400'}`}
             aria-hidden="true"
           />
-          <span className="font-mono text-[11px]">{wsConnected ? 'Live' : 'Synced'}</span>
+          <span className="font-mono text-xs">{wsConnected ? 'Live' : 'Auto-sync'}</span>
         </span>
 
         <button
@@ -182,7 +198,7 @@ export function Topbar({ onOpenMobileMenu, onOpenCommandPalette, onNewTask, isBu
           >
             <Plus className="w-4 h-4" strokeWidth={2} aria-hidden="true" />
             <span>Create</span>
-            <kbd className="hidden md:inline-flex font-mono text-[10px] opacity-80 ml-0.5 px-1 rounded bg-white/15">C</kbd>
+            <kbd className="hidden md:inline-flex font-mono text-xs opacity-80 ml-0.5 px-1 rounded bg-white/15">C</kbd>
           </button>
         )}
 
@@ -197,7 +213,7 @@ export function Topbar({ onOpenMobileMenu, onOpenCommandPalette, onNewTask, isBu
           >
             <Bell className="w-4 h-4" strokeWidth={1.6} aria-hidden="true" />
             {unreadCount > 0 && (
-              <span className="absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 rounded-full bg-indigo-500 text-white font-mono text-[10px] font-medium tabular-nums flex items-center justify-center shadow-[0_0_12px_rgba(200,82,37,0.65)]">
+              <span className="absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 rounded-full bg-indigo-500 text-white font-mono text-xs font-medium tabular-nums flex items-center justify-center shadow-[0_0_12px_rgba(200,82,37,0.65)]">
                 {unreadCount > 9 ? '9+' : unreadCount}
               </span>
             )}
@@ -315,7 +331,7 @@ export function Topbar({ onOpenMobileMenu, onOpenCommandPalette, onNewTask, isBu
                           {!n.read && <span className="w-1.5 h-1.5 rounded-full bg-indigo-600 mt-1.5 shrink-0" />}
                         </div>
                         <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 line-clamp-2">{n.body}</p>
-                        <div className="font-mono text-[11px] text-slate-400 mt-1.5 flex items-center gap-2">
+                        <div className="font-mono text-xs text-slate-400 mt-1.5 flex items-center gap-2">
                           <span>{formatRelativeTime(n.createdAt)}</span>
                           {n.targetTab && <span className="capitalize">→ {n.targetTab}</span>}
                         </div>
@@ -328,7 +344,7 @@ export function Topbar({ onOpenMobileMenu, onOpenCommandPalette, onNewTask, isBu
           )}
         </div>
 
-        <span className="hidden md:inline-flex font-mono text-[11px] text-slate-500 dark:text-slate-400 px-2 py-1 rounded-md bg-slate-100 dark:bg-slate-800 border border-slate-200/70 dark:border-slate-700/70">
+        <span className="hidden md:inline-flex font-mono text-xs text-slate-500 dark:text-slate-400 px-2 py-1 rounded-md bg-slate-100 dark:bg-slate-800 border border-slate-200/70 dark:border-slate-700/70">
           {ROLES[currentUser.role].label}
         </span>
       </div>

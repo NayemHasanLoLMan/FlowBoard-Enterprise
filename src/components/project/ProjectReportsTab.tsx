@@ -123,7 +123,7 @@ export function ProjectReportsTab({ project, users, onOpenTask }: ProjectReports
                 return (
                   <g key={f}>
                     <line x1="42" y1={y} x2="620" y2={y} stroke="currentColor" className="text-slate-200 dark:text-slate-700" strokeDasharray="3 3" />
-                    <text x="8" y={y + 4} className="fill-slate-400 text-[10px] font-mono">
+                    <text x="8" y={y + 4} className="fill-slate-400 text-xs font-mono">
                       {Math.round(f * maxVel)}
                     </text>
                   </g>
@@ -139,13 +139,13 @@ export function ProjectReportsTab({ project, users, onOpenTask }: ProjectReports
                   <g key={v.sprint.id}>
                     <rect x={centerX - barW - 3} y={195 - commH} width={barW} height={commH} rx="2" fill="#636977" />
                     <rect x={centerX + 3} y={195 - compH} width={barW} height={compH} rx="2" fill="#10b981" />
-                    <text x={centerX - barW / 2 - 3} y={190 - commH} textAnchor="middle" className="fill-slate-500 text-[10px] font-mono">
+                    <text x={centerX - barW / 2 - 3} y={190 - commH} textAnchor="middle" className="fill-slate-500 text-xs font-mono">
                       {v.committed}
                     </text>
-                    <text x={centerX + barW / 2 + 3} y={190 - compH} textAnchor="middle" className="fill-emerald-600 dark:fill-emerald-400 text-[10px] font-mono font-bold">
+                    <text x={centerX + barW / 2 + 3} y={190 - compH} textAnchor="middle" className="fill-emerald-600 dark:fill-emerald-400 text-xs font-mono font-bold">
                       {v.completed}
                     </text>
-                    <text x={centerX} y="218" textAnchor="middle" className="fill-slate-500 text-[11px] font-semibold">
+                    <text x={centerX} y="218" textAnchor="middle" className="fill-slate-500 text-xs font-semibold">
                       {v.sprint.name}
                     </text>
                   </g>
@@ -221,8 +221,8 @@ export function ProjectReportsTab({ project, users, onOpenTask }: ProjectReports
                           <div className="flex items-center gap-2 shrink-0">
                             <PriorityIcon priority={t.priority} />
                             <StatusLozenge category={col?.category || 'todo'} label={col?.name || 'To Do'} />
-                            <span className="font-mono font-bold text-[11px]">{t.storyPoints}pt</span>
-                            <span className="text-[11px] text-slate-400 hidden sm:inline">{who?.initials}</span>
+                            <span className="font-mono font-bold text-xs">{t.storyPoints}pt</span>
+                            <span className="text-xs text-slate-400 hidden sm:inline">{who?.initials}</span>
                           </div>
                         </button>
                       );
@@ -246,15 +246,15 @@ export function ProjectReportsTab({ project, users, onOpenTask }: ProjectReports
             </div>
             <div className="grid grid-cols-3 gap-3 text-center text-xs">
               <div className="p-3 rounded-md bg-slate-100/80 dark:bg-slate-950">
-                <div className="text-[10px] font-bold uppercase text-slate-400">To Do</div>
+                <div className="text-xs font-bold uppercase text-slate-400">To Do</div>
                 <div className="text-xl font-bold mt-1">{statusFlow.todo}</div>
               </div>
               <div className="p-3 rounded-md bg-indigo-50 dark:bg-indigo-950/60">
-                <div className="text-[10px] font-bold uppercase text-indigo-600 dark:text-indigo-400">In Progress</div>
+                <div className="text-xs font-bold uppercase text-indigo-600 dark:text-indigo-400">In Progress</div>
                 <div className="text-xl font-bold mt-1 text-indigo-600 dark:text-indigo-400">{statusFlow.inProgress}</div>
               </div>
               <div className="p-3 rounded-md bg-emerald-500/12 dark:bg-emerald-500/15">
-                <div className="text-[10px] font-bold uppercase text-emerald-700 dark:text-emerald-300">Done</div>
+                <div className="text-xs font-bold uppercase text-emerald-700 dark:text-emerald-300">Done</div>
                 <div className="text-xl font-bold mt-1 text-emerald-700 dark:text-emerald-300">{statusFlow.done}</div>
               </div>
             </div>

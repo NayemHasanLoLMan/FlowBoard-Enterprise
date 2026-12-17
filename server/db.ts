@@ -239,6 +239,12 @@ export class FlowBoardDB implements FlowBoardStore {
         value TEXT NOT NULL,
         updated_at TEXT NOT NULL
       );
+
+      CREATE TABLE IF NOT EXISTS rate_limits (
+        key TEXT PRIMARY KEY,
+        window_start INTEGER NOT NULL,
+        count INTEGER NOT NULL
+      );
     `);
 
     this.ensureColumn('users', 'is_super_admin', 'INTEGER NOT NULL DEFAULT 0');
@@ -477,6 +483,27 @@ export class FlowBoardDB implements FlowBoardStore {
       theme: row?.theme ?? 'dark',
       schemaVersion: row?.schema_version ?? SCHEMA_VERSION,
     };
+  }
+
+  public async listOrganizationIds(): Promise<string[]> {
+    const rows = this.db.prepare('SELECT id FROM organizations ORDER BY created_at ASC').all() as Array<{ id: string }>;
+    return rows.map((r) => r.id);
+  }
+
+  public async consumeRateLimit(key: string, maxRequests: number, windowMs: number): Promise<boolean> {
+    const now = Date.now();
+    const existing = this.db
+      .prepare('SELECT window_start, count FROM rate_limits WHERE key = ?')
+      .get(key) as { window_start: number; count: number } | undefined;
+    if (!existing || now - existing.window_start >= windowMs) {
+      this.db
+        .prepare('INSERT OR REPLACE INTO rate_limits (key, window_start, count) VALUES (?, ?, 1)')
+        .run(key, now);
+      return true;
+    }
+    const nextCount = existing.count + 1;
+    this.db.prepare('UPDATE rate_limits SET count = ? WHERE key = ?').run(nextCount, key);
+    return nextCount <= maxRequests;
   }
 
   public async setTheme(theme: ThemeMode, orgId = this.orgId): Promise<void> {

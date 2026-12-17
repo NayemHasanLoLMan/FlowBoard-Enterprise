@@ -308,7 +308,7 @@ export function CalendarView({ projects, users, onOpenTask, onNavigateProjectTab
                   >
                     {cell.date.getDate()}
                   </span>
-                  {evs.length > 0 && <span className="font-mono text-[10px] tabular-nums text-slate-400">{evs.length}</span>}
+                  {evs.length > 0 && <span className="font-mono text-xs tabular-nums text-slate-400">{evs.length}</span>}
                 </div>
                 <div className="space-y-1">
                   {evs.slice(0, viewMode === 'week' ? 12 : 3).map((ev) => (
@@ -318,7 +318,7 @@ export function CalendarView({ projects, users, onOpenTask, onNavigateProjectTab
                       disabled={!ev.onClick}
                       onClick={ev.onClick}
                       title={`${ev.label} (${ev.sub})`}
-                      className={`w-full text-left px-1.5 py-0.5 rounded-md border text-[10px] font-medium flex items-center gap-1.5 truncate ${ev.colorClass} ${
+                      className={`w-full text-left px-1.5 py-0.5 rounded-md border text-xs font-medium flex items-center gap-1.5 truncate ${ev.colorClass} ${
                         ev.onClick ? 'hover:brightness-95 cursor-pointer' : 'cursor-default'
                       }`}
                     >
@@ -327,7 +327,7 @@ export function CalendarView({ projects, users, onOpenTask, onNavigateProjectTab
                     </button>
                   ))}
                   {viewMode === 'month' && evs.length > 3 && (
-                    <div className="font-mono text-[10px] text-slate-400 px-1">+{evs.length - 3} more</div>
+                    <div className="font-mono text-xs text-slate-400 px-1">+{evs.length - 3} more</div>
                   )}
                 </div>
               </div>

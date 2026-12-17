@@ -13,7 +13,7 @@ export function PageHeader({ kicker, title, subtitle, badge, actions }: PageHead
   return (
     <div className="flex flex-wrap items-end justify-between gap-4 pb-5 border-b border-slate-200/80 dark:border-slate-800/90">
       <div className="min-w-0">
-        {kicker && <p className="font-mono text-[11px] text-slate-400 mb-1">{kicker}</p>}
+        {kicker && <p className="font-mono text-xs text-slate-400 mb-1">{kicker}</p>}
         <div className="flex items-center gap-2.5 flex-wrap">
           <h2 className="font-display text-3xl sm:text-[34px] font-normal tracking-[-0.02em] text-slate-900 dark:text-slate-50 leading-tight">
             {title}

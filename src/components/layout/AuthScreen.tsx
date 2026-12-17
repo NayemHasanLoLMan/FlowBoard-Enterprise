@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import { ROLES } from '../../constants/rbac';
 import { useWorkspace } from '../../context/WorkspaceContext';
+import { api } from '../../services/api';
 import { FlowBoardMark } from '../common/FlowBoardMark';
 import { SegmentedControl } from '../common/UIPrimitives';
 
@@ -29,10 +30,20 @@ function getInitialInviteFromUrl(): string {
 }
 
 export function AuthScreen() {
-  const { data, toggleTheme, allowDemoLogin, allowPublicRegistration, demoUsers, login, register, acceptInvite, demoLogin } =
-    useWorkspace();
+  const {
+    data,
+    toggleTheme,
+    allowDemoLogin,
+    allowPublicRegistration,
+    demoUsers,
+    login,
+    register,
+    acceptInvite,
+    demoLogin,
+    addToast,
+  } = useWorkspace();
   const initialInvite = getInitialInviteFromUrl();
-  const [mode, setMode] = useState<'login' | 'invite' | 'register'>(() => (initialInvite ? 'invite' : 'login'));
+  const [mode, setMode] = useState<'login' | 'invite' | 'register' | 'forgot'>(() => (initialInvite ? 'invite' : 'login'));
   const [previewTab, setPreviewTab] = useState<PreviewTab>('board');
   const [orgName, setOrgName] = useState('');
   const [name, setName] = useState('');
@@ -41,6 +52,7 @@ export function AuthScreen() {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [submitting, setSubmitting] = useState(false);
+  const [recoveryNotice, setRecoveryNotice] = useState('');
 
   const orgNameId = useId();
   const nameId = useId();
@@ -56,6 +68,10 @@ export function AuthScreen() {
     try {
       if (mode === 'login') {
         await login(email, password);
+      } else if (mode === 'forgot') {
+        const res = await api.forgotPassword(email.trim());
+        setRecoveryNotice(res.message);
+        addToast('Recovery instructions dispatched', 'success');
       } else if (mode === 'invite') {
         await acceptInvite(inviteToken.trim(), password);
       } else {
@@ -67,6 +83,8 @@ export function AuthScreen() {
           orgName: orgName.trim() || undefined,
         });
       }
+    } catch (err) {
+      addToast(err instanceof Error ? err.message : 'Request failed', 'error');
     } finally {
       setSubmitting(false);
     }
@@ -123,10 +141,10 @@ export function AuthScreen() {
             <FlowBoardMark size={30} />
             <div className="flex items-baseline gap-2.5">
               <span className="font-display text-[17px] font-semibold tracking-[-0.02em] text-white">FlowBoard</span>
-              <span className="font-mono text-[11px] text-slate-400">v5.0</span>
+              <span className="font-mono text-xs text-slate-400">v5.0</span>
             </div>
           </div>
-          <span className="hidden sm:inline-flex items-center gap-1.5 font-mono text-[11px] text-slate-300 px-2.5 py-1 rounded-md bg-white/[0.06] border border-white/10 backdrop-blur-xs">
+          <span className="hidden sm:inline-flex items-center gap-1.5 font-mono text-xs text-slate-300 px-2.5 py-1 rounded-md bg-white/[0.06] border border-white/10 backdrop-blur-xs">
             <Shield className="w-3.5 h-3.5 text-emerald-400" strokeWidth={1.6} aria-hidden="true" />
             Postgres + Server RBAC
           </span>
@@ -150,7 +168,7 @@ export function AuthScreen() {
               <div className="flex items-center gap-2">
                 <span className="w-2 h-2 rounded-full bg-indigo-500" aria-hidden="true" />
                 <span className="text-xs font-medium text-white">Sprint 04 — Core Platform</span>
-                <span className="font-mono text-[11px] text-slate-400 tabular-nums">78%</span>
+                <span className="font-mono text-xs text-slate-400 tabular-nums">78%</span>
               </div>
               <div className="dark">
                 <SegmentedControl
@@ -176,12 +194,12 @@ export function AuthScreen() {
                   ].map((row) => (
                     <div key={row.key} className="py-2.5 first:pt-0 last:pb-0 flex items-center justify-between gap-3 text-xs">
                       <div className="flex items-center gap-3 min-w-0">
-                        <span className="font-mono text-[11px] text-slate-400 w-11 shrink-0 tabular-nums">{row.key}</span>
+                        <span className="font-mono text-xs text-slate-400 w-11 shrink-0 tabular-nums">{row.key}</span>
                         <span className="text-slate-100 truncate">{row.title}</span>
                       </div>
                       <div className="flex items-center gap-2.5 shrink-0">
                         <span
-                          className={`text-[11px] px-2 py-0.5 rounded-md border ${
+                          className={`text-xs px-2 py-0.5 rounded-md border ${
                             row.active
                               ? 'bg-indigo-500/15 text-indigo-300 border-indigo-500/30'
                               : row.state === 'Done'
@@ -191,7 +209,7 @@ export function AuthScreen() {
                         >
                           {row.state}
                         </span>
-                        <span className="font-mono text-[11px] text-slate-400 tabular-nums w-6 text-right">{row.pts}</span>
+                        <span className="font-mono text-xs text-slate-400 tabular-nums w-6 text-right">{row.pts}</span>
                       </div>
                     </div>
                   ))}
@@ -206,7 +224,7 @@ export function AuthScreen() {
                     { label: 'Release v5.0 Cutover', start: '58%', width: '36%', critical: true },
                   ].map((bar) => (
                     <div key={bar.label} className="space-y-1">
-                      <div className="flex items-center justify-between text-[11px]">
+                      <div className="flex items-center justify-between text-xs">
                         <span className="text-slate-200">{bar.label}</span>
                         <span className="font-mono text-slate-400">{bar.critical ? 'Critical path' : 'On track'}</span>
                       </div>
@@ -226,21 +244,21 @@ export function AuthScreen() {
               {previewTab === 'metrics' && (
                 <div className="grid grid-cols-3 gap-3 pt-1">
                   <div className="p-3 rounded-xl bg-white/[0.04] border border-white/8">
-                    <div className="text-[11px] text-slate-400">Sprint progress</div>
+                    <div className="text-xs text-slate-400">Sprint progress</div>
                     <div className="text-xl font-semibold tabular-nums text-white mt-1">14 / 18</div>
                     <div className="h-1.5 rounded-full bg-white/10 mt-2.5 overflow-hidden">
                       <div className="h-full w-[78%] rounded-full bg-indigo-500" />
                     </div>
                   </div>
                   <div className="p-3 rounded-xl bg-white/[0.04] border border-white/8">
-                    <div className="text-[11px] text-slate-400">Cost efficiency</div>
+                    <div className="text-xs text-slate-400">Cost efficiency</div>
                     <div className="text-xl font-semibold tabular-nums text-emerald-400 mt-1">1.04</div>
-                    <div className="text-[11px] text-slate-400 mt-2 font-mono">CPI on budget</div>
+                    <div className="text-xs text-slate-400 mt-2 font-mono">CPI on budget</div>
                   </div>
                   <div className="p-3 rounded-xl bg-white/[0.04] border border-white/8">
-                    <div className="text-[11px] text-slate-400">Schedule index</div>
+                    <div className="text-xs text-slate-400">Schedule index</div>
                     <div className="text-xl font-semibold tabular-nums text-white mt-1">0.98</div>
-                    <div className="text-[11px] text-slate-400 mt-2 font-mono">SPI steady</div>
+                    <div className="text-xs text-slate-400 mt-2 font-mono">SPI steady</div>
                   </div>
                 </div>
               )}
@@ -251,7 +269,7 @@ export function AuthScreen() {
         {/* Footer Meta */}
         <div className="relative z-10 pt-5 border-t border-white/8 flex items-center justify-between text-xs text-slate-400">
           <span>Scrypt auth • HTTP-only sessions • Field-level masking</span>
-          <span className="font-mono text-[11px] text-slate-300">Production</span>
+          <span className="font-mono text-xs text-slate-300">Production</span>
         </div>
       </div>
 
@@ -272,11 +290,19 @@ export function AuthScreen() {
         <div className="w-full max-w-[420px] mx-auto space-y-6 my-8 fb-enter">
           <div className="space-y-1.5">
             <h2 className="font-display text-3xl sm:text-4xl font-normal tracking-[-0.02em] text-slate-900 dark:text-slate-50">
-              {mode === 'login' ? 'Sign in' : mode === 'invite' ? 'Accept workspace invite' : 'Create account'}
+              {mode === 'login'
+                ? 'Sign in'
+                : mode === 'forgot'
+                ? 'Recover password'
+                : mode === 'invite'
+                ? 'Accept workspace invite'
+                : 'Create account'}
             </h2>
             <p className="text-sm text-slate-500 dark:text-slate-400">
               {mode === 'login'
                 ? 'Enter your workspace credentials to continue'
+                : mode === 'forgot'
+                ? 'Enter your work email to receive a single-use password reset link'
                 : mode === 'invite'
                 ? 'Set your password to activate your team invitation'
                 : 'Create your own isolated team workspace and invite members'}
@@ -285,8 +311,11 @@ export function AuthScreen() {
 
           <SegmentedControl
             ariaLabel="Authentication mode"
-            value={mode}
-            onChange={(v) => setMode(v)}
+            value={mode === 'forgot' ? 'login' : mode}
+            onChange={(v) => {
+              setRecoveryNotice('');
+              setMode(v);
+            }}
             options={authModeOptions}
             size="md"
             fullWidth
@@ -380,28 +409,50 @@ export function AuthScreen() {
               </div>
             )}
 
-            <div>
-              <label htmlFor={passwordId} className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
-                {mode === 'login' ? 'Password' : 'Set password'}
-              </label>
-              <input
-                id={passwordId}
-                type="password"
-                required
-                minLength={mode === 'login' ? 1 : 8}
-                autoComplete={mode === 'login' ? 'current-password' : 'new-password'}
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                placeholder={mode === 'login' ? 'Enter password' : 'Minimum 8 characters'}
-                className="w-full h-10 px-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:border-indigo-500 transition-colors"
-              />
-              {mode === 'login' && allowDemoLogin && (
-                <p className="text-xs text-slate-500 mt-2 flex items-center gap-1.5">
-                  <KeyRound className="w-3.5 h-3.5 text-slate-400" strokeWidth={1.5} aria-hidden="true" />
-                  Local seed password: <code className="font-mono text-slate-700 dark:text-slate-300">FlowBoard2026!</code>
-                </p>
-              )}
-            </div>
+            {mode !== 'forgot' && (
+              <div>
+                <div className="flex items-center justify-between mb-1.5">
+                  <label htmlFor={passwordId} className="block text-xs font-medium text-slate-700 dark:text-slate-300">
+                    {mode === 'login' ? 'Password' : 'Set password'}
+                  </label>
+                  {mode === 'login' && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setRecoveryNotice('');
+                        setMode('forgot');
+                      }}
+                      className="text-xs font-medium text-indigo-600 dark:text-indigo-400 hover:underline"
+                    >
+                      Forgot password?
+                    </button>
+                  )}
+                </div>
+                <input
+                  id={passwordId}
+                  type="password"
+                  required
+                  minLength={mode === 'login' ? 1 : 8}
+                  autoComplete={mode === 'login' ? 'current-password' : 'new-password'}
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  placeholder={mode === 'login' ? 'Enter password' : 'Minimum 8 characters'}
+                  className="w-full h-10 px-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:border-indigo-500 transition-colors"
+                />
+                {mode === 'login' && allowDemoLogin && (
+                  <p className="text-xs text-slate-500 mt-2 flex items-center gap-1.5">
+                    <KeyRound className="w-3.5 h-3.5 text-slate-400" strokeWidth={1.5} aria-hidden="true" />
+                    Local seed password: <code className="font-mono text-slate-700 dark:text-slate-300">FlowBoard2026!</code>
+                  </p>
+                )}
+              </div>
+            )}
+
+            {mode === 'forgot' && recoveryNotice && (
+              <div className="p-3 rounded-xl bg-emerald-50 dark:bg-emerald-500/10 border border-emerald-200 dark:border-emerald-500/30 text-xs text-emerald-800 dark:text-emerald-200">
+                {recoveryNotice}
+              </div>
+            )}
 
             <button
               type="submit"
@@ -414,13 +465,25 @@ export function AuthScreen() {
                 <Lock className="w-4 h-4" strokeWidth={1.6} aria-hidden="true" />
               )}
               {submitting
-                ? 'Authenticating...'
+                ? 'Please wait...'
                 : mode === 'login'
                 ? 'Sign in'
+                : mode === 'forgot'
+                ? 'Send recovery link'
                 : mode === 'invite'
                 ? 'Activate account'
                 : 'Create account'}
             </button>
+
+            {mode === 'forgot' && (
+              <button
+                type="button"
+                onClick={() => setMode('login')}
+                className="w-full text-center text-xs text-slate-500 hover:text-slate-800 dark:hover:text-slate-200"
+              >
+                Back to sign in
+              </button>
+            )}
           </form>
 
           {allowDemoLogin && demoUsers.length > 0 && (
@@ -450,7 +513,7 @@ export function AuthScreen() {
                         <div className="min-w-0">
                           <div className="flex items-center gap-2">
                             <span className="text-sm font-medium text-slate-900 dark:text-slate-100 truncate">{u.name}</span>
-                            <span className="font-mono text-[11px] text-slate-400">{roleMeta.label}</span>
+                            <span className="font-mono text-xs text-slate-400">{roleMeta.label}</span>
                           </div>
                           <div className="text-xs text-slate-500 dark:text-slate-400 truncate">
                             {u.email} • {u.title}
@@ -470,7 +533,7 @@ export function AuthScreen() {
           )}
         </div>
 
-        <div className="text-center text-[11px] text-slate-400 font-mono">
+        <div className="text-center text-xs text-slate-400 font-mono">
           FlowBoard Enterprise • Encrypted workspace session
         </div>
       </div>

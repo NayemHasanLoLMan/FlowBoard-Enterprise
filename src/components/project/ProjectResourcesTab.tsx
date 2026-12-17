@@ -68,7 +68,7 @@ export function ProjectResourcesTab({
             <Users className="w-4 h-4 text-indigo-500" aria-hidden="true" />
             Cross-Project Resource Capacity Heatmap (PTO-Adjusted)
           </h3>
-          <span className="text-[11px] text-slate-400">
+          <span className="text-xs text-slate-400">
             Weekly logged hours across all assigned projects vs. weekly capacity
           </span>
         </div>
@@ -76,7 +76,7 @@ export function ProjectResourcesTab({
         <div className="overflow-x-auto">
           <table className="w-full text-left border-collapse text-xs">
             <thead>
-              <tr className="border-b border-slate-200 dark:border-slate-800 text-[11px] font-medium text-slate-400">
+              <tr className="border-b border-slate-200 dark:border-slate-800 text-xs font-medium text-slate-400">
                 <th className="py-2.5 pr-4">Team Member</th>
                 {weeks.map((w, idx) => (
                   <th key={w.start} className="py-2.5 px-3 text-center">
@@ -90,12 +90,12 @@ export function ProjectResourcesTab({
                 <tr key={user.id}>
                   <td className="py-3 pr-4">
                     <div className="flex items-center gap-2.5">
-                      <span className={`w-7 h-7 rounded-full ${user.color} text-white text-[10px] font-bold flex items-center justify-center shrink-0`}>
+                      <span className={`w-7 h-7 rounded-full ${user.color} text-white text-xs font-bold flex items-center justify-center shrink-0`}>
                         {user.initials}
                       </span>
                       <div>
                         <div className="font-semibold">{user.name}</div>
-                        <div className="text-[11px] text-slate-400">
+                        <div className="text-xs text-slate-400">
                           {user.title}
                           {/* CRITICAL FIX: Only display hourlyRate when authorized AND non-null */}
                           {perms.canViewBudget && user.hourlyRate !== null && ` • $${user.hourlyRate}/hr`}
@@ -125,7 +125,7 @@ export function ProjectResourcesTab({
                           <div className="font-mono font-bold">
                             {cell.hrs}h / {cell.effectiveCap}h
                           </div>
-                          <div className="text-[10px]">
+                          <div className="text-xs">
                             {cell.pct}%{cell.ptoInWeek > 0 ? ` • ${cell.ptoInWeek}d PTO` : ''}
                           </div>
                         </div>
@@ -162,11 +162,11 @@ export function ProjectResourcesTab({
                     <div className="font-semibold flex items-center gap-2 flex-wrap">
                       <span>{member?.name || 'Deleted User'}</span>
                       <span className="font-mono text-indigo-600 dark:text-indigo-400">{l.taskKey}</span>
-                      <span className="text-[10px] px-1.5 py-0.5 rounded bg-slate-200/70 dark:bg-slate-700 text-slate-600 dark:text-slate-300">
+                      <span className="text-xs px-1.5 py-0.5 rounded bg-slate-200/70 dark:bg-slate-700 text-slate-600 dark:text-slate-300">
                         {l.billable !== false ? 'Billable' : 'Non-billable'}
                       </span>
                       <span
-                        className={`text-[10px] font-semibold px-1.5 py-0.5 rounded uppercase ${
+                        className={`text-xs font-semibold px-1.5 py-0.5 rounded uppercase ${
                           l.status === 'approved'
                             ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-500/20 dark:text-emerald-300'
                             : l.status === 'rejected'
@@ -177,7 +177,7 @@ export function ProjectResourcesTab({
                         {l.status}
                       </span>
                     </div>
-                    <div className="text-[11px] text-slate-500 mt-0.5">
+                    <div className="text-xs text-slate-500 mt-0.5">
                       {l.note} • {formatDateShort(l.date, true)}
                     </div>
                   </div>

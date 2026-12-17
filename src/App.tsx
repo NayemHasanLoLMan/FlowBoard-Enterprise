@@ -33,6 +33,8 @@ import { AuthScreen } from './components/layout/AuthScreen';
 import { MobileBottomNav } from './components/layout/MobileBottomNav';
 import { Sidebar, type QuickActionKind } from './components/layout/Sidebar';
 import { Topbar } from './components/layout/Topbar';
+import { ImportCsvModal } from './components/modals/ImportCsvModal';
+import { ShortcutsModal } from './components/modals/ShortcutsModal';
 import {
   NewExpenseModal,
   NewIssueModal,
@@ -167,6 +169,8 @@ function WorkspaceApp() {
   const [showNewIssueModal, setShowNewIssueModal] = useState(false);
   const [showNewExpenseModal, setShowNewExpenseModal] = useState(false);
   const [showNewRuleModal, setShowNewRuleModal] = useState(false);
+  const [showImportCsvModal, setShowImportCsvModal] = useState(false);
+  const [showShortcutsModal, setShowShortcutsModal] = useState(false);
   const [pendingOps, setPendingOps] = useState(0);
 
   const anyModalOpen =
@@ -177,37 +181,82 @@ function WorkspaceApp() {
     showNewIssueModal ||
     showNewExpenseModal ||
     showNewRuleModal ||
+    showImportCsvModal ||
+    showShortcutsModal ||
     Boolean(confirmDialog);
 
   useEffect(() => {
+    let gPrefix = false;
+    let gTimer: ReturnType<typeof setTimeout> | null = null;
+    const clearG = () => {
+      gPrefix = false;
+      if (gTimer) {
+        clearTimeout(gTimer);
+        gTimer = null;
+      }
+    };
+
     const onKeyDown = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
         setCmdOpen((open) => !open);
         return;
       }
-      if (
-        !e.metaKey &&
-        !e.ctrlKey &&
-        !e.altKey &&
-        e.key.toLowerCase() === 'c' &&
-        !anyModalOpen &&
-        activeProject &&
-        perms.canEditTasks
-      ) {
-        const target = e.target as HTMLElement | null;
-        const tag = target?.tagName;
-        if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target?.isContentEditable) {
-          return;
+      if (e.metaKey || e.ctrlKey || e.altKey || anyModalOpen) return;
+      const target = e.target as HTMLElement | null;
+      const tag = target?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target?.isContentEditable) {
+        return;
+      }
+
+      const key = e.key.toLowerCase();
+      if (e.key === '?') {
+        e.preventDefault();
+        setShowShortcutsModal(true);
+        return;
+      }
+      if (gPrefix) {
+        clearG();
+        if (key === 't') {
+          e.preventDefault();
+          setNavMode('today');
+        } else if (key === 'c') {
+          e.preventDefault();
+          setNavMode('calendar');
+        } else if (key === 'p') {
+          e.preventDefault();
+          setNavMode('portfolio');
+        } else if (key === 'm') {
+          e.preventDefault();
+          setNavMode('mywork');
+        } else if (key === 'b' && activeProject) {
+          e.preventDefault();
+          setNavMode('project');
+          setProjectTab('board');
+        } else if (key === 's' && activeProject) {
+          e.preventDefault();
+          setNavMode('project');
+          setProjectTab('sprints');
         }
+        return;
+      }
+      if (key === 'g') {
+        gPrefix = true;
+        gTimer = setTimeout(clearG, 900);
+        return;
+      }
+      if (key === 'c' && activeProject && perms.canEditTasks) {
         e.preventDefault();
         setNewTaskDefaultCol(activeProject.columns[1]?.id || activeProject.columns[0]?.id || null);
         setShowNewTaskModal(true);
       }
     };
     window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [anyModalOpen, activeProject, perms.canEditTasks]);
+    return () => {
+      clearG();
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [anyModalOpen, activeProject, perms.canEditTasks, setNavMode, setProjectTab]);
 
   const activeFinancials = useMemo(
     () => (activeProject ? getProjectFinancials(activeProject, data.users) : null),
@@ -744,11 +793,27 @@ function WorkspaceApp() {
                     });
                   }}
                   onMoveTask={(taskId, targetColId, position) => {
+                    const prevTask = activeProject.tasks.find((t) => t.id === taskId);
+                    const prevColId = prevTask?.columnId;
+                    const prevPos = prevTask?.position;
+                    const targetColName = activeProject.columns.find((c) => c.id === targetColId)?.name || 'column';
+                    const projectId = activeProject.id;
                     void runAction(async () => {
-                      const res = await api.moveTask(activeProject.id, taskId, targetColId, position);
+                      const res = await api.moveTask(projectId, taskId, targetColId, position);
                       applyWorkspace(res.workspace);
                       if (res.triggered.length > 0) {
                         addToast(`Automation ran: ${res.triggered[0]}`, 'info');
+                      } else if (prevTask && prevColId && prevColId !== targetColId) {
+                        addToast(`Moved ${prevTask.key} to ${targetColName}`, 'info', {
+                          label: 'Undo',
+                          onClick: () => {
+                            void runAction(async () => {
+                              const undoRes = await api.moveTask(projectId, taskId, prevColId, prevPos);
+                              applyWorkspace(undoRes.workspace);
+                              addToast(`Restored ${prevTask.key}`, 'success');
+                            });
+                          },
+                        });
                       }
                     });
                   }}
@@ -812,6 +877,7 @@ function WorkspaceApp() {
                       applyWorkspace(res.workspace);
                     });
                   }}
+                  onOpenImportCsv={() => setShowImportCsvModal(true)}
                 />
               )}
 
@@ -1179,18 +1245,50 @@ function WorkspaceApp() {
             });
           }}
           onDeleteTask={(taskId) => {
+            const snapshot = activeProject.tasks.find((t) => t.id === taskId);
+            const projectId = activeProject.id;
             setConfirmDialog({
               title: 'Delete Task?',
-              message: 'This task and its time logs will be permanently deleted.',
+              message: 'You can undo right after deleting via the toast bar.',
               confirmLabel: 'Delete Task',
               variant: 'danger',
               onConfirm: () => {
                 void runAction(async () => {
                   cancelTimerIfTask(taskId);
-                  const res = await api.deleteTask(activeProject.id, taskId);
+                  const res = await api.deleteTask(projectId, taskId);
                   applyWorkspace(res.workspace);
                   setActiveTaskId(null);
-                  addToast('Task deleted', 'info');
+                  addToast(
+                    snapshot ? `Deleted ${snapshot.key}` : 'Task deleted',
+                    'info',
+                    snapshot
+                      ? {
+                          label: 'Undo',
+                          onClick: () => {
+                            void runAction(async () => {
+                              const restored = await api.createTask(projectId, {
+                                title: snapshot.title,
+                                description: snapshot.description,
+                                columnId: snapshot.columnId,
+                                issueType: snapshot.issueType,
+                                epicId: snapshot.epicId,
+                                sprintId: snapshot.sprintId,
+                                requirementId: snapshot.requirementId,
+                                fixVersionId: snapshot.fixVersionId,
+                                priority: snapshot.priority,
+                                assigneeId: snapshot.assigneeId,
+                                startDate: snapshot.startDate,
+                                dueDate: snapshot.dueDate,
+                                storyPoints: snapshot.storyPoints,
+                                tags: snapshot.tags,
+                              });
+                              applyWorkspace(restored.workspace);
+                              addToast(`Restored "${snapshot.title}" as ${restored.task.key}`, 'success');
+                            });
+                          },
+                        }
+                      : undefined
+                  );
                 });
               },
             });
@@ -1207,6 +1305,12 @@ function WorkspaceApp() {
           onAddComment={async (taskId, text) => {
             await runAction(async () => {
               const res = await api.addComment(activeProject.id, taskId, text);
+              applyWorkspace(res.workspace);
+            });
+          }}
+          onToggleCommentReaction={async (taskId, commentId, emoji) => {
+            await runAction(async () => {
+              const res = await api.toggleCommentReaction(activeProject.id, taskId, commentId, emoji);
               applyWorkspace(res.workspace);
             });
           }}
@@ -1318,6 +1422,22 @@ function WorkspaceApp() {
           }}
         />
       )}
+
+      {showImportCsvModal && activeProject && (
+        <ImportCsvModal
+          project={activeProject}
+          onClose={() => setShowImportCsvModal(false)}
+          onImport={async (tasks) => {
+            await runAction(async () => {
+              const res = await api.importTasks(activeProject.id, tasks);
+              applyWorkspace(res.workspace);
+              addToast(`Imported ${res.importedCount} task(s) into ${activeProject.name}`, 'success');
+            });
+          }}
+        />
+      )}
+
+      {showShortcutsModal && <ShortcutsModal onClose={() => setShowShortcutsModal(false)} />}
 
       <CommandPalette open={cmdOpen} onClose={() => setCmdOpen(false)} />
       <ConfirmDialog dialog={confirmDialog} onClose={() => setConfirmDialog(null)} />

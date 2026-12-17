@@ -1,0 +1,16 @@
+{
+  "name": "FlowBoard Enterprise",
+  "short_name": "FlowBoard",
+  "description": "Precision delivery workspace for engineering and product teams: sprints, critical-path schedules, earned-value budgets, requirements, and releases.",
+  "start_url": "/today",
+  "display": "standalone",
+  "background_color": "#111110",
+  "theme_color": "#C85225",
+  "icons": [
+    {
+      "src": "/assets/obsidian-hero.jpg",
+      "sizes": "512x512",
+      "type": "image/jpeg"
+    }
+  ]
+}

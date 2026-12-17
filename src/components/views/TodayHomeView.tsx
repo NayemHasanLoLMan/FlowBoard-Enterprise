@@ -163,7 +163,7 @@ export function TodayHomeView({
         >
           <div className="flex flex-wrap items-center justify-between gap-3 mb-5">
             <div>
-              <p className="font-mono text-[11px] text-indigo-600 dark:text-indigo-400">Workspace ready</p>
+              <p className="font-mono text-xs text-indigo-600 dark:text-indigo-400">Workspace ready</p>
               <h3 className="text-lg font-medium text-slate-900 dark:text-slate-100 mt-0.5">
                 Start your first delivery cycle in 3 steps
               </h3>
@@ -181,7 +181,7 @@ export function TodayHomeView({
               onClick={() => (canCreateTask && onCreateTask ? onCreateTask() : onNavigateProjectTab(primaryProject.id, 'board'))}
               className="text-left p-5 rounded-2xl bg-white/70 dark:bg-white/[0.04] border border-slate-200/80 dark:border-white/10 fb-spotlight fb-card-interactive"
             >
-              <span className="font-mono text-[11px] text-slate-400">01</span>
+              <span className="font-mono text-xs text-slate-400">01</span>
               <div className="text-sm font-medium text-slate-900 dark:text-slate-100 mt-1.5 flex items-center justify-between">
                 <span>Add a task</span>
                 <ArrowRight className="w-3.5 h-3.5 text-slate-400" strokeWidth={1.5} aria-hidden="true" />
@@ -195,7 +195,7 @@ export function TodayHomeView({
               onClick={() => onNavigateProjectTab(primaryProject.id, 'sprints')}
               className="text-left p-5 rounded-2xl bg-white/70 dark:bg-white/[0.04] border border-slate-200/80 dark:border-white/10 fb-spotlight fb-card-interactive"
             >
-              <span className="font-mono text-[11px] text-slate-400">02</span>
+              <span className="font-mono text-xs text-slate-400">02</span>
               <div className="text-sm font-medium text-slate-900 dark:text-slate-100 mt-1.5 flex items-center justify-between">
                 <span>Plan your sprint</span>
                 <ArrowRight className="w-3.5 h-3.5 text-slate-400" strokeWidth={1.5} aria-hidden="true" />
@@ -213,7 +213,7 @@ export function TodayHomeView({
               }
               className="text-left p-5 rounded-2xl bg-white/70 dark:bg-white/[0.04] border border-slate-200/80 dark:border-white/10 fb-spotlight fb-card-interactive"
             >
-              <span className="font-mono text-[11px] text-slate-400">03</span>
+              <span className="font-mono text-xs text-slate-400">03</span>
               <div className="text-sm font-medium text-slate-900 dark:text-slate-100 mt-1.5 flex items-center justify-between">
                 <span>{canManageUsers && onOpenTeam ? 'Invite your team' : 'Upload project specs'}</span>
                 <ArrowRight className="w-3.5 h-3.5 text-slate-400" strokeWidth={1.5} aria-hidden="true" />
@@ -282,7 +282,7 @@ export function TodayHomeView({
                     {project.name} — {sprint.name}
                   </span>
                   <span
-                    className={`font-mono text-[11px] tabular-nums shrink-0 ${
+                    className={`font-mono text-xs tabular-nums shrink-0 ${
                       daysLeft <= 2 ? 'text-amber-600 dark:text-amber-400' : 'text-slate-400'
                     }`}
                   >
@@ -334,11 +334,11 @@ export function TodayHomeView({
                     <div className="min-w-0">
                       <div className="flex items-center gap-2">
                         <span className="fb-ledger-stamp">{t.key}</span>
-                        <span className={`text-[11px] font-medium px-1.5 py-0.5 rounded border ${PRIORITY_META[t.priority].badge}`}>
+                        <span className={`text-xs font-medium px-1.5 py-0.5 rounded border ${PRIORITY_META[t.priority].badge}`}>
                           {PRIORITY_META[t.priority].label}
                         </span>
                         {t.blocked && (
-                          <span className="text-[11px] font-medium px-1.5 py-0.5 rounded bg-rose-600 text-white">
+                          <span className="text-xs font-medium px-1.5 py-0.5 rounded bg-rose-600 text-white">
                             Blocked
                           </span>
                         )}
@@ -377,7 +377,7 @@ export function TodayHomeView({
                     <div className="min-w-0">
                       <div className="flex items-center gap-2">
                         <span className="fb-ledger-stamp">{t.key}</span>
-                        <span className={`text-[11px] font-medium px-1.5 py-0.5 rounded border ${PRIORITY_META[t.priority].badge}`}>
+                        <span className={`text-xs font-medium px-1.5 py-0.5 rounded border ${PRIORITY_META[t.priority].badge}`}>
                           {PRIORITY_META[t.priority].label}
                         </span>
                       </div>
@@ -419,7 +419,7 @@ export function TodayHomeView({
                       className="text-left min-w-0 flex-1 hover:text-indigo-600 transition-colors"
                     >
                       <div className="font-medium text-slate-900 dark:text-slate-100 truncate">{m.title}</div>
-                      <div className="font-mono text-[11px] text-slate-400 mt-0.5 tabular-nums">
+                      <div className="font-mono text-xs text-slate-400 mt-0.5 tabular-nums">
                         {m.date === today ? 'Today' : formatDateShort(m.date)} • {m.startTime} {m.timezone} • {m.project.name}
                       </div>
                     </button>
@@ -459,7 +459,7 @@ export function TodayHomeView({
                 >
                   <div className="min-w-0">
                     <div className="font-medium text-slate-900 dark:text-slate-100 truncate">Expense: {e.title}</div>
-                    <div className="text-[11px] text-slate-400 mt-0.5">{e.project.name}</div>
+                    <div className="text-xs text-slate-400 mt-0.5">{e.project.name}</div>
                   </div>
                   <span className="font-mono font-medium tabular-nums text-amber-700 dark:text-amber-300 shrink-0">
                     {formatCurrency(e.amount, e.currency || e.project.currency, true)}
@@ -478,7 +478,7 @@ export function TodayHomeView({
                       <span className="font-mono text-slate-400 mr-1.5">{r.key}</span>
                       {r.title}
                     </div>
-                    <div className="text-[11px] text-slate-400 mt-0.5">{r.project.name} • Awaiting sign-off</div>
+                    <div className="text-xs text-slate-400 mt-0.5">{r.project.name} • Awaiting sign-off</div>
                   </div>
                   <span className="text-xs font-medium text-indigo-600 dark:text-indigo-400 shrink-0">Review</span>
                 </button>
@@ -510,7 +510,7 @@ export function TodayHomeView({
                   >
                     <div className="font-medium text-slate-900 dark:text-slate-100">{n.title}</div>
                     <div className="text-xs text-slate-500 line-clamp-1 mt-0.5">{n.body}</div>
-                    <div className="font-mono text-[11px] text-slate-400 mt-1">{formatRelativeTime(n.createdAt)}</div>
+                    <div className="font-mono text-xs text-slate-400 mt-1">{formatRelativeTime(n.createdAt)}</div>
                   </button>
                 ))}
               </div>

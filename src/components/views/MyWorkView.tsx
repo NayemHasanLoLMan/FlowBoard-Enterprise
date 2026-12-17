@@ -125,11 +125,11 @@ export function MyWorkView({ projects, currentUser, onOpenTask }: MyWorkViewProp
                     <div className="min-w-0">
                       <div className="flex items-center gap-2">
                         <span className="fb-ledger-stamp">{t.key}</span>
-                        <span className={`text-[10px] font-medium px-1.5 py-0.5 rounded border ${PRIORITY_META[t.priority].badge}`}>
+                        <span className={`text-xs font-medium px-1.5 py-0.5 rounded border ${PRIORITY_META[t.priority].badge}`}>
                           {PRIORITY_META[t.priority].label}
                         </span>
                         {t.isDone && (
-                          <span className="text-[10px] font-medium px-1.5 py-0.5 rounded bg-emerald-500/12 text-emerald-700 dark:text-emerald-300">
+                          <span className="text-xs font-medium px-1.5 py-0.5 rounded bg-emerald-500/12 text-emerald-700 dark:text-emerald-300">
                             Done
                           </span>
                         )}
@@ -188,12 +188,12 @@ export function MyWorkView({ projects, currentUser, onOpenTask }: MyWorkViewProp
                       <span className="font-mono text-xs text-slate-400 mr-1.5">{l.taskKey}</span>
                       {l.note}
                     </div>
-                    <div className="font-mono text-[11px] text-slate-400 mt-1 flex items-center gap-2">
+                    <div className="font-mono text-xs text-slate-400 mt-1 flex items-center gap-2">
                       <span>{l.projectName}</span>
                       <span>•</span>
                       <span>{formatDateShort(l.date, true)}</span>
                       <span
-                        className={`px-1.5 py-0.5 rounded text-[10px] font-sans font-medium ${
+                        className={`px-1.5 py-0.5 rounded text-xs font-sans font-medium ${
                           l.status === 'approved'
                             ? 'bg-emerald-500/12 text-emerald-700 dark:text-emerald-300'
                             : l.status === 'rejected'

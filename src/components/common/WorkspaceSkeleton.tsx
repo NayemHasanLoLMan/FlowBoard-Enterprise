@@ -110,7 +110,7 @@ export function WorkspaceSkeleton() {
         {/* Subtle branded status indicator */}
         <div className="fixed bottom-5 right-5 inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 shadow-[0_4px_16px_rgba(0,0,0,0.08)] text-xs text-slate-500 dark:text-slate-400">
           <span className="w-1.5 h-1.5 rounded-full bg-indigo-600" aria-hidden="true" />
-          <span className="font-mono text-[11px]">Preparing workspace</span>
+          <span className="font-mono text-xs">Preparing workspace</span>
         </div>
       </div>
     </div>

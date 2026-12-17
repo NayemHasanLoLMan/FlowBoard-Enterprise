@@ -11,6 +11,15 @@ import type { FlowBoardStore } from './store.js';
  * - Upcoming meetings scheduled for today
  */
 export async function runReminderSweep(db: FlowBoardStore, emailTransport: EmailTransport, orgId?: string): Promise<number> {
+  const targetOrgs = orgId ? [orgId] : await db.listOrganizationIds();
+  let createdCount = 0;
+  for (const currentOrgId of targetOrgs) {
+    createdCount += await runReminderSweepForOrg(db, emailTransport, currentOrgId);
+  }
+  return createdCount;
+}
+
+async function runReminderSweepForOrg(db: FlowBoardStore, emailTransport: EmailTransport, orgId: string): Promise<number> {
   const today = relDate(0);
   const users = await db.getUsers(orgId);
   const userMap = new Map(users.map((u) => [u.id, u]));

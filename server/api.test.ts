@@ -10,6 +10,7 @@ import { createServerApp } from './app';
 import { DEFAULT_SEED_PASSWORD } from './db';
 import { formatIcsDateTime } from './ics';
 import { buildSafeContentDisposition, LocalDiskStorage, validateUploadedBuffer, validateUploadedFile } from './storage';
+import type { FlowBoardStore } from './store';
 
 interface InjectResponse {
   status: number;
@@ -88,6 +89,7 @@ function injectRequest(
 
 describe('FlowBoard Enterprise Backend API & RBAC Integration Suite', () => {
   let app: Express;
+  let store: FlowBoardStore;
   let cleanup: () => void;
 
   beforeAll(() => {
@@ -98,6 +100,7 @@ describe('FlowBoard Enterprise Backend API & RBAC Integration Suite', () => {
       allowDemoLogin: true,
     });
     app = instance.app;
+    store = instance.db;
     cleanup = () => {
       instance.wss?.close();
       void instance.db.close();
@@ -1029,5 +1032,135 @@ describe('FlowBoard Enterprise Backend API & RBAC Integration Suite', () => {
     expect(validateUploadedBuffer(Buffer.from('plain text'), 'payload.html', 'any').ok).toBe(false);
     const paddedXss = Buffer.from(`${' '.repeat(700)}<script>alert(1)</script>`);
     expect(validateUploadedBuffer(paddedXss, 'notes.txt', 'any').ok).toBe(false);
+  });
+
+  it('enforces Developer budget masking, DB rate limiting, Cron reminders, forgot-password, CSV import, custom fields, and comment reactions', async () => {
+    const admin = await loginAs('alex@flowboard.io');
+    const dev = await loginAs('marcus@flowboard.io');
+
+    // 1. Developer budget masking matches docs/SECURITY.md (budget/expenses masked + POST expense 403)
+    const devWsRes = await injectRequest(app, {
+      method: 'GET',
+      url: '/api/v1/workspace',
+      headers: { Cookie: dev.cookie },
+    });
+    expect(devWsRes.status).toBe(200);
+    const devProjects = devWsRes.body.projects as Array<{ totalBudget: number; expenses: unknown[] }>;
+    expect(devProjects.every((p) => p.totalBudget === 0 && p.expenses.length === 0)).toBe(true);
+
+    const devExpBlocked = await injectRequest(app, {
+      method: 'POST',
+      url: '/api/v1/projects/p1/expenses',
+      headers: { Cookie: dev.cookie },
+      body: { title: 'Dev Expense', category: 'Ops', amount: 120 },
+    });
+    expect(devExpBlocked.status).toBe(403);
+
+    // 2. Vercel Cron endpoint rejects missing/wrong CRON_SECRET and accepts valid Bearer secret
+    const prevCron = process.env.CRON_SECRET;
+    process.env.CRON_SECRET = 'cron-test-secret-2026';
+    try {
+      const cronUnauth = await injectRequest(app, { method: 'GET', url: '/api/v1/cron/reminders' });
+      expect(cronUnauth.status).toBe(401);
+
+      const cronBad = await injectRequest(app, {
+        method: 'GET',
+        url: '/api/v1/cron/reminders',
+        headers: { Authorization: 'Bearer wrong-secret' },
+      });
+      expect(cronBad.status).toBe(401);
+
+      const cronOk = await injectRequest(app, {
+        method: 'GET',
+        url: '/api/v1/cron/reminders',
+        headers: { Authorization: 'Bearer cron-test-secret-2026' },
+      });
+      expect(cronOk.status).toBe(200);
+      expect(cronOk.body.ok).toBe(true);
+    } finally {
+      if (prevCron === undefined) delete process.env.CRON_SECRET;
+      else process.env.CRON_SECRET = prevCron;
+    }
+
+    // 3. Self-serve forgot-password returns identical 200 for existing and unknown emails (no enumeration)
+    const fpKnown = await injectRequest(app, {
+      method: 'POST',
+      url: '/api/v1/auth/forgot-password',
+      body: { email: 'marcus@flowboard.io' },
+    });
+    const fpUnknown = await injectRequest(app, {
+      method: 'POST',
+      url: '/api/v1/auth/forgot-password',
+      body: { email: 'does-not-exist@example.com' },
+    });
+    expect(fpKnown.status).toBe(200);
+    expect(fpUnknown.status).toBe(200);
+    expect(fpKnown.body.message).toBe(fpUnknown.body.message);
+
+    // 4. CSV / Jira Task Importer creates tasks with status mapping + audit log
+    const importRes = await injectRequest(app, {
+      method: 'POST',
+      url: '/api/v1/projects/p1/tasks/import',
+      headers: { Cookie: admin.cookie },
+      body: {
+        tasks: [
+          {
+            title: 'Imported Jira Story',
+            description: 'From CSV',
+            issueType: 'story',
+            priority: 'high',
+            status: 'In Progress',
+            storyPoints: 5,
+            tags: ['Migration'],
+          },
+          {
+            title: 'Imported Bug Fix',
+            issueType: 'bug',
+            priority: 'urgent',
+            status: 'Done',
+            storyPoints: 2,
+          },
+        ],
+      },
+    });
+    expect(importRes.status).toBe(201);
+    expect(importRes.body.importedCount).toBe(2);
+
+    // 5. Custom Fields persistence & Comment Emoji Reactions toggle
+    const cfPatch = await injectRequest(app, {
+      method: 'PATCH',
+      url: '/api/v1/projects/p1/tasks/t1',
+      headers: { Cookie: dev.cookie },
+      body: { customFields: { Environment: 'Staging', Customer: 'Acme' } },
+    });
+    expect(cfPatch.status).toBe(200);
+    expect((cfPatch.body.task as { customFields?: Record<string, string> }).customFields?.Environment).toBe('Staging');
+
+    const cRes = await injectRequest(app, {
+      method: 'POST',
+      url: '/api/v1/projects/p1/tasks/t1/comments',
+      headers: { Cookie: dev.cookie },
+      body: { text: '**Checked** `staging` build!' },
+    });
+    expect(cRes.status).toBe(201);
+    const commentId = (cRes.body.comment as { id: string }).id;
+
+    const reactAdd = await injectRequest(app, {
+      method: 'POST',
+      url: `/api/v1/projects/p1/tasks/t1/comments/${commentId}/reactions`,
+      headers: { Cookie: admin.cookie },
+      body: { emoji: '🚀' },
+    });
+    expect(reactAdd.status).toBe(200);
+    const p1AfterReact = (reactAdd.body.workspace as { projects: Array<{ id: string; tasks: Array<{ id: string; comments: Array<{ id: string; reactions?: Record<string, string[]> }> }> }> }).projects.find(
+      (p) => p.id === 'p1'
+    )!;
+    const reactedComment = p1AfterReact.tasks.find((t) => t.id === 't1')!.comments.find((c) => c.id === commentId)!;
+    expect(reactedComment.reactions?.['🚀']).toContain('u1');
+
+    // 6. Persistent DB rate limiter works across consecutive calls
+    expect(await store.consumeRateLimit('test-bucket:1.2.3.4', 2, 60_000)).toBe(true);
+    expect(await store.consumeRateLimit('test-bucket:1.2.3.4', 2, 60_000)).toBe(true);
+    expect(await store.consumeRateLimit('test-bucket:1.2.3.4', 2, 60_000)).toBe(false);
   });
 });
