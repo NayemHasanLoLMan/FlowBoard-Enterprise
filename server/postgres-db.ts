@@ -6,6 +6,7 @@ import { getInitialData } from '../src/data/seed.js';
 import type {
   AuditEntry,
   NotificationPreferences,
+  PersonalApiToken,
   Project,
   ProjectTabId,
   RoleId,
@@ -48,6 +49,9 @@ interface UserRow {
   created_at?: string;
   last_login_at?: string | null;
   login_count?: number;
+  totp_enabled?: boolean | number;
+  totp_secret?: string | null;
+  totp_recovery_json?: string | null;
 }
 
 interface ProjectRow {
@@ -260,10 +264,24 @@ export class PostgresFlowBoardDB implements FlowBoardStore {
         count INTEGER NOT NULL
       );
 
+      CREATE TABLE IF NOT EXISTS api_tokens (
+        id TEXT PRIMARY KEY,
+        user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        name TEXT NOT NULL,
+        prefix TEXT NOT NULL,
+        token_hash TEXT NOT NULL UNIQUE,
+        created_at TEXT NOT NULL,
+        last_used_at TEXT,
+        expires_at TEXT
+      );
+
       ALTER TABLE users ADD COLUMN IF NOT EXISTS is_super_admin BOOLEAN NOT NULL DEFAULT FALSE;
       ALTER TABLE users ADD COLUMN IF NOT EXISTS created_at TEXT NOT NULL DEFAULT '';
       ALTER TABLE users ADD COLUMN IF NOT EXISTS last_login_at TEXT;
       ALTER TABLE users ADD COLUMN IF NOT EXISTS login_count INTEGER NOT NULL DEFAULT 0;
+      ALTER TABLE users ADD COLUMN IF NOT EXISTS totp_enabled BOOLEAN NOT NULL DEFAULT FALSE;
+      ALTER TABLE users ADD COLUMN IF NOT EXISTS totp_secret TEXT;
+      ALTER TABLE users ADD COLUMN IF NOT EXISTS totp_recovery_json TEXT;
     `);
 
       const existingOrg = await client.query<{ id: string }>('SELECT id FROM organizations WHERE id = $1', [
@@ -446,6 +464,7 @@ export class PostgresFlowBoardDB implements FlowBoardStore {
       createdAt: row.created_at || undefined,
       lastLoginAt: row.last_login_at ?? null,
       loginCount: Number(row.login_count ?? 0),
+      totpEnabled: Boolean(row.totp_enabled),
     };
   }
 
@@ -768,6 +787,7 @@ export class PostgresFlowBoardDB implements FlowBoardStore {
     if (merged.status === 'disabled') {
       await this.revokeAllSessionsForUser(id);
       await this.pool.query('DELETE FROM user_invites WHERE user_id = $1', [id]);
+      await this.pool.query('DELETE FROM api_tokens WHERE user_id = $1', [id]);
     }
 
     return this.getUserById(id);
@@ -886,6 +906,126 @@ export class PostgresFlowBoardDB implements FlowBoardStore {
   public async revokeAllSessionsForUser(userId: string): Promise<void> {
     await this.ensureReady();
     await this.pool.query('DELETE FROM sessions WHERE user_id = $1', [userId]);
+  }
+
+  public async createApiToken(
+    userId: string,
+    name: string,
+    expiresInDays?: number | null
+  ): Promise<{ token: string; record: PersonalApiToken }> {
+    await this.ensureReady();
+    const rawSecret = crypto.randomBytes(24).toString('base64url');
+    const token = `fb_pat_${rawSecret}`;
+    const prefix = token.slice(0, 14);
+    const tokenHash = hashSessionToken(token);
+    const id = `pat-${Date.now()}-${crypto.randomBytes(3).toString('hex')}`;
+    const now = new Date();
+    const createdAt = now.toISOString();
+    const expiresAt =
+      expiresInDays && expiresInDays > 0
+        ? new Date(now.getTime() + expiresInDays * 86_400_000).toISOString()
+        : null;
+    await this.pool.query(
+      `INSERT INTO api_tokens (id, user_id, name, prefix, token_hash, created_at, last_used_at, expires_at)
+       VALUES ($1, $2, $3, $4, $5, $6, NULL, $7)`,
+      [id, userId, name.trim(), prefix, tokenHash, createdAt, expiresAt]
+    );
+    return {
+      token,
+      record: { id, name: name.trim(), prefix, createdAt, lastUsedAt: null, expiresAt },
+    };
+  }
+
+  public async listApiTokens(userId: string): Promise<PersonalApiToken[]> {
+    await this.ensureReady();
+    const res = await this.pool.query<{
+      id: string;
+      name: string;
+      prefix: string;
+      created_at: string;
+      last_used_at: string | null;
+      expires_at: string | null;
+    }>(
+      'SELECT id, name, prefix, created_at, last_used_at, expires_at FROM api_tokens WHERE user_id = $1 ORDER BY created_at DESC',
+      [userId]
+    );
+    return res.rows.map((r) => ({
+      id: r.id,
+      name: r.name,
+      prefix: r.prefix,
+      createdAt: r.created_at,
+      lastUsedAt: r.last_used_at ?? null,
+      expiresAt: r.expires_at ?? null,
+    }));
+  }
+
+  public async revokeApiToken(tokenId: string, userId: string): Promise<boolean> {
+    await this.ensureReady();
+    const res = await this.pool.query('DELETE FROM api_tokens WHERE id = $1 AND user_id = $2', [tokenId, userId]);
+    return (res.rowCount ?? 0) > 0;
+  }
+
+  public async getUserByApiToken(rawToken: string): Promise<{ user: User; tokenId: string } | null> {
+    await this.ensureReady();
+    if (!rawToken.startsWith('fb_pat_')) return null;
+    const tokenHash = hashSessionToken(rawToken);
+    const res = await this.pool.query<{ id: string; user_id: string; expires_at: string | null }>(
+      'SELECT id, user_id, expires_at FROM api_tokens WHERE token_hash = $1',
+      [tokenHash]
+    );
+    const row = res.rows[0];
+    if (!row) return null;
+    if (row.expires_at && Date.parse(row.expires_at) <= Date.now()) {
+      await this.pool.query('DELETE FROM api_tokens WHERE id = $1', [row.id]);
+      return null;
+    }
+    const user = await this.getUserById(row.user_id);
+    if (!user || user.status !== 'active') return null;
+    await this.pool.query('UPDATE api_tokens SET last_used_at = $1 WHERE id = $2', [new Date().toISOString(), row.id]);
+    return { user, tokenId: row.id };
+  }
+
+  public async getUserTotpAuth(
+    userId: string
+  ): Promise<{ enabled: boolean; secret: string; recoveryHashes: string[] } | null> {
+    await this.ensureReady();
+    const res = await this.pool.query<{
+      totp_enabled: boolean | null;
+      totp_secret: string | null;
+      totp_recovery_json: string | null;
+    }>('SELECT totp_enabled, totp_secret, totp_recovery_json FROM users WHERE id = $1', [userId]);
+    const row = res.rows[0];
+    if (!row) return null;
+    let recoveryHashes: string[] = [];
+    try {
+      const parsed = JSON.parse(row.totp_recovery_json || '[]');
+      if (Array.isArray(parsed)) recoveryHashes = parsed.filter((x): x is string => typeof x === 'string');
+    } catch {
+      recoveryHashes = [];
+    }
+    return { enabled: Boolean(row.totp_enabled), secret: row.totp_secret || '', recoveryHashes };
+  }
+
+  public async setUserTotp(
+    userId: string,
+    config: { enabled: boolean; secret: string; recoveryHashes: string[] }
+  ): Promise<void> {
+    await this.ensureReady();
+    await this.pool.query(
+      'UPDATE users SET totp_enabled = $1, totp_secret = $2, totp_recovery_json = $3 WHERE id = $4',
+      [config.enabled, config.enabled ? config.secret : null, JSON.stringify(config.enabled ? config.recoveryHashes : []), userId]
+    );
+  }
+
+  public async consumeRecoveryCodeHash(userId: string, codeHash: string): Promise<boolean> {
+    const auth = await this.getUserTotpAuth(userId);
+    if (!auth || !auth.enabled || !auth.recoveryHashes.includes(codeHash)) return false;
+    const remaining = auth.recoveryHashes.filter((h) => h !== codeHash);
+    await this.pool.query('UPDATE users SET totp_recovery_json = $1 WHERE id = $2', [
+      JSON.stringify(remaining),
+      userId,
+    ]);
+    return true;
   }
 
   private mapProject(row: ProjectRow): Project {

@@ -11,6 +11,7 @@ import { DEFAULT_SEED_PASSWORD } from './db';
 import { formatIcsDateTime } from './ics';
 import { buildSafeContentDisposition, LocalDiskStorage, validateUploadedBuffer, validateUploadedFile } from './storage';
 import type { FlowBoardStore } from './store';
+import { computeTotpCode } from './totp';
 
 interface InjectResponse {
   status: number;
@@ -1162,5 +1163,185 @@ describe('FlowBoard Enterprise Backend API & RBAC Integration Suite', () => {
     expect(await store.consumeRateLimit('test-bucket:1.2.3.4', 2, 60_000)).toBe(true);
     expect(await store.consumeRateLimit('test-bucket:1.2.3.4', 2, 60_000)).toBe(true);
     expect(await store.consumeRateLimit('test-bucket:1.2.3.4', 2, 60_000)).toBe(false);
+  });
+
+  it('supports Personal API Tokens, TOTP 2FA enrollment/login/recovery, and RBAC-enforced MCP server tools', async () => {
+    const admin = await loginAs('alex@flowboard.io');
+    const viewer = await loginAs('elena@clientcorp.com');
+
+    // 1. Personal API Token create, Bearer auth, list masking, and revoke
+    const patRes = await injectRequest(app, {
+      method: 'POST',
+      url: '/api/v1/auth/tokens',
+      headers: { Cookie: admin.cookie },
+      body: { name: 'CI Agent Token', expiresInDays: 30 },
+    });
+    expect(patRes.status).toBe(201);
+    const adminPat = String(patRes.body.token || '');
+    const adminPatId = (patRes.body.record as { id: string }).id;
+    expect(adminPat.startsWith('fb_pat_')).toBe(true);
+
+    const patWs = await injectRequest(app, {
+      method: 'GET',
+      url: '/api/v1/workspace',
+      headers: { Authorization: `Bearer ${adminPat}` },
+    });
+    expect(patWs.status).toBe(200);
+
+    // 2. Built-in MCP Server via Admin PAT vs Client Viewer PAT
+    const mcpInit = await injectRequest(app, {
+      method: 'POST',
+      url: '/api/v1/mcp',
+      headers: { Authorization: `Bearer ${adminPat}` },
+      body: { jsonrpc: '2.0', id: 1, method: 'initialize', params: {} },
+    });
+    expect(mcpInit.status).toBe(200);
+    expect((mcpInit.body.result as { serverInfo: { name: string } }).serverInfo.name).toBe('flowboard-enterprise');
+
+    const adminTools = await injectRequest(app, {
+      method: 'POST',
+      url: '/api/v1/mcp',
+      headers: { Authorization: `Bearer ${adminPat}` },
+      body: { jsonrpc: '2.0', id: 2, method: 'tools/list', params: {} },
+    });
+    const adminToolNames = ((adminTools.body.result as { tools: Array<{ name: string }> }).tools || []).map((t) => t.name);
+    expect(adminToolNames).toContain('get_evm_financials');
+    expect(adminToolNames).toContain('create_task');
+
+    const mcpCreate = await injectRequest(app, {
+      method: 'POST',
+      url: '/api/v1/mcp',
+      headers: { Authorization: `Bearer ${adminPat}` },
+      body: {
+        jsonrpc: '2.0',
+        id: 3,
+        method: 'tools/call',
+        params: { name: 'create_task', arguments: { projectId: 'p1', title: 'MCP Automated Task', priority: 'high' } },
+      },
+    });
+    expect(mcpCreate.status).toBe(200);
+    const createdText = (mcpCreate.body.result as { content: Array<{ text: string }> }).content[0].text;
+    expect(createdText).toContain('MCP Automated Task');
+
+    const viewerPatRes = await injectRequest(app, {
+      method: 'POST',
+      url: '/api/v1/auth/tokens',
+      headers: { Cookie: viewer.cookie },
+      body: { name: 'Viewer ReadOnly MCP' },
+    });
+    expect(viewerPatRes.status).toBe(201);
+    const viewerPat = String(viewerPatRes.body.token || '');
+
+    const viewerTools = await injectRequest(app, {
+      method: 'POST',
+      url: '/api/v1/mcp',
+      headers: { Authorization: `Bearer ${viewerPat}` },
+      body: { jsonrpc: '2.0', id: 4, method: 'tools/list', params: {} },
+    });
+    const viewerToolNames = ((viewerTools.body.result as { tools: Array<{ name: string }> }).tools || []).map((t) => t.name);
+    expect(viewerToolNames).not.toContain('get_evm_financials');
+    expect(viewerToolNames).not.toContain('create_task');
+
+    const viewerEvmBlocked = await injectRequest(app, {
+      method: 'POST',
+      url: '/api/v1/mcp',
+      headers: { Authorization: `Bearer ${viewerPat}` },
+      body: {
+        jsonrpc: '2.0',
+        id: 5,
+        method: 'tools/call',
+        params: { name: 'get_evm_financials', arguments: { projectId: 'p1' } },
+      },
+    });
+    expect((viewerEvmBlocked.body.result as { isError?: boolean }).isError).toBe(true);
+
+    // Revoke Admin PAT -> immediately rejected with 401
+    const revokePat = await injectRequest(app, {
+      method: 'DELETE',
+      url: `/api/v1/auth/tokens/${adminPatId}`,
+      headers: { Cookie: admin.cookie },
+    });
+    expect(revokePat.status).toBe(200);
+
+    const stalePat = await injectRequest(app, {
+      method: 'GET',
+      url: '/api/v1/workspace',
+      headers: { Authorization: `Bearer ${adminPat}` },
+    });
+    expect(stalePat.status).toBe(401);
+
+    // 3. TOTP 2FA setup, enrollment, login challenge, recovery code single-use, and disable
+    const setup2fa = await injectRequest(app, {
+      method: 'POST',
+      url: '/api/v1/auth/2fa/setup',
+      headers: { Cookie: admin.cookie },
+    });
+    expect(setup2fa.status).toBe(200);
+    const secret = String(setup2fa.body.secret || '');
+    const recoveryCodes = setup2fa.body.recoveryCodes as string[];
+    expect(secret.length).toBeGreaterThanOrEqual(16);
+    expect(recoveryCodes).toHaveLength(8);
+
+    const badEnable = await injectRequest(app, {
+      method: 'POST',
+      url: '/api/v1/auth/2fa/enable',
+      headers: { Cookie: admin.cookie },
+      body: { secret, code: '000000', recoveryCodes },
+    });
+    expect(badEnable.status).toBe(400);
+
+    const validCode = computeTotpCode(secret);
+    const okEnable = await injectRequest(app, {
+      method: 'POST',
+      url: '/api/v1/auth/2fa/enable',
+      headers: { Cookie: admin.cookie },
+      body: { secret, code: validCode, recoveryCodes },
+    });
+    expect(okEnable.status).toBe(200);
+    expect((okEnable.body.user as { totpEnabled?: boolean }).totpEnabled).toBe(true);
+
+    // Login without TOTP returns requiresTotp challenge (no cookie)
+    const loginStep1 = await injectRequest(app, {
+      method: 'POST',
+      url: '/api/v1/auth/login',
+      body: { email: 'alex@flowboard.io', password: DEFAULT_SEED_PASSWORD },
+    });
+    expect(loginStep1.status).toBe(200);
+    expect(loginStep1.body.requiresTotp).toBe(true);
+    const challengeToken = String(loginStep1.body.challengeToken || '');
+
+    // Verify with real TOTP code succeeds
+    const verifyOk = await injectRequest(app, {
+      method: 'POST',
+      url: '/api/v1/auth/verify-2fa',
+      body: { challengeToken, code: computeTotpCode(secret) },
+    });
+    expect(verifyOk.status).toBe(200);
+    expect(verifyOk.headers['set-cookie']).toBeTruthy();
+
+    // Recovery code works ONCE and fails on reuse
+    const recOk = await injectRequest(app, {
+      method: 'POST',
+      url: '/api/v1/auth/verify-2fa',
+      body: { challengeToken, code: recoveryCodes[0] },
+    });
+    expect(recOk.status).toBe(200);
+
+    const recReuse = await injectRequest(app, {
+      method: 'POST',
+      url: '/api/v1/auth/verify-2fa',
+      body: { challengeToken, code: recoveryCodes[0] },
+    });
+    expect(recReuse.status).toBe(401);
+
+    // Disable 2FA cleanly
+    const disable2fa = await injectRequest(app, {
+      method: 'POST',
+      url: '/api/v1/auth/2fa/disable',
+      headers: { Cookie: admin.cookie },
+      body: { currentPassword: DEFAULT_SEED_PASSWORD },
+    });
+    expect(disable2fa.status).toBe(200);
+    expect((disable2fa.body.user as { totpEnabled?: boolean }).totpEnabled).toBe(false);
   });
 });

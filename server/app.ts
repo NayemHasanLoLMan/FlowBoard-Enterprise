@@ -43,6 +43,7 @@ import { hasDependencyCycle } from '../src/utils/scheduling.js';
 import {
   clearSessionCookie,
   getClientIp,
+  hashSessionToken,
   parseCookieHeader,
   sanitizeWorkspaceForUser,
   SESSION_COOKIE_NAME,
@@ -53,10 +54,20 @@ import {
 import { FlowBoardDB, OptimisticLockError } from './db.js';
 import { createEmailTransport } from './email.js';
 import { buildMeetingIcs, buildWorkspaceIcs } from './ics.js';
+import { handleMcpRequest } from './mcp.js';
 import { PostgresFlowBoardDB } from './postgres-db.js';
 import { runReminderSweep } from './reminders.js';
 import { LocalDiskStorage, type StorageProvider, validateUploadedBuffer, VercelBlobStorage } from './storage.js';
 import type { AdminBootstrapConfig, FlowBoardStore, SeedMode } from './store.js';
+import {
+  buildOtpAuthUri,
+  createTotpChallengeToken,
+  generateRecoveryCodes,
+  generateTotpSecret,
+  normalizeRecoveryCode,
+  verifyTotpChallengeToken,
+  verifyTotpCode,
+} from './totp.js';
 
 interface AuthenticatedRequest extends Request {
   user?: User;
@@ -351,13 +362,18 @@ export function createServerApp(options: ServerOptions = {}) {
     })
   );
 
-  // Defense-in-depth CSRF protection (Origin + Fetch Metadata) on mutating API calls
+  // Defense-in-depth CSRF protection (Origin + Fetch Metadata) on mutating cookie-authenticated API calls
   app.use((req: Request, res: Response, next: NextFunction) => {
     if (req.method === 'GET' || req.method === 'HEAD' || req.method === 'OPTIONS') {
       next();
       return;
     }
     if (req.path.startsWith('/api/v1/webhooks/git/')) {
+      next();
+      return;
+    }
+    const authHeader = String(req.headers.authorization || '');
+    if (authHeader.startsWith('Bearer fb_pat_')) {
       next();
       return;
     }
@@ -409,7 +425,26 @@ export function createServerApp(options: ServerOptions = {}) {
   const taskUpload = createUploadMiddleware(10 * 1024 * 1024);
   const vaultUpload = createUploadMiddleware(25 * 1024 * 1024);
 
+  const totpSigningKey = crypto
+    .createHash('sha256')
+    .update(process.env.CRON_SECRET || process.env.DATABASE_URL || 'flowboard-totp-challenge-dev-key')
+    .digest('hex');
+
   async function requireAuth(req: AuthenticatedRequest, res: Response, next: NextFunction): Promise<void> {
+    const authHeader = String(req.headers.authorization || '');
+    if (authHeader.startsWith('Bearer ')) {
+      const rawPat = authHeader.slice(7).trim();
+      const patResolved = await db.getUserByApiToken(rawPat);
+      if (!patResolved) {
+        res.status(401).json({ error: 'API token is invalid or expired' });
+        return;
+      }
+      req.user = patResolved.user;
+      req.perms = getPermissions(patResolved.user.role);
+      req.sessionId = `pat:${patResolved.tokenId}`;
+      next();
+      return;
+    }
     const token = req.cookies?.[SESSION_COOKIE_NAME];
     if (!token || typeof token !== 'string') {
       res.status(401).json({ error: 'Authentication required' });
@@ -639,8 +674,34 @@ export function createServerApp(options: ServerOptions = {}) {
   });
 
   // --- Auth Routes ---
+  const completeLoginSession = async (req: Request, res: Response, user: User, methodNote?: string) => {
+    const { token } = await db.createSession(user.id, getClientIp(req), req.headers['user-agent'] || '');
+    setSessionCookie(res, token);
+    await db.appendAudit(
+      {
+        userId: user.id,
+        action: methodNote ? `signed in (${methodNote})` : 'signed in',
+        target: user.email,
+        project: 'Workspace',
+        projectId: null,
+        category: 'auth',
+        details: `IP: ${getClientIp(req)}`,
+      },
+      userOrgId(user)
+    );
+    const workspace = await buildSanitizedWorkspace(user);
+    const safeUser = workspace.users.find((u) => u.id === user.id) ?? user;
+    res.json({ user: safeUser, workspace });
+  };
+
   app.post('/api/v1/auth/login', authRateLimiter, async (req, res) => {
-    const parsed = z.object({ email: z.string().email(), password: z.string().min(1) }).safeParse(req.body);
+    const parsed = z
+      .object({
+        email: z.string().email(),
+        password: z.string().min(1),
+        totpCode: z.string().trim().max(32).optional(),
+      })
+      .safeParse(req.body);
     if (!parsed.success) {
       res.status(400).json({ error: 'Valid email and password are required' });
       return;
@@ -650,23 +711,192 @@ export function createServerApp(options: ServerOptions = {}) {
       res.status(401).json({ error: 'Invalid email or password' });
       return;
     }
-    const { token } = await db.createSession(found.user.id, getClientIp(req), req.headers['user-agent'] || '');
-    setSessionCookie(res, token);
+
+    const totp = await db.getUserTotpAuth(found.user.id);
+    if (totp?.enabled && totp.secret) {
+      if (!parsed.data.totpCode) {
+        const challengeToken = createTotpChallengeToken(found.user.id, totpSigningKey);
+        res.json({ requiresTotp: true, challengeToken });
+        return;
+      }
+      const validTotp = verifyTotpCode(totp.secret, parsed.data.totpCode);
+      const validRecovery = !validTotp
+        ? await db.consumeRecoveryCodeHash(found.user.id, hashSessionToken(normalizeRecoveryCode(parsed.data.totpCode)))
+        : false;
+      if (!validTotp && !validRecovery) {
+        res.status(401).json({ error: 'Invalid authenticator or recovery code' });
+        return;
+      }
+      await completeLoginSession(req, res, found.user, validRecovery ? '2FA recovery' : '2FA');
+      return;
+    }
+
+    await completeLoginSession(req, res, found.user);
+  });
+
+  app.post('/api/v1/auth/verify-2fa', authRateLimiter, async (req, res) => {
+    const parsed = z
+      .object({
+        challengeToken: z.string().min(10),
+        code: z.string().trim().min(4).max(32),
+      })
+      .safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Valid challenge token and 6-digit code are required' });
+      return;
+    }
+    const userId = verifyTotpChallengeToken(parsed.data.challengeToken, totpSigningKey);
+    if (!userId) {
+      res.status(401).json({ error: '2FA verification challenge expired. Please sign in again.' });
+      return;
+    }
+    const user = await db.getUserById(userId);
+    const totp = user ? await db.getUserTotpAuth(user.id) : null;
+    if (!user || user.status !== 'active' || !totp?.enabled || !totp.secret) {
+      res.status(401).json({ error: 'Account unavailable for 2FA verification' });
+      return;
+    }
+    const validTotp = verifyTotpCode(totp.secret, parsed.data.code);
+    const validRecovery = !validTotp
+      ? await db.consumeRecoveryCodeHash(user.id, hashSessionToken(normalizeRecoveryCode(parsed.data.code)))
+      : false;
+    if (!validTotp && !validRecovery) {
+      res.status(401).json({ error: 'Invalid authenticator or recovery code' });
+      return;
+    }
+    await completeLoginSession(req, res, user, validRecovery ? '2FA recovery' : '2FA');
+  });
+
+  app.post('/api/v1/auth/2fa/setup', requireAuth, async (req: AuthenticatedRequest, res) => {
+    const secret = generateTotpSecret();
+    const otpAuthUri = buildOtpAuthUri({
+      issuer: 'FlowBoard Enterprise',
+      email: req.user!.email,
+      secret,
+    });
+    const recoveryCodes = generateRecoveryCodes(8);
+    res.json({ secret, otpAuthUri, recoveryCodes });
+  });
+
+  app.post('/api/v1/auth/2fa/enable', requireAuth, authRateLimiter, async (req: AuthenticatedRequest, res) => {
+    const parsed = z
+      .object({
+        secret: z.string().trim().min(16).max(64),
+        code: z.string().trim().min(6).max(12),
+        recoveryCodes: z.array(z.string().min(6).max(20)).min(4).max(12),
+      })
+      .safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Valid TOTP secret, 6-digit code, and recovery codes are required' });
+      return;
+    }
+    if (!verifyTotpCode(parsed.data.secret, parsed.data.code)) {
+      res.status(400).json({ error: 'Invalid 6-digit authenticator code. Check your device clock and try again.' });
+      return;
+    }
+    const recoveryHashes = parsed.data.recoveryCodes.map((c) => hashSessionToken(normalizeRecoveryCode(c)));
+    await db.setUserTotp(req.user!.id, { enabled: true, secret: parsed.data.secret, recoveryHashes });
     await db.appendAudit(
       {
-        userId: found.user.id,
-        action: 'signed in',
-        target: found.user.email,
+        userId: req.user!.id,
+        action: 'enabled 2FA authenticator',
+        target: req.user!.email,
         project: 'Workspace',
         projectId: null,
         category: 'auth',
-        details: `IP: ${getClientIp(req)}`,
       },
-      userOrgId(found.user)
+      userOrgId(req.user)
     );
-    const workspace = await buildSanitizedWorkspace(found.user);
-    const safeUser = workspace.users.find((u) => u.id === found.user.id) ?? found.user;
-    res.json({ user: safeUser, workspace });
+    const updatedUser = (await db.getUserById(req.user!.id))!;
+    res.json({ ok: true, user: updatedUser, workspace: await buildSanitizedWorkspace(updatedUser) });
+  });
+
+  app.post('/api/v1/auth/2fa/disable', requireAuth, authRateLimiter, async (req: AuthenticatedRequest, res) => {
+    const parsed = z.object({ currentPassword: z.string().min(1) }).safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Current password is required to disable 2FA' });
+      return;
+    }
+    const found = await db.getUserAuthByEmail(req.user!.email);
+    if (!found || !verifyPassword(parsed.data.currentPassword, found.passwordHash)) {
+      res.status(401).json({ error: 'Current password is incorrect' });
+      return;
+    }
+    await db.setUserTotp(req.user!.id, { enabled: false, secret: '', recoveryHashes: [] });
+    await db.appendAudit(
+      {
+        userId: req.user!.id,
+        action: 'disabled 2FA authenticator',
+        target: req.user!.email,
+        project: 'Workspace',
+        projectId: null,
+        category: 'auth',
+      },
+      userOrgId(req.user)
+    );
+    const updatedUser = (await db.getUserById(req.user!.id))!;
+    res.json({ ok: true, user: updatedUser, workspace: await buildSanitizedWorkspace(updatedUser) });
+  });
+
+  // --- Personal API Tokens (PATs) ---
+  app.get('/api/v1/auth/tokens', requireAuth, async (req: AuthenticatedRequest, res) => {
+    res.json({ tokens: await db.listApiTokens(req.user!.id) });
+  });
+
+  app.post('/api/v1/auth/tokens', requireAuth, async (req: AuthenticatedRequest, res) => {
+    const parsed = z
+      .object({
+        name: z.string().trim().min(2).max(60),
+        expiresInDays: z.number().int().min(1).max(365).nullable().optional(),
+      })
+      .safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Token name (2–60 chars) is required' });
+      return;
+    }
+    const created = await db.createApiToken(req.user!.id, parsed.data.name, parsed.data.expiresInDays ?? 90);
+    await db.appendAudit(
+      {
+        userId: req.user!.id,
+        action: 'created personal API token',
+        target: `${created.record.name} (${created.record.prefix}…)`,
+        project: 'Workspace',
+        projectId: null,
+        category: 'auth',
+      },
+      userOrgId(req.user)
+    );
+    res.status(201).json(created);
+  });
+
+  app.delete('/api/v1/auth/tokens/:tokenId', requireAuth, async (req: AuthenticatedRequest, res) => {
+    const ok = await db.revokeApiToken(String(req.params.tokenId), req.user!.id);
+    if (!ok) {
+      res.status(404).json({ error: 'API token not found' });
+      return;
+    }
+    await db.appendAudit(
+      {
+        userId: req.user!.id,
+        action: 'revoked personal API token',
+        target: String(req.params.tokenId),
+        project: 'Workspace',
+        projectId: null,
+        category: 'auth',
+      },
+      userOrgId(req.user)
+    );
+    res.json({ ok: true });
+  });
+
+  // --- Built-in RBAC-Enforced MCP Server (Streamable HTTP JSON-RPC 2.0) ---
+  app.post('/api/v1/mcp', requireAuth, async (req: AuthenticatedRequest, res) => {
+    const result = await handleMcpRequest(req.body as Record<string, unknown>, req.user!, db);
+    if (result.status === 202) {
+      res.status(202).end();
+      return;
+    }
+    res.status(result.status).json(result.payload);
   });
 
   app.post('/api/v1/auth/register', authRateLimiter, async (req, res) => {

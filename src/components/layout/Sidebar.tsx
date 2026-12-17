@@ -336,18 +336,16 @@ export function Sidebar({
                 setMobileOpen(false);
               }}
             />
-            {perms.canViewUsers && (
-              <SidebarBtn
-                icon={Shield}
-                label="Team & access"
-                active={navMode === 'team'}
-                collapsed={collapsed}
-                onClick={() => {
-                  setNavMode('team');
-                  setMobileOpen(false);
-                }}
-              />
-            )}
+            <SidebarBtn
+              icon={Shield}
+              label={perms.canViewUsers ? 'Team & access' : 'Security & API'}
+              active={navMode === 'team'}
+              collapsed={collapsed}
+              onClick={() => {
+                setNavMode('team');
+                setMobileOpen(false);
+              }}
+            />
             {currentUser.isSuperAdmin && (
               <SidebarBtn
                 icon={Crown}

@@ -108,6 +108,16 @@ export interface User {
   createdAt?: string;
   lastLoginAt?: string | null;
   loginCount?: number;
+  totpEnabled?: boolean;
+}
+
+export interface PersonalApiToken {
+  id: string;
+  name: string;
+  prefix: string;
+  createdAt: string;
+  lastUsedAt: string | null;
+  expiresAt: string | null;
 }
 
 export interface AuditEntry {

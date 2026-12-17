@@ -117,7 +117,8 @@ interface WorkspaceContextValue {
   applyWorkspace: (ws: WorkspaceData) => void;
   refreshWorkspace: () => Promise<void>;
   toggleTheme: () => Promise<void>;
-  login: (email: string, password: string) => Promise<boolean>;
+  login: (email: string, password: string) => Promise<{ ok: boolean; requiresTotp?: boolean; challengeToken?: string }>;
+  verify2fa: (challengeToken: string, code: string) => Promise<boolean>;
   register: (payload: { name: string; email: string; password: string; title?: string; orgName?: string }) => Promise<boolean>;
   acceptInvite: (token: string, password: string) => Promise<boolean>;
   demoLogin: (userId: string) => Promise<void>;
@@ -347,9 +348,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
   const perms = useMemo(() => getPermissions(currentUser?.role ?? 'viewer'), [currentUser?.role]);
 
   const safeNavMode: NavMode =
-    (navMode === 'team' && !perms.canViewUsers) || (navMode === 'superadmin' && !currentUser?.isSuperAdmin)
-      ? 'today'
-      : navMode;
+    navMode === 'superadmin' && !currentUser?.isSuperAdmin ? 'today' : navMode;
   const safeProjectTab: ProjectTabId =
     (projectTab === 'budget' && !perms.canViewBudget) ||
     (projectTab === 'repo' && !perms.canViewRepo) ||
@@ -412,16 +411,36 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
   }, [data.theme]);
 
   const login = useCallback(
-    async (email: string, password: string): Promise<boolean> => {
+    async (email: string, password: string): Promise<{ ok: boolean; requiresTotp?: boolean; challengeToken?: string }> => {
       try {
         const res = await api.login(email, password);
+        if ('requiresTotp' in res) {
+          return { ok: false, requiresTotp: true, challengeToken: res.challengeToken };
+        }
         setCurrentUser(res.user);
         setData({ ...res.workspace, theme: getStoredTheme() });
         setNavMode('today');
         addToast(`Signed in as ${res.user.name} (${ROLES[res.user.role].label})`, 'success');
-        return true;
+        return { ok: true };
       } catch (err) {
         addToast(err instanceof Error ? err.message : 'Sign-in failed', 'error');
+        return { ok: false };
+      }
+    },
+    [addToast]
+  );
+
+  const verify2fa = useCallback(
+    async (challengeToken: string, code: string): Promise<boolean> => {
+      try {
+        const res = await api.verify2fa(challengeToken, code);
+        setCurrentUser(res.user);
+        setData({ ...res.workspace, theme: getStoredTheme() });
+        setNavMode('today');
+        addToast(`Verified 2FA — signed in as ${res.user.name}`, 'success');
+        return true;
+      } catch (err) {
+        addToast(err instanceof Error ? err.message : '2FA verification failed', 'error');
         return false;
       }
     },
@@ -571,6 +590,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       refreshWorkspace,
       toggleTheme,
       login,
+      verify2fa,
       register,
       acceptInvite,
       demoLogin,
@@ -604,6 +624,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       refreshWorkspace,
       toggleTheme,
       login,
+      verify2fa,
       register,
       acceptInvite,
       demoLogin,

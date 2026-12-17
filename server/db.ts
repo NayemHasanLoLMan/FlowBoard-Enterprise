@@ -7,6 +7,7 @@ import { getInitialData } from '../src/data/seed.js';
 import type {
   AuditEntry,
   NotificationPreferences,
+  PersonalApiToken,
   Project,
   ProjectTabId,
   RoleId,
@@ -52,6 +53,9 @@ interface UserRow {
   created_at?: string;
   last_login_at?: string | null;
   login_count?: number;
+  totp_enabled?: number;
+  totp_secret?: string | null;
+  totp_recovery_json?: string | null;
 }
 
 interface ProjectRow {
@@ -245,12 +249,26 @@ export class FlowBoardDB implements FlowBoardStore {
         window_start INTEGER NOT NULL,
         count INTEGER NOT NULL
       );
+
+      CREATE TABLE IF NOT EXISTS api_tokens (
+        id TEXT PRIMARY KEY,
+        user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        name TEXT NOT NULL,
+        prefix TEXT NOT NULL,
+        token_hash TEXT NOT NULL UNIQUE,
+        created_at TEXT NOT NULL,
+        last_used_at TEXT,
+        expires_at TEXT
+      );
     `);
 
     this.ensureColumn('users', 'is_super_admin', 'INTEGER NOT NULL DEFAULT 0');
     this.ensureColumn('users', 'created_at', "TEXT NOT NULL DEFAULT ''");
     this.ensureColumn('users', 'last_login_at', 'TEXT');
     this.ensureColumn('users', 'login_count', 'INTEGER NOT NULL DEFAULT 0');
+    this.ensureColumn('users', 'totp_enabled', 'INTEGER NOT NULL DEFAULT 0');
+    this.ensureColumn('users', 'totp_secret', 'TEXT');
+    this.ensureColumn('users', 'totp_recovery_json', 'TEXT');
     this.ensureColumn('users', 'notification_prefs_json', "TEXT NOT NULL DEFAULT '{}'");
     this.ensureColumn('projects', 'revision', 'INTEGER NOT NULL DEFAULT 1');
     this.ensureColumn('projects', 'webhook_secret', "TEXT NOT NULL DEFAULT ''");
@@ -471,6 +489,7 @@ export class FlowBoardDB implements FlowBoardStore {
       createdAt: row.created_at || undefined,
       lastLoginAt: row.last_login_at ?? null,
       loginCount: Number(row.login_count ?? 0),
+      totpEnabled: row.totp_enabled === 1,
     };
   }
 
@@ -768,6 +787,7 @@ export class FlowBoardDB implements FlowBoardStore {
     if (merged.status === 'disabled') {
       this.db.prepare('DELETE FROM sessions WHERE user_id = ?').run(id);
       this.db.prepare('DELETE FROM user_invites WHERE user_id = ?').run(id);
+      this.db.prepare('DELETE FROM api_tokens WHERE user_id = ?').run(id);
     }
 
     return this.getUserByIdSync(id);
@@ -875,6 +895,113 @@ export class FlowBoardDB implements FlowBoardStore {
 
   public async revokeAllSessionsForUser(userId: string): Promise<void> {
     this.db.prepare('DELETE FROM sessions WHERE user_id = ?').run(userId);
+  }
+
+  public async createApiToken(
+    userId: string,
+    name: string,
+    expiresInDays?: number | null
+  ): Promise<{ token: string; record: PersonalApiToken }> {
+    const rawSecret = crypto.randomBytes(24).toString('base64url');
+    const token = `fb_pat_${rawSecret}`;
+    const prefix = token.slice(0, 14);
+    const tokenHash = hashSessionToken(token);
+    const id = `pat-${Date.now()}-${crypto.randomBytes(3).toString('hex')}`;
+    const now = new Date();
+    const createdAt = now.toISOString();
+    const expiresAt =
+      expiresInDays && expiresInDays > 0
+        ? new Date(now.getTime() + expiresInDays * 86_400_000).toISOString()
+        : null;
+    this.db
+      .prepare(
+        `INSERT INTO api_tokens (id, user_id, name, prefix, token_hash, created_at, last_used_at, expires_at)
+         VALUES (?, ?, ?, ?, ?, ?, NULL, ?)`
+      )
+      .run(id, userId, name.trim(), prefix, tokenHash, createdAt, expiresAt);
+    return {
+      token,
+      record: { id, name: name.trim(), prefix, createdAt, lastUsedAt: null, expiresAt },
+    };
+  }
+
+  public async listApiTokens(userId: string): Promise<PersonalApiToken[]> {
+    const rows = this.db
+      .prepare('SELECT id, name, prefix, created_at, last_used_at, expires_at FROM api_tokens WHERE user_id = ? ORDER BY created_at DESC')
+      .all(userId) as Array<{
+      id: string;
+      name: string;
+      prefix: string;
+      created_at: string;
+      last_used_at: string | null;
+      expires_at: string | null;
+    }>;
+    return rows.map((r) => ({
+      id: r.id,
+      name: r.name,
+      prefix: r.prefix,
+      createdAt: r.created_at,
+      lastUsedAt: r.last_used_at ?? null,
+      expiresAt: r.expires_at ?? null,
+    }));
+  }
+
+  public async revokeApiToken(tokenId: string, userId: string): Promise<boolean> {
+    const info = this.db.prepare('DELETE FROM api_tokens WHERE id = ? AND user_id = ?').run(tokenId, userId);
+    return Number(info.changes) > 0;
+  }
+
+  public async getUserByApiToken(rawToken: string): Promise<{ user: User; tokenId: string } | null> {
+    if (!rawToken.startsWith('fb_pat_')) return null;
+    const tokenHash = hashSessionToken(rawToken);
+    const row = this.db
+      .prepare('SELECT id, user_id, expires_at FROM api_tokens WHERE token_hash = ?')
+      .get(tokenHash) as { id: string; user_id: string; expires_at: string | null } | undefined;
+    if (!row) return null;
+    if (row.expires_at && Date.parse(row.expires_at) <= Date.now()) {
+      this.db.prepare('DELETE FROM api_tokens WHERE id = ?').run(row.id);
+      return null;
+    }
+    const user = this.getUserByIdSync(row.user_id);
+    if (!user || user.status !== 'active') return null;
+    this.db.prepare('UPDATE api_tokens SET last_used_at = ? WHERE id = ?').run(new Date().toISOString(), row.id);
+    return { user, tokenId: row.id };
+  }
+
+  public async getUserTotpAuth(
+    userId: string
+  ): Promise<{ enabled: boolean; secret: string; recoveryHashes: string[] } | null> {
+    const row = this.db
+      .prepare('SELECT totp_enabled, totp_secret, totp_recovery_json FROM users WHERE id = ?')
+      .get(userId) as
+      | { totp_enabled: number | null; totp_secret: string | null; totp_recovery_json: string | null }
+      | undefined;
+    if (!row) return null;
+    let recoveryHashes: string[] = [];
+    try {
+      const parsed = JSON.parse(row.totp_recovery_json || '[]');
+      if (Array.isArray(parsed)) recoveryHashes = parsed.filter((x): x is string => typeof x === 'string');
+    } catch {
+      recoveryHashes = [];
+    }
+    return { enabled: row.totp_enabled === 1, secret: row.totp_secret || '', recoveryHashes };
+  }
+
+  public async setUserTotp(
+    userId: string,
+    config: { enabled: boolean; secret: string; recoveryHashes: string[] }
+  ): Promise<void> {
+    this.db
+      .prepare('UPDATE users SET totp_enabled = ?, totp_secret = ?, totp_recovery_json = ? WHERE id = ?')
+      .run(config.enabled ? 1 : 0, config.enabled ? config.secret : null, JSON.stringify(config.enabled ? config.recoveryHashes : []), userId);
+  }
+
+  public async consumeRecoveryCodeHash(userId: string, codeHash: string): Promise<boolean> {
+    const auth = await this.getUserTotpAuth(userId);
+    if (!auth || !auth.enabled || !auth.recoveryHashes.includes(codeHash)) return false;
+    const remaining = auth.recoveryHashes.filter((h) => h !== codeHash);
+    this.db.prepare('UPDATE users SET totp_recovery_json = ? WHERE id = ?').run(JSON.stringify(remaining), userId);
+    return true;
   }
 
   private mapProject(row: ProjectRow): Project {

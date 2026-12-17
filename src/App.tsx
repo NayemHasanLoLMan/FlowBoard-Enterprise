@@ -542,12 +542,15 @@ function WorkspaceApp() {
             <MyWorkView projects={accessibleProjects} currentUser={currentUser} onOpenTask={openTaskInProject} />
           )}
 
-          {navMode === 'team' && perms.canViewUsers && (
+          {navMode === 'team' && (
             <TeamPermissionsView
               users={data.users}
               projects={accessibleProjects}
               currentUserId={currentUser.id}
+              currentUser={currentUser}
+              canViewDirectory={perms.canViewUsers}
               canManage={perms.canManageUsers}
+              onWorkspaceUpdated={applyWorkspace}
               onUpdateUser={async (userId, patch) => {
                 await runAction(async () => {
                   const res = await api.updateUser(userId, patch);

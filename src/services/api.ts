@@ -9,6 +9,7 @@ import type {
   HealthStatus,
   Issue,
   NotificationPreferences,
+  PersonalApiToken,
   PriorityId,
   ProjectFile,
   Release,
@@ -112,14 +113,46 @@ export interface SessionInfo {
   createdAt: string;
 }
 
+export type LoginResponse = AuthResponse | { requiresTotp: true; challengeToken: string };
+
 export const api = {
   getAuthConfig: () =>
     request<{ allowDemoLogin: boolean; allowPublicRegistration: boolean; wsEnabled?: boolean; demoUsers: DemoUserPreview[] }>(
       '/api/v1/auth/config'
     ),
   me: () => request<AuthResponse>('/api/v1/auth/me'),
-  login: (email: string, password: string) =>
-    request<AuthResponse>('/api/v1/auth/login', { method: 'POST', body: JSON.stringify({ email, password }) }),
+  login: (email: string, password: string, totpCode?: string) =>
+    request<LoginResponse>('/api/v1/auth/login', {
+      method: 'POST',
+      body: JSON.stringify({ email, password, ...(totpCode ? { totpCode } : {}) }),
+    }),
+  verify2fa: (challengeToken: string, code: string) =>
+    request<AuthResponse>('/api/v1/auth/verify-2fa', {
+      method: 'POST',
+      body: JSON.stringify({ challengeToken, code }),
+    }),
+  setup2fa: () =>
+    request<{ secret: string; otpAuthUri: string; recoveryCodes: string[] }>('/api/v1/auth/2fa/setup', {
+      method: 'POST',
+    }),
+  enable2fa: (payload: { secret: string; code: string; recoveryCodes: string[] }) =>
+    request<{ ok: boolean; user: User; workspace: WorkspaceData }>('/api/v1/auth/2fa/enable', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  disable2fa: (currentPassword: string) =>
+    request<{ ok: boolean; user: User; workspace: WorkspaceData }>('/api/v1/auth/2fa/disable', {
+      method: 'POST',
+      body: JSON.stringify({ currentPassword }),
+    }),
+  listApiTokens: () => request<{ tokens: PersonalApiToken[] }>('/api/v1/auth/tokens'),
+  createApiToken: (name: string, expiresInDays?: number | null) =>
+    request<{ token: string; record: PersonalApiToken }>('/api/v1/auth/tokens', {
+      method: 'POST',
+      body: JSON.stringify({ name, expiresInDays }),
+    }),
+  revokeApiToken: (tokenId: string) =>
+    request<{ ok: boolean }>(`/api/v1/auth/tokens/${encodeURIComponent(tokenId)}`, { method: 'DELETE' }),
   register: (payload: { name: string; email: string; password: string; title?: string; orgName?: string }) =>
     request<AuthResponse>('/api/v1/auth/register', { method: 'POST', body: JSON.stringify(payload) }),
   forgotPassword: (email: string) =>

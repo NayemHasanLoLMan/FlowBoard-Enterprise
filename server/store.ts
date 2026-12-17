@@ -3,6 +3,7 @@ import { DEFAULT_NOTIFICATION_PREFS, SCHEMA_VERSION } from '../src/constants/rba
 import { createDefaultColumns } from '../src/data/seed.js';
 import type {
   AuditEntry,
+  PersonalApiToken,
   Project,
   RoleId,
   SuperAdminOverview,
@@ -265,6 +266,15 @@ export interface FlowBoardStore {
   revokeSessionById(sessionId: string, userId: string): Promise<boolean>;
   revokeOtherSessions(userId: string, keepSessionId: string): Promise<number>;
   revokeAllSessionsForUser(userId: string): Promise<void>;
+
+  createApiToken(userId: string, name: string, expiresInDays?: number | null): Promise<{ token: string; record: PersonalApiToken }>;
+  listApiTokens(userId: string): Promise<PersonalApiToken[]>;
+  revokeApiToken(tokenId: string, userId: string): Promise<boolean>;
+  getUserByApiToken(rawToken: string): Promise<{ user: User; tokenId: string } | null>;
+
+  getUserTotpAuth(userId: string): Promise<{ enabled: boolean; secret: string; recoveryHashes: string[] } | null>;
+  setUserTotp(userId: string, config: { enabled: boolean; secret: string; recoveryHashes: string[] }): Promise<void>;
+  consumeRecoveryCodeHash(userId: string, codeHash: string): Promise<boolean>;
 
   getProjects(orgId?: string): Promise<Project[]>;
   getProjectById(projectId: string, orgId?: string): Promise<Project | null>;

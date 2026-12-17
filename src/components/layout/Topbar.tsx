@@ -140,7 +140,9 @@ export function Topbar({ onOpenMobileMenu, onOpenCommandPalette, onNewTask, isBu
           <h1 className="text-[15px] font-medium text-slate-900 dark:text-slate-100 truncate">My work &amp; time</h1>
         )}
         {navMode === 'team' && (
-          <h1 className="text-[15px] font-medium text-slate-900 dark:text-slate-100 truncate">Team &amp; access</h1>
+          <h1 className="text-[15px] font-medium text-slate-900 dark:text-slate-100 truncate">
+            {perms.canViewUsers ? 'Team & access' : 'Security & API'}
+          </h1>
         )}
         {navMode === 'superadmin' && (
           <h1 className="text-[15px] font-medium text-slate-900 dark:text-slate-100 truncate">Platform Admin</h1>

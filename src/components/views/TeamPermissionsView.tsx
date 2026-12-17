@@ -1,8 +1,24 @@
 import React, { useEffect, useId, useState } from 'react';
-import { Ban, Check, CheckCircle2, Copy, KeyRound, Link2, Lock, Monitor, Plus, Shield, Trash2, UserPlus } from 'lucide-react';
+import {
+  Ban,
+  Bot,
+  Check,
+  CheckCircle2,
+  Copy,
+  KeyRound,
+  Link2,
+  Lock,
+  Monitor,
+  Plus,
+  Shield,
+  ShieldCheck,
+  Smartphone,
+  Trash2,
+  UserPlus,
+} from 'lucide-react';
 import { ROLES } from '../../constants/rbac';
 import { api, type SessionInfo } from '../../services/api';
-import type { Project, RoleId, User } from '../../types';
+import type { PersonalApiToken, Project, RoleId, User, WorkspaceData } from '../../types';
 import { formatRelativeTime } from '../../utils/dates';
 import { PageHeader } from '../common/UIPrimitives';
 
@@ -10,7 +26,10 @@ interface TeamPermissionsViewProps {
   users: User[];
   projects: Project[];
   currentUserId: string;
+  currentUser?: User;
+  canViewDirectory?: boolean;
   canManage: boolean;
+  onWorkspaceUpdated?: (ws: WorkspaceData) => void;
   onUpdateUser: (
     userId: string,
     patch: Partial<Pick<User, 'role' | 'status' | 'projectIds' | 'hourlyRate' | 'weeklyCapacity'>>
@@ -33,7 +52,10 @@ export function TeamPermissionsView({
   users,
   projects,
   currentUserId,
+  currentUser,
+  canViewDirectory = true,
   canManage,
+  onWorkspaceUpdated,
   onUpdateUser,
   onInviteUser,
   onDeleteUser,
@@ -58,6 +80,19 @@ export function TeamPermissionsView({
   const [issuedResetToken, setIssuedResetToken] = useState<{ email: string; token: string } | null>(null);
   const [copiedReset, setCopiedReset] = useState(false);
 
+  // TOTP 2FA state
+  const [totpSetup, setTotpSetup] = useState<{ secret: string; otpAuthUri: string; recoveryCodes: string[] } | null>(null);
+  const [totpConfirmCode, setTotpConfirmCode] = useState('');
+  const [totpDisablePw, setTotpDisablePw] = useState('');
+  const [totpBusy, setTotpBusy] = useState(false);
+
+  // Personal API Tokens & MCP state
+  const [apiTokens, setApiTokens] = useState<PersonalApiToken[]>([]);
+  const [newTokenName, setNewTokenName] = useState('');
+  const [newTokenDays, setNewTokenDays] = useState('90');
+  const [issuedPat, setIssuedPat] = useState<{ name: string; token: string } | null>(null);
+  const [patBusy, setPatBusy] = useState(false);
+
   const nameId = useId();
   const emailId = useId();
   const titleId = useId();
@@ -66,14 +101,119 @@ export function TeamPermissionsView({
   useEffect(() => {
     void (async () => {
       try {
-        const res = await api.listSessions();
-        setSessions(res.sessions);
-        setCurrentSessionId(res.currentSessionId);
+        const [sessRes, tokRes] = await Promise.all([api.listSessions(), api.listApiTokens()]);
+        setSessions(sessRes.sessions);
+        setCurrentSessionId(sessRes.currentSessionId);
+        setApiTokens(tokRes.tokens);
       } catch {
         // ignore
       }
     })();
   }, []);
+
+  const handleStart2faSetup = async () => {
+    setTotpBusy(true);
+    try {
+      const res = await api.setup2fa();
+      setTotpSetup(res);
+      setTotpConfirmCode('');
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Failed to initialize 2FA', 'error');
+    } finally {
+      setTotpBusy(false);
+    }
+  };
+
+  const handleEnable2fa = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!totpSetup || totpBusy) return;
+    setTotpBusy(true);
+    try {
+      const res = await api.enable2fa({
+        secret: totpSetup.secret,
+        code: totpConfirmCode.trim(),
+        recoveryCodes: totpSetup.recoveryCodes,
+      });
+      onWorkspaceUpdated?.(res.workspace);
+      setTotpSetup(null);
+      setTotpConfirmCode('');
+      onToast('Two-factor authentication enabled', 'success');
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Invalid 2FA code', 'error');
+    } finally {
+      setTotpBusy(false);
+    }
+  };
+
+  const handleDisable2fa = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!totpDisablePw || totpBusy) return;
+    setTotpBusy(true);
+    try {
+      const res = await api.disable2fa(totpDisablePw);
+      onWorkspaceUpdated?.(res.workspace);
+      setTotpDisablePw('');
+      onToast('Two-factor authentication disabled', 'info');
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Failed to disable 2FA', 'error');
+    } finally {
+      setTotpBusy(false);
+    }
+  };
+
+  const handleCreatePat = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newTokenName.trim() || patBusy) return;
+    setPatBusy(true);
+    try {
+      const days = newTokenDays === 'never' ? null : Number(newTokenDays) || 90;
+      const res = await api.createApiToken(newTokenName.trim(), days);
+      setApiTokens((prev) => [res.record, ...prev]);
+      setIssuedPat({ name: res.record.name, token: res.token });
+      setNewTokenName('');
+      onToast('Personal API token created — copy it now', 'success');
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Failed to create API token', 'error');
+    } finally {
+      setPatBusy(false);
+    }
+  };
+
+  const handleRevokePat = async (tokenId: string) => {
+    try {
+      await api.revokeApiToken(tokenId);
+      setApiTokens((prev) => prev.filter((t) => t.id !== tokenId));
+      onToast('API token revoked', 'info');
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Failed to revoke token', 'error');
+    }
+  };
+
+  const copyPlainText = async (text: string, label: string) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      onToast(`${label} copied to clipboard`, 'success');
+    } catch {
+      onToast(`Copy failed — copy ${label} manually`, 'error');
+    }
+  };
+
+  const mcpEndpoint =
+    typeof window !== 'undefined' ? `${window.location.origin}/api/v1/mcp` : 'https://flow-board-enterprise.vercel.app/api/v1/mcp';
+  const mcpSnippet = JSON.stringify(
+    {
+      mcpServers: {
+        flowboard: {
+          url: mcpEndpoint,
+          headers: {
+            Authorization: `Bearer ${issuedPat?.token || 'fb_pat_YOUR_TOKEN_HERE'}`,
+          },
+        },
+      },
+    },
+    null,
+    2
+  );
 
   const toggleInviteProject = (projectId: string) => {
     setSelectedProjectIds((prev) =>
@@ -177,10 +317,14 @@ export function TeamPermissionsView({
     <div className="p-6 lg:p-8 max-w-[1440px] mx-auto space-y-6">
       <PageHeader
         kicker="Workspace security"
-        title="Team & access control"
-        subtitle={`Server-enforced roles, hourly rates, capacities, and project membership${!canManage ? ' (Read-only access)' : ''}`}
+        title={canViewDirectory ? 'Team & access control' : 'Account security & API'}
+        subtitle={
+          canViewDirectory
+            ? `Server-enforced roles, 2FA, Personal API Tokens, MCP access, and project membership${!canManage ? ' (Read-only directory)' : ''}`
+            : 'Manage your active sessions, password, two-factor authentication, and Personal API Tokens for MCP & integrations.'
+        }
         actions={
-          canManage ? (
+          canViewDirectory && canManage ? (
             <button
               type="button"
               onClick={() =>
@@ -204,6 +348,7 @@ export function TeamPermissionsView({
         }
       />
 
+      {canViewDirectory && (
       <div className="bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 rounded-2xl p-5">
         <div className="flex items-center justify-between gap-3 mb-4">
           <h3 className="text-sm font-medium text-slate-900 dark:text-slate-100 flex items-center gap-2">
@@ -514,6 +659,238 @@ export function TeamPermissionsView({
               })}
             </tbody>
           </table>
+        </div>
+      </div>
+      )}
+
+      {/* Two-Factor Authentication (2FA) & Personal API Tokens / MCP Server */}
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+        {/* TOTP 2FA Card */}
+        <div className="fb-glass bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-white/10 rounded-2xl p-5 space-y-4">
+          <div className="flex items-start justify-between gap-3">
+            <div>
+              <h3 className="text-sm font-bold flex items-center gap-2 text-slate-900 dark:text-white">
+                <Smartphone className="w-4 h-4 text-indigo-500" aria-hidden="true" />
+                Two-Factor Authentication (TOTP 2FA)
+              </h3>
+              <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
+                Protect your account with Google Authenticator, 1Password, Authy, or Apple Passwords plus 8 single-use recovery codes.
+              </p>
+            </div>
+            <span
+              className={`text-xs font-medium px-2.5 py-1 rounded-full shrink-0 ${
+                currentUser?.totpEnabled
+                  ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400'
+                  : 'bg-slate-100 dark:bg-white/8 text-slate-500 dark:text-slate-400'
+              }`}
+            >
+              {currentUser?.totpEnabled ? 'Enabled' : 'Not enabled'}
+            </span>
+          </div>
+
+          {!currentUser?.totpEnabled && !totpSetup && (
+            <button
+              type="button"
+              disabled={totpBusy}
+              onClick={() => void handleStart2faSetup()}
+              className="fb-btn-primary !h-10 !px-4 !text-xs"
+            >
+              <ShieldCheck className="w-4 h-4" /> Set up 2FA Authenticator
+            </button>
+          )}
+
+          {totpSetup && (
+            <form onSubmit={handleEnable2fa} className="space-y-3 p-4 rounded-xl bg-slate-50 dark:bg-white/[0.03] border border-slate-200 dark:border-white/10 text-xs">
+              <div className="space-y-1.5">
+                <div className="font-semibold text-slate-800 dark:text-slate-100">1. Add this setup key to your Authenticator app</div>
+                <div className="flex items-center gap-2">
+                  <code className="flex-1 p-2 rounded-lg bg-white dark:bg-slate-950 border border-slate-200 dark:border-white/10 font-mono text-xs break-all">
+                    {totpSetup.secret}
+                  </code>
+                  <button
+                    type="button"
+                    onClick={() => void copyPlainText(totpSetup.secret, '2FA Secret')}
+                    className="fb-btn-glass !h-8 !px-2.5 !text-xs shrink-0"
+                  >
+                    <Copy className="w-3.5 h-3.5" /> Key
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void copyPlainText(totpSetup.otpAuthUri, 'otpauth URI')}
+                    className="fb-btn-glass !h-8 !px-2.5 !text-xs shrink-0"
+                  >
+                    URI
+                  </button>
+                </div>
+              </div>
+
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between">
+                  <span className="font-semibold text-slate-800 dark:text-slate-100">2. Save your 8 single-use recovery codes</span>
+                  <button
+                    type="button"
+                    onClick={() => void copyPlainText(totpSetup.recoveryCodes.join('\n'), 'Recovery codes')}
+                    className="text-indigo-600 dark:text-indigo-400 hover:underline font-medium"
+                  >
+                    Copy all
+                  </button>
+                </div>
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 font-mono text-xs">
+                  {totpSetup.recoveryCodes.map((c) => (
+                    <span key={c} className="px-2 py-1 rounded bg-white dark:bg-slate-950 border border-slate-200 dark:border-white/10 text-center">
+                      {c}
+                    </span>
+                  ))}
+                </div>
+              </div>
+
+              <div className="space-y-1.5">
+                <div className="font-semibold text-slate-800 dark:text-slate-100">3. Enter the 6-digit code to activate</div>
+                <div className="flex gap-2">
+                  <input
+                    type="text"
+                    required
+                    minLength={6}
+                    maxLength={8}
+                    value={totpConfirmCode}
+                    onChange={(e) => setTotpConfirmCode(e.target.value)}
+                    placeholder="123456"
+                    className="flex-1 h-9 px-3 rounded-lg border border-slate-200 dark:border-white/10 bg-white dark:bg-slate-950 font-mono text-xs"
+                  />
+                  <button type="submit" disabled={totpBusy} className="fb-btn-primary !h-9 !px-4 !text-xs">
+                    Verify &amp; Enable
+                  </button>
+                  <button type="button" onClick={() => setTotpSetup(null)} className="fb-btn-glass !h-9 !px-3 !text-xs">
+                    Cancel
+                  </button>
+                </div>
+              </div>
+            </form>
+          )}
+
+          {currentUser?.totpEnabled && (
+            <form onSubmit={handleDisable2fa} className="flex flex-wrap items-center gap-2 pt-2 border-t border-slate-200/70 dark:border-white/10">
+              <input
+                type="password"
+                required
+                value={totpDisablePw}
+                onChange={(e) => setTotpDisablePw(e.target.value)}
+                placeholder="Confirm password to disable 2FA"
+                className="flex-1 min-w-[200px] h-9 px-3 rounded-lg border border-slate-200 dark:border-white/10 bg-white dark:bg-slate-950 text-xs"
+              />
+              <button
+                type="submit"
+                disabled={totpBusy}
+                className="px-3.5 h-9 rounded-lg border border-rose-300 dark:border-rose-500/40 text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-500/10 text-xs font-semibold"
+              >
+                Disable 2FA
+              </button>
+            </form>
+          )}
+        </div>
+
+        {/* Personal API Tokens & Built-in MCP Server Card */}
+        <div className="fb-glass bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-white/10 rounded-2xl p-5 space-y-4">
+          <div>
+            <h3 className="text-sm font-bold flex items-center gap-2 text-slate-900 dark:text-white">
+              <Bot className="w-4 h-4 text-indigo-500" aria-hidden="true" />
+              Personal API Tokens &amp; MCP Server
+            </h3>
+            <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
+              Connect Claude, Cursor, Antigravity, CI scripts, or Zapier via <code className="font-mono">/api/v1/mcp</code> under your exact RBAC role.
+            </p>
+          </div>
+
+          <form onSubmit={handleCreatePat} className="flex flex-wrap gap-2">
+            <input
+              required
+              minLength={2}
+              maxLength={60}
+              value={newTokenName}
+              onChange={(e) => setNewTokenName(e.target.value)}
+              placeholder="Token name (e.g. Claude MCP, GitHub Actions)"
+              className="flex-1 min-w-[180px] h-9 px-3 rounded-lg border border-slate-200 dark:border-white/10 bg-white dark:bg-slate-950 text-xs"
+            />
+            <select
+              aria-label="Token expiry"
+              value={newTokenDays}
+              onChange={(e) => setNewTokenDays(e.target.value)}
+              className="h-9 px-2.5 rounded-lg border border-slate-200 dark:border-white/10 bg-white dark:bg-slate-950 text-xs"
+            >
+              <option value="30">30 days</option>
+              <option value="90">90 days</option>
+              <option value="365">1 year</option>
+              <option value="never">No expiry</option>
+            </select>
+            <button type="submit" disabled={patBusy} className="fb-btn-primary !h-9 !px-3.5 !text-xs">
+              <Plus className="w-3.5 h-3.5" /> Create Token
+            </button>
+          </form>
+
+          {issuedPat && (
+            <div className="p-3 rounded-xl bg-emerald-50 dark:bg-emerald-500/10 border border-emerald-200 dark:border-emerald-500/30 space-y-1.5 text-xs">
+              <div className="font-semibold text-emerald-900 dark:text-emerald-200">
+                Copy token for "{issuedPat.name}" now — it will never be shown again:
+              </div>
+              <div className="flex items-center gap-2">
+                <code className="flex-1 font-mono text-xs break-all text-emerald-800 dark:text-emerald-300">
+                  {issuedPat.token}
+                </code>
+                <button
+                  type="button"
+                  onClick={() => void copyPlainText(issuedPat.token, 'API token')}
+                  className="fb-btn-primary !h-8 !px-3 !text-xs shrink-0"
+                >
+                  <Copy className="w-3.5 h-3.5" /> Copy
+                </button>
+              </div>
+            </div>
+          )}
+
+          {apiTokens.length > 0 && (
+            <div className="space-y-1.5 max-h-36 overflow-y-auto">
+              {apiTokens.map((t) => (
+                <div
+                  key={t.id}
+                  className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-slate-50 dark:bg-white/[0.03] border border-slate-200/70 dark:border-white/8 text-xs"
+                >
+                  <div className="min-w-0">
+                    <div className="font-semibold text-slate-800 dark:text-slate-100 truncate">
+                      {t.name}{' '}
+                      <span className="font-mono text-slate-400 font-normal">({t.prefix}…)</span>
+                    </div>
+                    <div className="text-xs text-slate-400">
+                      {t.lastUsedAt ? `Used ${formatRelativeTime(t.lastUsedAt)}` : 'Never used'}
+                      {t.expiresAt ? ` • Expires ${t.expiresAt.slice(0, 10)}` : ' • No expiry'}
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => void handleRevokePat(t.id)}
+                    className="px-2.5 py-1 rounded-lg text-xs font-semibold text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-500/10 border border-rose-200 dark:border-rose-500/30 shrink-0"
+                  >
+                    Revoke
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+
+          <div className="pt-2 border-t border-slate-200/70 dark:border-white/10 space-y-1.5">
+            <div className="flex items-center justify-between text-xs">
+              <span className="font-semibold text-slate-700 dark:text-slate-200">MCP Client Configuration (JSON)</span>
+              <button
+                type="button"
+                onClick={() => void copyPlainText(mcpSnippet, 'MCP config')}
+                className="inline-flex items-center gap-1 text-indigo-600 dark:text-indigo-400 hover:underline font-medium"
+              >
+                <Copy className="w-3 h-3" /> Copy config
+              </button>
+            </div>
+            <pre className="p-2.5 rounded-xl bg-slate-950 text-slate-200 font-mono text-xs overflow-x-auto leading-relaxed">
+              {mcpSnippet}
+            </pre>
+          </div>
         </div>
       </div>
 

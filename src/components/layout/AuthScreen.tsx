@@ -37,13 +37,14 @@ export function AuthScreen() {
     allowPublicRegistration,
     demoUsers,
     login,
+    verify2fa,
     register,
     acceptInvite,
     demoLogin,
     addToast,
   } = useWorkspace();
   const initialInvite = getInitialInviteFromUrl();
-  const [mode, setMode] = useState<'login' | 'invite' | 'register' | 'forgot'>(() => (initialInvite ? 'invite' : 'login'));
+  const [mode, setMode] = useState<'login' | 'invite' | 'register' | 'forgot' | 'totp'>(() => (initialInvite ? 'invite' : 'login'));
   const [previewTab, setPreviewTab] = useState<PreviewTab>('board');
   const [orgName, setOrgName] = useState('');
   const [name, setName] = useState('');
@@ -51,6 +52,8 @@ export function AuthScreen() {
   const [inviteToken, setInviteToken] = useState(initialInvite);
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [totpChallenge, setTotpChallenge] = useState('');
+  const [totpCode, setTotpCode] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [recoveryNotice, setRecoveryNotice] = useState('');
 
@@ -60,6 +63,7 @@ export function AuthScreen() {
   const inviteId = useId();
   const emailId = useId();
   const passwordId = useId();
+  const totpId = useId();
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -67,7 +71,14 @@ export function AuthScreen() {
     setSubmitting(true);
     try {
       if (mode === 'login') {
-        await login(email, password);
+        const res = await login(email, password);
+        if (res.requiresTotp && res.challengeToken) {
+          setTotpChallenge(res.challengeToken);
+          setTotpCode('');
+          setMode('totp');
+        }
+      } else if (mode === 'totp') {
+        await verify2fa(totpChallenge, totpCode.trim());
       } else if (mode === 'forgot') {
         const res = await api.forgotPassword(email.trim());
         setRecoveryNotice(res.message);
@@ -292,6 +303,8 @@ export function AuthScreen() {
             <h2 className="font-display text-3xl sm:text-4xl font-normal tracking-[-0.02em] text-slate-900 dark:text-slate-50">
               {mode === 'login'
                 ? 'Sign in'
+                : mode === 'totp'
+                ? 'Two-factor verification'
                 : mode === 'forgot'
                 ? 'Recover password'
                 : mode === 'invite'
@@ -301,6 +314,8 @@ export function AuthScreen() {
             <p className="text-sm text-slate-500 dark:text-slate-400">
               {mode === 'login'
                 ? 'Enter your workspace credentials to continue'
+                : mode === 'totp'
+                ? 'Enter the 6-digit code from your authenticator app or an 8-character recovery code'
                 : mode === 'forgot'
                 ? 'Enter your work email to receive a single-use password reset link'
                 : mode === 'invite'
@@ -311,7 +326,7 @@ export function AuthScreen() {
 
           <SegmentedControl
             ariaLabel="Authentication mode"
-            value={mode === 'forgot' ? 'login' : mode}
+            value={mode === 'forgot' || mode === 'totp' ? 'login' : mode}
             onChange={(v) => {
               setRecoveryNotice('');
               setMode(v);
@@ -391,7 +406,26 @@ export function AuthScreen() {
               </>
             )}
 
-            {mode !== 'invite' && (
+            {mode === 'totp' && (
+              <div>
+                <label htmlFor={totpId} className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
+                  Authenticator or recovery code
+                </label>
+                <input
+                  id={totpId}
+                  type="text"
+                  required
+                  autoFocus
+                  autoComplete="one-time-code"
+                  value={totpCode}
+                  onChange={(e) => setTotpCode(e.target.value)}
+                  placeholder="123456 or XXXX-XXXX"
+                  className="w-full h-11 px-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-base font-mono tracking-widest text-center text-slate-900 dark:text-slate-100 focus:outline-none focus:border-indigo-500 transition-colors"
+                />
+              </div>
+            )}
+
+            {mode !== 'invite' && mode !== 'totp' && (
               <div>
                 <label htmlFor={emailId} className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
                   Work email
@@ -409,7 +443,7 @@ export function AuthScreen() {
               </div>
             )}
 
-            {mode !== 'forgot' && (
+            {mode !== 'forgot' && mode !== 'totp' && (
               <div>
                 <div className="flex items-center justify-between mb-1.5">
                   <label htmlFor={passwordId} className="block text-xs font-medium text-slate-700 dark:text-slate-300">
@@ -468,6 +502,8 @@ export function AuthScreen() {
                 ? 'Please wait...'
                 : mode === 'login'
                 ? 'Sign in'
+                : mode === 'totp'
+                ? 'Verify & Sign in'
                 : mode === 'forgot'
                 ? 'Send recovery link'
                 : mode === 'invite'
@@ -475,7 +511,7 @@ export function AuthScreen() {
                 : 'Create account'}
             </button>
 
-            {mode === 'forgot' && (
+            {(mode === 'forgot' || mode === 'totp') && (
               <button
                 type="button"
                 onClick={() => setMode('login')}
