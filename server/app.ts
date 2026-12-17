@@ -68,6 +68,7 @@ import {
 import { FlowBoardDB, OptimisticLockError } from './db.js';
 import { createEmailTransport } from './email.js';
 import { buildMeetingIcs, buildWorkspaceIcs } from './ics.js';
+import { runDeliveryCopilot } from './copilot.js';
 import { handleMcpRequest } from './mcp.js';
 import { PostgresFlowBoardDB } from './postgres-db.js';
 import { runReminderSweep } from './reminders.js';
@@ -3183,6 +3184,46 @@ export function createServerApp(options: ServerOptions = {}) {
     if (!saved) return;
     notifyWorkspaceUpdated(req.user!.id, 'template_deleted', project.id);
     res.json({ workspace: await buildSanitizedWorkspace(req.user!) });
+  });
+
+  // --- Batch 5: RBAC-Enforced AI Delivery Copilot (Gemini + Deterministic Fallback) ---
+  app.post('/api/v1/projects/:projectId/copilot', requireAuth, async (req: AuthenticatedRequest, res) => {
+    const project = await getAuthorizedProject(req, res);
+    if (!project) return;
+    const allowed = await db.consumeRateLimit(`copilot:${req.user!.id}`, 30, 15 * 60_000);
+    if (!allowed) {
+      res.status(429).json({ error: 'Copilot rate limit reached. Please wait a few minutes.' });
+      return;
+    }
+    const parsed = z
+      .object({
+        mode: z.enum(['exec_brief', 'sprint_plan', 'meeting_actions', 'req_criteria']),
+        prompt: z.string().max(6000).optional(),
+        meetingId: z.string().max(80).optional(),
+        requirementId: z.string().max(80).optional(),
+        sprintCapacity: z.number().int().min(5).max(200).optional(),
+      })
+      .safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Invalid Copilot request payload' });
+      return;
+    }
+    const orgId = userOrgId(req.user);
+    const perms = getPermissions(req.user!.role);
+    const users = await db.getUsers(orgId);
+    const result = await runDeliveryCopilot(project, users, perms, parsed.data);
+    await db.appendAudit(
+      {
+        userId: req.user!.id,
+        action: `ran AI delivery copilot (${parsed.data.mode})`,
+        target: `${project.key} (${result.engine})`,
+        project: project.name,
+        projectId: project.id,
+        category: 'project',
+      },
+      orgId
+    );
+    res.json(result);
   });
 
   // --- Phase 2: Project Document & File Vault ---

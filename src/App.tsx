@@ -46,6 +46,7 @@ import { PortfolioDashboard } from './components/views/PortfolioDashboard';
 import { TodayHomeView } from './components/views/TodayHomeView';
 
 const loadTaskDetailDrawer = () => import('./components/drawer/TaskDetailDrawer');
+const loadCopilotDrawer = () => import('./components/drawer/CopilotDrawer');
 const loadProjectAutomationsTab = () => import('./components/project/ProjectAutomationsTab');
 const loadProjectBoardTab = () => import('./components/project/ProjectBoardTab');
 const loadProjectBudgetTab = () => import('./components/project/ProjectBudgetTab');
@@ -67,6 +68,7 @@ const loadSuperAdminView = () => import('./components/views/SuperAdminView');
 const loadClientPortalView = () => import('./components/views/ClientPortalView');
 
 const TaskDetailDrawer = lazy(() => loadTaskDetailDrawer().then((m) => ({ default: m.TaskDetailDrawer })));
+const CopilotDrawer = lazy(() => loadCopilotDrawer().then((m) => ({ default: m.CopilotDrawer })));
 const ClientPortalView = lazy(() => loadClientPortalView().then((m) => ({ default: m.ClientPortalView })));
 const ProjectAutomationsTab = lazy(() => loadProjectAutomationsTab().then((m) => ({ default: m.ProjectAutomationsTab })));
 const ProjectBoardTab = lazy(() => loadProjectBoardTab().then((m) => ({ default: m.ProjectBoardTab })));
@@ -173,6 +175,7 @@ function WorkspaceApp() {
   const [showNewRuleModal, setShowNewRuleModal] = useState(false);
   const [showImportCsvModal, setShowImportCsvModal] = useState(false);
   const [showShortcutsModal, setShowShortcutsModal] = useState(false);
+  const [showCopilot, setShowCopilot] = useState(false);
   const [pendingOps, setPendingOps] = useState(0);
 
   const anyModalOpen =
@@ -404,6 +407,7 @@ function WorkspaceApp() {
           onOpenMobileMenu={() => setMobileMenuOpen(true)}
           onOpenCommandPalette={() => setCmdOpen(true)}
           onNewTask={() => handleQuickAction('task')}
+          onOpenCopilot={() => setShowCopilot(true)}
           isBusy={pendingOps > 0}
         />
 
@@ -1550,6 +1554,44 @@ function WorkspaceApp() {
       )}
 
       {showShortcutsModal && <ShortcutsModal onClose={() => setShowShortcutsModal(false)} />}
+
+      {showCopilot && activeProject && (
+        <Suspense fallback={null}>
+          <CopilotDrawer
+            project={activeProject}
+            perms={perms}
+            onClose={() => setShowCopilot(false)}
+            onApplySprintPlan={async (taskIds, sprintId) => {
+              await runAction(async () => {
+                const res = await api.bulkTasks(activeProject.id, { taskIds, action: 'sprint', value: sprintId });
+                applyWorkspace(res.workspace);
+                addToast(`Assigned ${taskIds.length} task(s) to active sprint`, 'success');
+              });
+            }}
+            onImportProposedTasks={async (tasks) => {
+              await runAction(async () => {
+                const res = await api.importTasks(activeProject.id, tasks);
+                applyWorkspace(res.workspace);
+                addToast(`Imported ${res.importedCount} Copilot task(s)`, 'success');
+              });
+            }}
+            onAppendCriteria={async (reqId, criteria) => {
+              const targetReq = (activeProject.requirements || []).find((r) => r.id === reqId);
+              if (!targetReq) return;
+              await runAction(async () => {
+                const merged = [
+                  ...targetReq.acceptanceCriteria,
+                  ...criteria.map((text, idx) => ({ id: `ac-ai-${Date.now()}-${idx}`, text, verified: false })),
+                ];
+                const res = await api.updateRequirement(activeProject.id, reqId, { acceptanceCriteria: merged });
+                applyWorkspace(res.workspace);
+                addToast(`Appended ${criteria.length} acceptance criteria to ${targetReq.key}`, 'success');
+              });
+            }}
+            onToast={addToast}
+          />
+        </Suspense>
+      )}
 
       <CommandPalette open={cmdOpen} onClose={() => setCmdOpen(false)} />
       <ConfirmDialog dialog={confirmDialog} onClose={() => setConfirmDialog(null)} />

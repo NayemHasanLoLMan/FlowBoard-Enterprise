@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Bell, CheckCheck, Clock, Menu, Plus, Rows3, Search, SlidersHorizontal } from 'lucide-react';
+import { Bell, CheckCheck, Clock, Menu, Plus, Rows3, Search, SlidersHorizontal, Sparkles } from 'lucide-react';
 import { HEALTH_META, ROLES } from '../../constants/rbac';
 import { useWorkspace } from '../../context/WorkspaceContext';
 import { api } from '../../services/api';
@@ -31,10 +31,11 @@ interface TopbarProps {
   onOpenMobileMenu: () => void;
   onOpenCommandPalette: () => void;
   onNewTask: () => void;
+  onOpenCopilot?: () => void;
   isBusy?: boolean;
 }
 
-export function Topbar({ onOpenMobileMenu, onOpenCommandPalette, onNewTask, isBusy = false }: TopbarProps) {
+export function Topbar({ onOpenMobileMenu, onOpenCommandPalette, onNewTask, onOpenCopilot, isBusy = false }: TopbarProps) {
   const {
     data,
     wsConnected,
@@ -241,6 +242,19 @@ export function Topbar({ onOpenMobileMenu, onOpenCommandPalette, onNewTask, isBu
           </span>
           <kbd className="fb-keycap hidden sm:inline-flex">{isMac ? '⌘K' : 'Ctrl K'}</kbd>
         </button>
+
+        {activeProject && onOpenCopilot && (
+          <button
+            type="button"
+            onClick={onOpenCopilot}
+            title="Open AI Delivery Copilot"
+            aria-label="Open AI Delivery Copilot"
+            className="fb-btn-glass !h-10 !px-3 text-xs text-indigo-600 dark:text-indigo-400 font-semibold items-center gap-1.5 inline-flex"
+          >
+            <Sparkles className="w-3.5 h-3.5" strokeWidth={1.7} aria-hidden="true" />
+            <span className="hidden lg:inline">Copilot</span>
+          </button>
+        )}
 
         {activeProject && perms.canEditTasks && (
           <button

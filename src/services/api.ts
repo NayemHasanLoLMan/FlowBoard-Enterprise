@@ -634,6 +634,40 @@ export const api = {
       projectId
     ),
 
+  runCopilot: (
+    projectId: string,
+    payload: {
+      mode: 'exec_brief' | 'sprint_plan' | 'meeting_actions' | 'req_criteria';
+      prompt?: string;
+      meetingId?: string;
+      requirementId?: string;
+      sprintCapacity?: number;
+    }
+  ) =>
+    request<{
+      mode: 'exec_brief' | 'sprint_plan' | 'meeting_actions' | 'req_criteria';
+      engine: 'gemini' | 'deterministic';
+      generatedAt: string;
+      headline: string;
+      summary: string;
+      highlights: string[];
+      risks: string[];
+      recommendedSprintTaskIds?: string[];
+      proposedTasks?: Array<{
+        title: string;
+        description: string;
+        issueType: Task['issueType'];
+        priority: PriorityId;
+        storyPoints: number;
+        tags: string[];
+      }>;
+      proposedCriteria?: string[];
+      markdownBrief?: string;
+    }>(`/api/v1/projects/${encodeURIComponent(projectId)}/copilot`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
   // Project File Vault
   uploadProjectFile: (
     projectId: string,
