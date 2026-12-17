@@ -64,8 +64,10 @@ const loadCalendarView = () => import('./components/views/CalendarView');
 const loadMyWorkView = () => import('./components/views/MyWorkView');
 const loadTeamPermissionsView = () => import('./components/views/TeamPermissionsView');
 const loadSuperAdminView = () => import('./components/views/SuperAdminView');
+const loadClientPortalView = () => import('./components/views/ClientPortalView');
 
 const TaskDetailDrawer = lazy(() => loadTaskDetailDrawer().then((m) => ({ default: m.TaskDetailDrawer })));
+const ClientPortalView = lazy(() => loadClientPortalView().then((m) => ({ default: m.ClientPortalView })));
 const ProjectAutomationsTab = lazy(() => loadProjectAutomationsTab().then((m) => ({ default: m.ProjectAutomationsTab })));
 const ProjectBoardTab = lazy(() => loadProjectBoardTab().then((m) => ({ default: m.ProjectBoardTab })));
 const ProjectBudgetTab = lazy(() => loadProjectBudgetTab().then((m) => ({ default: m.ProjectBudgetTab })));
@@ -671,6 +673,30 @@ function WorkspaceApp() {
                       const res = await api.deleteDeliverable(activeProject.id, delId);
                       applyWorkspace(res.workspace);
                       addToast('Deliverable removed', 'info');
+                    });
+                  }}
+                  onUpdatePortal={async (patch) => {
+                    await runAction(async () => {
+                      const res = await api.updateClientPortal(activeProject.id, patch);
+                      applyWorkspace(res.workspace);
+                      addToast(
+                        patch.rotateToken
+                          ? 'Client Portal link rotated (old link revoked)'
+                          : `Client Portal ${res.portal.enabled ? 'enabled' : 'disabled'}`,
+                        'success'
+                      );
+                    });
+                  }}
+                  onTriageIntake={async (intakeId, decision) => {
+                    await runAction(async () => {
+                      const res = await api.triageIntake(activeProject.id, intakeId, decision);
+                      applyWorkspace(res.workspace);
+                      addToast(
+                        decision === 'accept' && res.task
+                          ? `Accepted into board as ${res.task.key}`
+                          : 'Intake request declined',
+                        decision === 'accept' ? 'success' : 'info'
+                      );
                     });
                   }}
                   onNavigateTab={(tab, entityId) => navigateToProjectTab(activeProject.id, tab, entityId)}
@@ -1506,6 +1532,9 @@ function WorkspaceApp() {
 }
 
 export default function App() {
+  const portalToken =
+    typeof window !== 'undefined' ? (new URLSearchParams(window.location.search).get('portal') || '').trim() : '';
+
   useEffect(() => {
     const onPointerMove = (e: PointerEvent) => {
       const card = (e.target as HTMLElement | null)?.closest<HTMLElement>('.fb-spotlight');
@@ -1517,6 +1546,16 @@ export default function App() {
     window.addEventListener('pointermove', onPointerMove, { passive: true });
     return () => window.removeEventListener('pointermove', onPointerMove);
   }, []);
+
+  if (portalToken) {
+    return (
+      <ErrorBoundary>
+        <Suspense fallback={<WorkspaceSkeleton />}>
+          <ClientPortalView token={portalToken} />
+        </Suspense>
+      </ErrorBoundary>
+    );
+  }
 
   return (
     <ErrorBoundary>

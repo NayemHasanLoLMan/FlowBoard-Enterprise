@@ -601,6 +601,40 @@ export interface ChangeRequest {
   decidedAt?: string;
 }
 
+export interface ClientPortalConfig {
+  enabled: boolean;
+  /** Masked to empty string for roles without canEditProject */
+  token: string;
+  brandTitle: string;
+  welcomeMessage: string;
+  accentColor: string;
+  expiresAt?: string | null;
+  showMilestones: boolean;
+  showDeliverables: boolean;
+  showReleases: boolean;
+  showRoadmap: boolean;
+  allowIntake: boolean;
+}
+
+export type IntakeItemStatus = 'pending' | 'accepted' | 'declined';
+export type IntakeCategory = 'feature' | 'bug' | 'question';
+
+export interface IntakeItem {
+  id: string;
+  key: string;
+  title: string;
+  description: string;
+  category: IntakeCategory;
+  urgency: 'low' | 'medium' | 'high';
+  requesterName: string;
+  requesterEmail: string;
+  status: IntakeItemStatus;
+  createdAt: string;
+  convertedTaskId?: string;
+  triagedBy?: string;
+  triagedAt?: string;
+}
+
 export interface Project {
   id: string;
   name: string;
@@ -634,6 +668,8 @@ export interface Project {
   automationLogs: AutomationRunLog[];
   workflowRules?: WorkflowGuardrails;
   changeRequests?: ChangeRequest[];
+  portal?: ClientPortalConfig;
+  intakeQueue?: IntakeItem[];
 }
 
 export interface WorkspaceData {

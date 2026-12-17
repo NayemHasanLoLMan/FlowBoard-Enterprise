@@ -127,6 +127,13 @@ export function sanitizeWorkspaceForUser(
         estimatedCostDelta: perms.canViewBudget ? cr.impact.estimatedCostDelta : null,
       },
     })),
+    portal: p.portal
+      ? {
+          ...p.portal,
+          token: perms.canEditProject ? p.portal.token : '',
+        }
+      : undefined,
+    intakeQueue: perms.canEditTasks ? (p.intakeQueue || []) : [],
   }));
 
   // Collect user IDs referenced in accessible projects so collaborator avatars/names resolve

@@ -278,6 +278,7 @@ export interface FlowBoardStore {
 
   getProjects(orgId?: string): Promise<Project[]>;
   getProjectById(projectId: string, orgId?: string): Promise<Project | null>;
+  getProjectByPortalToken(token: string): Promise<{ orgId: string; orgName: string; project: Project } | null>;
   getProjectWebhookSecret(projectId: string): Promise<string>;
   setProjectWebhookSecret(projectId: string, secret: string): Promise<void>;
   saveProject(project: Project, expectedRevision?: number, orgId?: string): Promise<Project>;

@@ -1064,6 +1064,30 @@ export class PostgresFlowBoardDB implements FlowBoardStore {
     return res.rows[0] ? this.mapProject(res.rows[0]) : null;
   }
 
+  public async getProjectByPortalToken(token: string): Promise<{ orgId: string; orgName: string; project: Project } | null> {
+    await this.ensureReady();
+    const clean = token.trim();
+    if (!clean || clean.length < 16) return null;
+    const expectedBuf = Buffer.from(clean, 'utf8');
+    // shortcut: scans projects table to avoid a schema migration; add a dedicated portal_tokens index table if org/project count exceeds ~500
+    const res = await this.pool.query<ProjectRow & { org_name: string }>(
+      `SELECT p.id, p.org_id, p.revision, p.updated_at, p.webhook_secret, p.data_json, o.name AS org_name
+       FROM projects p
+       JOIN organizations o ON o.id = p.org_id`
+    );
+    for (const row of res.rows) {
+      const project = this.mapProject(row);
+      const portal = project.portal;
+      if (!portal?.enabled || !portal.token) continue;
+      if (portal.expiresAt && Date.parse(portal.expiresAt) <= Date.now()) continue;
+      const storedBuf = Buffer.from(portal.token, 'utf8');
+      if (storedBuf.length === expectedBuf.length && crypto.timingSafeEqual(storedBuf, expectedBuf)) {
+        return { orgId: row.org_id, orgName: row.org_name, project };
+      }
+    }
+    return null;
+  }
+
   public async getProjectWebhookSecret(projectId: string): Promise<string> {
     await this.ensureReady();
     const res = await this.pool.query<{ webhook_secret: string }>(

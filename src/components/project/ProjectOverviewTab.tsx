@@ -7,17 +7,32 @@ import {
   CheckCircle2,
   ClipboardList,
   Clock,
+  Copy,
+  ExternalLink,
   Flag,
+  Globe,
+  Inbox,
   Layers,
   PackageCheck,
   Play,
   Plus,
+  RefreshCw,
   Trash2,
   Upload,
   Video,
 } from 'lucide-react';
 import { HEALTH_META } from '../../constants/rbac';
-import type { AuditEntry, DeliverableStatus, HealthStatus, Permissions, Project, ProjectFinancials, ProjectTabId, User } from '../../types';
+import type {
+  AuditEntry,
+  ClientPortalConfig,
+  DeliverableStatus,
+  HealthStatus,
+  Permissions,
+  Project,
+  ProjectFinancials,
+  ProjectTabId,
+  User,
+} from '../../types';
 import { diffCalendarDays, formatCurrency, formatDateShort, formatRelativeTime, isOverdue, relDate } from '../../utils/dates';
 import { isDoneColumnId } from '../../utils/financials';
 import { isTaskActivelyBlocked } from '../../utils/scheduling';
@@ -54,6 +69,8 @@ interface ProjectOverviewTabProps {
   }) => Promise<void>;
   onUpdateDeliverable?: (delId: string, patch: { status?: DeliverableStatus; evidence?: string }) => Promise<void>;
   onDeleteDeliverable?: (delId: string) => void;
+  onUpdatePortal?: (patch: Partial<Omit<ClientPortalConfig, 'token'>> & { rotateToken?: boolean }) => Promise<void>;
+  onTriageIntake?: (intakeId: string, decision: 'accept' | 'decline') => Promise<void>;
   onNavigateTab?: (tab: ProjectTabId, entityId?: string) => void;
   onOpenTask?: (taskId: string) => void;
   onQuickAction?: (action: QuickActionKind) => void;
@@ -74,10 +91,13 @@ export function ProjectOverviewTab({
   onCreateDeliverable,
   onUpdateDeliverable,
   onDeleteDeliverable,
+  onUpdatePortal,
+  onTriageIntake,
   onNavigateTab,
   onOpenTask,
   onQuickAction,
 }: ProjectOverviewTabProps) {
+  const [portalCopied, setPortalCopied] = useState(false);
   const [newTitle, setNewTitle] = useState('');
   const [newDue, setNewDue] = useState(() => relDate(14));
   const [showMilestoneForm, setShowMilestoneForm] = useState(false);
@@ -1080,6 +1100,187 @@ export function ProjectOverviewTab({
           </div>
         </div>
       </div>
+
+      {/* Client Portal Share Link & Stakeholder Intake Triage */}
+      {(perms.canEditProject || (perms.canEditTasks && (project.intakeQueue || []).length > 0)) && (
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+          {perms.canEditProject && onUpdatePortal && (
+            <div className="lg:col-span-6 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-6 space-y-4 text-xs">
+              <div className="flex items-center justify-between gap-2">
+                <div>
+                  <h3 className="text-sm font-bold flex items-center gap-2 text-slate-900 dark:text-white">
+                    <Globe className="w-4 h-4 text-indigo-500" aria-hidden="true" />
+                    Branded Client Portal
+                  </h3>
+                  <p className="text-slate-500 mt-0.5">
+                    Zero-leak public share link showing milestones, deliverables, releases, and stakeholder intake (never budgets or code).
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={Boolean(project.portal?.enabled)}
+                  aria-label="Enable Client Portal"
+                  onClick={() => void onUpdatePortal({ enabled: !project.portal?.enabled })}
+                  className={`w-10 h-5 rounded-full transition-colors p-0.5 shrink-0 ${
+                    project.portal?.enabled ? 'bg-indigo-600' : 'bg-slate-300 dark:bg-slate-700'
+                  }`}
+                >
+                  <div className={`w-4 h-4 rounded-full bg-white transition-transform ${project.portal?.enabled ? 'translate-x-5' : ''}`} />
+                </button>
+              </div>
+
+              {project.portal?.enabled && project.portal.token && (() => {
+                const portalUrl =
+                  typeof window !== 'undefined'
+                    ? `${window.location.origin}/?portal=${encodeURIComponent(project.portal.token)}`
+                    : `/?portal=${encodeURIComponent(project.portal.token)}`;
+                return (
+                  <div className="space-y-3">
+                    <div className="flex items-center gap-1.5">
+                      <input
+                        readOnly
+                        aria-label="Client Portal share URL"
+                        value={portalUrl}
+                        className="flex-1 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 font-mono text-xs truncate"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => {
+                          void navigator.clipboard?.writeText(portalUrl);
+                          setPortalCopied(true);
+                          setTimeout(() => setPortalCopied(false), 1800);
+                        }}
+                        className="px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 font-semibold inline-flex items-center gap-1"
+                      >
+                        <Copy className="w-3.5 h-3.5" />
+                        {portalCopied ? 'Copied' : 'Copy'}
+                      </button>
+                      <a
+                        href={portalUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        aria-label="Open Client Portal in new tab"
+                        className="p-1.5 rounded-lg border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800"
+                      >
+                        <ExternalLink className="w-3.5 h-3.5" />
+                      </a>
+                      <button
+                        type="button"
+                        title="Rotate share token (invalidates previous link)"
+                        aria-label="Rotate portal token"
+                        onClick={() => void onUpdatePortal({ rotateToken: true })}
+                        className="p-1.5 rounded-lg border border-slate-200 dark:border-slate-700 hover:text-amber-600 hover:bg-amber-50 dark:hover:bg-amber-500/10"
+                      >
+                        <RefreshCw className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+
+                    <div className="flex flex-wrap gap-3 pt-1">
+                      {(
+                        [
+                          ['showMilestones', 'Milestones'],
+                          ['showDeliverables', 'Deliverables'],
+                          ['showReleases', 'Releases'],
+                          ['showRoadmap', 'Roadmap'],
+                          ['allowIntake', 'Intake Form'],
+                        ] as const
+                      ).map(([field, label]) => (
+                        <label key={field} className="inline-flex items-center gap-1.5 cursor-pointer text-slate-600 dark:text-slate-300">
+                          <input
+                            type="checkbox"
+                            checked={Boolean(project.portal?.[field])}
+                            onChange={(e) => void onUpdatePortal({ [field]: e.target.checked })}
+                            className="rounded accent-indigo-600"
+                          />
+                          {label}
+                        </label>
+                      ))}
+                    </div>
+                  </div>
+                );
+              })()}
+            </div>
+          )}
+
+          {perms.canEditTasks && onTriageIntake && (
+            <div
+              className={`${
+                perms.canEditProject ? 'lg:col-span-6' : 'lg:col-span-12'
+              } bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-6 space-y-3 text-xs`}
+            >
+              <div className="flex items-center justify-between gap-2">
+                <h3 className="text-sm font-bold flex items-center gap-2 text-slate-900 dark:text-white">
+                  <Inbox className="w-4 h-4 text-amber-500" aria-hidden="true" />
+                  Client Intake Triage ({(project.intakeQueue || []).filter((i) => i.status === 'pending').length} pending)
+                </h3>
+              </div>
+              {(project.intakeQueue || []).length === 0 ? (
+                <p className="text-slate-400 py-4">
+                  No external intake requests yet. Enable the Client Portal &amp; Intake Form to collect structured client requests here.
+                </p>
+              ) : (
+                <div className="divide-y divide-slate-100 dark:divide-slate-800 max-h-64 overflow-y-auto">
+                  {(project.intakeQueue || []).map((item) => (
+                    <div key={item.id} className="py-2.5 flex items-start justify-between gap-3">
+                      <div className="min-w-0 space-y-0.5">
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          <span className="font-mono font-bold text-indigo-600 dark:text-indigo-400">{item.key}</span>
+                          <span className="font-semibold text-slate-900 dark:text-white">{item.title}</span>
+                          <span className="uppercase px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-500 font-semibold">
+                            {item.category}
+                          </span>
+                          <span
+                            className={`uppercase px-1.5 py-0.5 rounded font-semibold ${
+                              item.status === 'accepted'
+                                ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300'
+                                : item.status === 'declined'
+                                  ? 'bg-rose-50 text-rose-700 dark:bg-rose-500/15 dark:text-rose-300'
+                                  : 'bg-amber-50 text-amber-700 dark:bg-amber-500/15 dark:text-amber-300'
+                            }`}
+                          >
+                            {item.status}
+                          </span>
+                        </div>
+                        <p className="text-slate-500 line-clamp-2">{item.description}</p>
+                        <div className="text-slate-400">
+                          From {item.requesterName} ({item.requesterEmail}) • {formatRelativeTime(item.createdAt)}
+                        </div>
+                      </div>
+                      {item.status === 'pending' ? (
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => void onTriageIntake(item.id, 'accept')}
+                            className="px-2.5 py-1 rounded-md bg-emerald-600 hover:bg-emerald-700 text-white font-semibold"
+                          >
+                            Accept → Task
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => void onTriageIntake(item.id, 'decline')}
+                            className="px-2 py-1 rounded-md border border-slate-200 dark:border-slate-700 text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-500/10 font-semibold"
+                          >
+                            Decline
+                          </button>
+                        </div>
+                      ) : item.convertedTaskId && onOpenTask ? (
+                        <button
+                          type="button"
+                          onClick={() => onOpenTask(item.convertedTaskId!)}
+                          className="text-indigo-600 dark:text-indigo-400 font-semibold hover:underline shrink-0"
+                        >
+                          Open task
+                        </button>
+                      ) : null}
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+      )}
     </div>
   );
 }

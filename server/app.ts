@@ -14,10 +14,12 @@ import type {
   AutomationCondition,
   AutomationRule,
   ChangeRequest,
+  ClientPortalConfig,
   Deliverable,
   DoraMetrics,
   Expense,
   FileFolder,
+  IntakeItem,
   Issue,
   Meeting,
   Permissions,
@@ -2662,6 +2664,363 @@ export function createServerApp(options: ServerOptions = {}) {
     }
     res.setHeader('Content-Disposition', `attachment; filename="${safeSlug}-compliance-pack.json"`);
     res.json(pack);
+  });
+
+  // --- Batch 3: Branded Client Portal, Expiring Share Links & Client Intake Triage ---
+  app.patch(
+    '/api/v1/projects/:projectId/portal',
+    requireAuth,
+    requirePerm('canEditProject'),
+    async (req: AuthenticatedRequest, res) => {
+      const project = await getAuthorizedProject(req, res);
+      if (!project) return;
+      const parsed = z
+        .object({
+          enabled: z.boolean().optional(),
+          brandTitle: z.string().trim().max(100).optional(),
+          welcomeMessage: z.string().trim().max(600).optional(),
+          accentColor: z.string().regex(/^#[0-9a-fA-F]{6}$/).optional(),
+          expiresAt: z.string().datetime().nullable().optional(),
+          showMilestones: z.boolean().optional(),
+          showDeliverables: z.boolean().optional(),
+          showReleases: z.boolean().optional(),
+          showRoadmap: z.boolean().optional(),
+          allowIntake: z.boolean().optional(),
+          rotateToken: z.boolean().optional(),
+        })
+        .safeParse(req.body);
+      if (!parsed.success) {
+        res.status(400).json({ error: 'Invalid client portal configuration' });
+        return;
+      }
+      const existing: ClientPortalConfig = project.portal || {
+        enabled: false,
+        token: '',
+        brandTitle: project.name,
+        welcomeMessage: 'Live delivery progress, milestones, and stakeholder request portal.',
+        accentColor: '#4f46e5',
+        expiresAt: null,
+        showMilestones: true,
+        showDeliverables: true,
+        showReleases: true,
+        showRoadmap: true,
+        allowIntake: true,
+      };
+      const needsToken = parsed.data.rotateToken || (!existing.token && parsed.data.enabled !== false);
+      const nextToken = needsToken ? `fb_portal_${crypto.randomBytes(24).toString('base64url')}` : existing.token;
+      const { rotateToken: _rot, ...portalPatch } = parsed.data;
+      void _rot;
+      const nextPortal: ClientPortalConfig = {
+        ...existing,
+        ...portalPatch,
+        token: nextToken,
+      };
+      const saved = await saveProjectWithLock(req, res, { ...project, portal: nextPortal });
+      if (!saved) return;
+      await db.appendAudit(
+        {
+          userId: req.user!.id,
+          action: parsed.data.rotateToken ? 'rotated client portal share link' : 'updated client portal settings',
+          target: `${project.key} (${nextPortal.enabled ? 'enabled' : 'disabled'})`,
+          project: project.name,
+          projectId: project.id,
+          category: 'project',
+        },
+        userOrgId(req.user)
+      );
+      notifyWorkspaceUpdated(req.user!.id, 'portal_updated', project.id);
+      res.json({ portal: nextPortal, workspace: await buildSanitizedWorkspace(req.user!) });
+    }
+  );
+
+  app.post(
+    '/api/v1/projects/:projectId/intake/:intakeId/triage',
+    requireAuth,
+    requirePerm('canEditTasks'),
+    async (req: AuthenticatedRequest, res) => {
+      const project = await getAuthorizedProject(req, res);
+      if (!project) return;
+      const intakeId = String(req.params.intakeId);
+      const existing = (project.intakeQueue || []).find((i) => i.id === intakeId);
+      if (!existing) {
+        res.status(404).json({ error: 'Intake request not found' });
+        return;
+      }
+      if (existing.status !== 'pending') {
+        res.status(409).json({ error: `Intake request is already ${existing.status}` });
+        return;
+      }
+      const parsed = z
+        .object({
+          decision: z.enum(['accept', 'decline']),
+          columnId: z.string().min(1).optional(),
+        })
+        .safeParse(req.body);
+      if (!parsed.success) {
+        res.status(400).json({ error: 'Invalid triage payload' });
+        return;
+      }
+      const nowIso = new Date().toISOString();
+      const orgId = userOrgId(req.user);
+
+      if (parsed.data.decision === 'decline') {
+        const updatedQueue = (project.intakeQueue || []).map((i) =>
+          i.id === intakeId ? { ...i, status: 'declined' as const, triagedBy: req.user!.id, triagedAt: nowIso } : i
+        );
+        const saved = await saveProjectWithLock(req, res, { ...project, intakeQueue: updatedQueue });
+        if (!saved) return;
+        await db.appendAudit(
+          {
+            userId: req.user!.id,
+            action: 'declined client intake request',
+            target: `${existing.key}: ${existing.title}`,
+            project: project.name,
+            projectId: project.id,
+            category: 'task',
+          },
+          orgId
+        );
+        notifyWorkspaceUpdated(req.user!.id, 'intake_triaged', project.id);
+        res.json({ workspace: await buildSanitizedWorkspace(req.user!) });
+        return;
+      }
+
+      const targetCol =
+        (parsed.data.columnId && project.columns.find((c) => c.id === parsed.data.columnId)) ||
+        project.columns.find((c) => c.category === 'backlog') ||
+        project.columns.find((c) => c.category === 'todo') ||
+        project.columns[0];
+      const activeSprint = project.sprints.find((s) => s.status === 'active');
+      const taskKey = `${project.key}-${project.nextSeq}`;
+      const newTask: Task = {
+        id: `t-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+        key: taskKey,
+        columnId: targetCol.id,
+        position: 0,
+        issueType: existing.category === 'bug' ? 'bug' : existing.category === 'feature' ? 'story' : 'task',
+        sprintId: activeSprint?.id,
+        title: existing.title,
+        description: `${existing.description}\n\n---\nSubmitted via Client Portal (${existing.key}) by ${existing.requesterName} <${existing.requesterEmail}>`,
+        priority: existing.urgency === 'high' ? 'high' : existing.urgency === 'low' ? 'low' : 'medium',
+        assigneeId: req.user!.id,
+        reporterId: req.user!.id,
+        startDate: relDate(0),
+        dueDate: relDate(10),
+        storyPoints: 3,
+        tags: ['Client Intake', existing.category],
+        blockedBy: [],
+        watchers: [req.user!.id],
+        customFields: { intakeKey: existing.key, requester: existing.requesterName },
+        subtasks: [],
+        timeLogs: [],
+        comments: [],
+        attachments: [],
+        activity: [{ id: `act-${Date.now()}`, userId: req.user!.id, text: `Accepted from Client Intake ${existing.key}`, createdAt: nowIso }],
+      };
+
+      const updatedQueue = (project.intakeQueue || []).map((i) =>
+        i.id === intakeId
+          ? {
+              ...i,
+              status: 'accepted' as const,
+              convertedTaskId: newTask.id,
+              triagedBy: req.user!.id,
+              triagedAt: nowIso,
+            }
+          : i
+      );
+      const saved = await saveProjectWithLock(req, res, {
+        ...project,
+        nextSeq: project.nextSeq + 1,
+        tasks: [newTask, ...project.tasks],
+        intakeQueue: updatedQueue,
+      });
+      if (!saved) return;
+      await db.appendAudit(
+        {
+          userId: req.user!.id,
+          action: 'accepted client intake into board',
+          target: `${existing.key} → ${newTask.key}`,
+          project: project.name,
+          projectId: project.id,
+          category: 'task',
+        },
+        orgId
+      );
+      notifyWorkspaceUpdated(req.user!.id, 'intake_accepted', project.id);
+      res.status(201).json({ task: newTask, workspace: await buildSanitizedWorkspace(req.user!) });
+    }
+  );
+
+  // Public tokenized read-only Client Portal (strict zero-leak projection)
+  app.get('/api/v1/portal/:token', async (req: Request, res: Response) => {
+    const ip = getClientIp(req);
+    const allowed = await db.consumeRateLimit(`portal_view:${ip}`, 60, 60_000);
+    if (!allowed) {
+      res.status(429).json({ error: 'Too many requests' });
+      return;
+    }
+    const token = String(req.params.token || '');
+    const found = await db.getProjectByPortalToken(token);
+    if (!found) {
+      res.status(404).json({ error: 'Portal link is invalid, disabled, or expired' });
+      return;
+    }
+    const { orgName, project } = found;
+    const portal = project.portal!;
+    const doneTasks = project.tasks.filter((t) => isDoneColumnId(project, t.columnId)).length;
+    const inProgressTasks = project.tasks.filter((t) => {
+      const cat = project.columns.find((c) => c.id === t.columnId)?.category;
+      return cat === 'in_progress' || cat === 'review';
+    }).length;
+    const totalTasks = project.tasks.length;
+    const activeSprint = project.sprints.find((s) => s.status === 'active');
+
+    res.json({
+      organizationName: orgName,
+      projectKey: project.key,
+      projectName: project.name,
+      health: project.health,
+      charter: project.charter,
+      updatedAt: project.updatedAt,
+      portal: {
+        brandTitle: portal.brandTitle || project.name,
+        welcomeMessage: portal.welcomeMessage || '',
+        accentColor: portal.accentColor || '#4f46e5',
+        expiresAt: portal.expiresAt || null,
+        showMilestones: portal.showMilestones,
+        showDeliverables: portal.showDeliverables,
+        showReleases: portal.showReleases,
+        showRoadmap: portal.showRoadmap,
+        allowIntake: portal.allowIntake,
+      },
+      progress: {
+        totalTasks,
+        doneTasks,
+        inProgressTasks,
+        pct: totalTasks ? Math.round((doneTasks / totalTasks) * 100) : 0,
+      },
+      activeSprint: activeSprint
+        ? {
+            name: activeSprint.name,
+            goal: activeSprint.goal,
+            startDate: activeSprint.startDate,
+            endDate: activeSprint.endDate,
+          }
+        : null,
+      milestones: portal.showMilestones
+        ? project.milestones.map((m) => ({ id: m.id, title: m.title, dueDate: m.dueDate, completed: m.completed }))
+        : [],
+      deliverables: portal.showDeliverables
+        ? (project.deliverables || []).map((d) => ({
+            id: d.id,
+            name: d.name,
+            description: d.description,
+            dueDate: d.dueDate,
+            status: d.status,
+          }))
+        : [],
+      releases: portal.showReleases
+        ? (project.releases || []).map((r) => {
+            const relTasks = project.tasks.filter((t) => t.fixVersionId === r.id);
+            return {
+              id: r.id,
+              name: r.name,
+              description: r.description,
+              releaseDate: r.releaseDate,
+              status: r.status,
+              totalIssues: relTasks.length,
+              doneIssues: relTasks.filter((t) => isDoneColumnId(project, t.columnId)).length,
+            };
+          })
+        : [],
+      roadmapItems: portal.showRoadmap
+        ? project.tasks.slice(0, 60).map((t) => {
+            const col = project.columns.find((c) => c.id === t.columnId);
+            return {
+              key: t.key,
+              title: t.title,
+              issueType: t.issueType,
+              priority: t.priority,
+              statusName: col?.name || 'To Do',
+              statusCategory: col?.category || 'todo',
+              dueDate: t.dueDate,
+            };
+          })
+        : [],
+    });
+  });
+
+  // Public tokenized Client Intake submission (rate-limited, never exposes workspace)
+  app.post('/api/v1/portal/:token/intake', async (req: Request, res: Response) => {
+    const ip = getClientIp(req);
+    const token = String(req.params.token || '');
+    const allowed = await db.consumeRateLimit(`portal_intake:${ip}:${token.slice(0, 16)}`, 10, 15 * 60_000);
+    if (!allowed) {
+      res.status(429).json({ error: 'Too many requests submitted. Please wait a few minutes.' });
+      return;
+    }
+    const found = await db.getProjectByPortalToken(token);
+    if (!found) {
+      res.status(404).json({ error: 'Portal link is invalid, disabled, or expired' });
+      return;
+    }
+    const { orgId, project } = found;
+    if (!project.portal?.allowIntake) {
+      res.status(403).json({ error: 'Client intake submissions are disabled on this portal' });
+      return;
+    }
+    const parsed = z
+      .object({
+        title: z.string().trim().min(3).max(160),
+        description: z.string().trim().min(5).max(3000),
+        category: z.enum(['feature', 'bug', 'question']).default('feature'),
+        urgency: z.enum(['low', 'medium', 'high']).default('medium'),
+        requesterName: z.string().trim().min(2).max(80),
+        requesterEmail: z.string().trim().email().max(120),
+      })
+      .safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Please provide a valid title, description, name, and email' });
+      return;
+    }
+    const existingQueue = project.intakeQueue || [];
+    const item: IntakeItem = {
+      id: `in-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      key: `IN-${existingQueue.length + 1}`,
+      title: parsed.data.title,
+      description: parsed.data.description,
+      category: parsed.data.category,
+      urgency: parsed.data.urgency,
+      requesterName: parsed.data.requesterName,
+      requesterEmail: parsed.data.requesterEmail,
+      status: 'pending',
+      createdAt: new Date().toISOString(),
+    };
+    await db.saveProject({ ...project, intakeQueue: [item, ...existingQueue] }, undefined, orgId);
+    const users = await db.getUsers(orgId);
+    for (const lead of users.filter((u) => u.role === 'admin' || u.role === 'pm')) {
+      await db.addNotification(
+        {
+          userId: lead.id,
+          type: 'system',
+          title: `New Client Intake ${item.key}: ${item.title}`,
+          body: `${item.requesterName} (${item.category}, ${item.urgency} urgency) submitted a request via the Client Portal.`,
+          projectId: project.id,
+          targetTab: 'overview',
+        },
+        orgId
+      );
+    }
+    notifyWorkspaceUpdated('portal-guest', 'intake_submitted', project.id, orgId);
+    res.status(201).json({
+      intake: {
+        key: item.key,
+        title: item.title,
+        status: item.status,
+        createdAt: item.createdAt,
+      },
+    });
   });
 
   // --- Phase 2: Project Document & File Vault ---

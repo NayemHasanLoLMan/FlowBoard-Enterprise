@@ -16,6 +16,7 @@ import {
   parseLocalDate,
   relDate,
 } from './dates';
+import { parseGitHubIssuesJsonToTasks, parseTrelloJsonToTasks } from '../components/modals/ImportCsvModal';
 import {
   analyzeRequirementChangeImpact,
   buildComplianceExportPack,
@@ -329,5 +330,40 @@ describe('Batch 2 delivery engine (guardrails, release gate, CR impact, complian
     const html = renderComplianceHtml(packRedacted);
     expect(html).not.toContain('<script>alert(1)</script>');
     expect(html).toContain('&lt;script&gt;alert(1)&lt;/script&gt;');
+  });
+
+  it('Batch 3: parses Trello board JSON and GitHub Issues JSON while skipping PRs and bad JSON', () => {
+    const trello = parseTrelloJsonToTasks(
+      JSON.stringify({
+        lists: [{ id: 'l1', name: 'In Progress' }],
+        cards: [
+          { name: 'Build portal', desc: 'Client view', idList: 'l1', labels: [{ name: 'High' }, { name: 'Bug' }], due: '2026-12-30T10:00:00Z' },
+          { name: 'Archived card', closed: true, idList: 'l1', labels: [] },
+        ],
+      })
+    );
+    expect(trello).toHaveLength(2);
+    expect(trello[0].status).toBe('In Progress');
+    expect(trello[0].priority).toBe('high');
+    expect(trello[0].issueType).toBe('bug');
+    expect(trello[0].dueDate).toBe('2026-12-30');
+    expect(trello[1].status).toBe('Done');
+
+    const gh = parseGitHubIssuesJsonToTasks(
+      JSON.stringify([
+        { number: 12, title: 'Fix OAuth redirect', body: 'Broken on Safari', state: 'open', labels: [{ name: 'bug' }, { name: 'urgent' }] },
+        { number: 13, title: 'PR should be skipped', state: 'open', pull_request: { url: 'https://github.com/org/repo/pull/13' } },
+        { number: 14, title: 'Shipped feature', state: 'closed', labels: ['feature'] },
+      ])
+    );
+    expect(gh).toHaveLength(2);
+    expect(gh[0].title).toBe('[GH-#12] Fix OAuth redirect');
+    expect(gh[0].priority).toBe('urgent');
+    expect(gh[0].issueType).toBe('bug');
+    expect(gh[1].status).toBe('Done');
+    expect(gh[1].issueType).toBe('story');
+
+    expect(parseTrelloJsonToTasks('{bad json')).toEqual([]);
+    expect(parseGitHubIssuesJsonToTasks('{bad json')).toEqual([]);
   });
 });

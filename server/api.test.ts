@@ -1564,4 +1564,130 @@ describe('FlowBoard Enterprise Backend API & RBAC Integration Suite', () => {
       await b2Inst.db.close();
     }
   });
+
+  it('Batch 3: enforces zero-leak Branded Client Portal, token rotation/expiry, and Intake Triage workflow', async () => {
+    const b3Inst = createServerApp({
+      dbPath: ':memory:',
+      uploadsDir: path.join(os.tmpdir(), `flowboard-b3-${Date.now()}`),
+      allowDemoLogin: true,
+    });
+    const b3App = b3Inst.app;
+    const b3Login = async (email: string) => {
+      const res = await injectRequest(b3App, {
+        method: 'POST',
+        url: '/api/v1/auth/login',
+        body: { email, password: DEFAULT_SEED_PASSWORD },
+      });
+      const rawCookie = res.headers['set-cookie'];
+      const cookieStr = Array.isArray(rawCookie) ? rawCookie[0] : String(rawCookie || '');
+      return { status: res.status, cookie: cookieStr.split(';')[0], body: res.body };
+    };
+    try {
+      const admin = await b3Login('alex@flowboard.io');
+      const dev = await b3Login('marcus@flowboard.io');
+      const viewer = await b3Login('elena@clientcorp.com');
+      const projectId = ((admin.body.workspace as { projects: Array<{ id: string }> }).projects[0]).id;
+
+      // 1. Enable branded Client Portal as Admin
+      const enableRes = await injectRequest(b3App, {
+        method: 'PATCH',
+        url: `/api/v1/projects/${projectId}/portal`,
+        headers: { Cookie: admin.cookie },
+        body: {
+          enabled: true,
+          brandTitle: 'Acme Delivery Portal',
+          welcomeMessage: 'Weekly stakeholder view',
+          accentColor: '#10b981',
+          allowIntake: true,
+        },
+      });
+      expect(enableRes.status).toBe(200);
+      const token1 = (enableRes.body.portal as { token: string }).token;
+      expect(token1.startsWith('fb_portal_')).toBe(true);
+
+      // 2. Portal token is masked for Dev and Viewer
+      const devWs = await injectRequest(b3App, { method: 'GET', url: '/api/v1/workspace', headers: { Cookie: dev.cookie } });
+      const devPortal = (devWs.body.projects as Array<{ id: string; portal?: { token: string } }>).find((p) => p.id === projectId)?.portal;
+      expect(devPortal?.token).toBe('');
+      const viewerWs = await injectRequest(b3App, { method: 'GET', url: '/api/v1/workspace', headers: { Cookie: viewer.cookie } });
+      const viewerPortal = (viewerWs.body.projects as Array<{ id: string; portal?: { token: string } }>).find((p) => p.id === projectId)?.portal;
+      expect(viewerPortal?.token).toBe('');
+
+      // 3. Public portal endpoint loads with zero sensitive leaks
+      const pubRes = await injectRequest(b3App, { method: 'GET', url: `/api/v1/portal/${token1}` });
+      expect(pubRes.status).toBe(200);
+      expect((pubRes.body.portal as { brandTitle: string; token?: string }).brandTitle).toBe('Acme Delivery Portal');
+      expect((pubRes.body.portal as { token?: string }).token).toBeUndefined();
+      expect(pubRes.body.totalBudget).toBeUndefined();
+      expect(pubRes.body.expenses).toBeUndefined();
+      expect(pubRes.body.repo).toBeUndefined();
+      expect(pubRes.body.users).toBeUndefined();
+
+      // 4. External stakeholder submits Intake request
+      const intakeRes = await injectRequest(b3App, {
+        method: 'POST',
+        url: `/api/v1/portal/${token1}/intake`,
+        body: {
+          title: 'Add SSO SAML button',
+          description: 'Our enterprise IT team needs SAML login on the portal.',
+          category: 'feature',
+          urgency: 'high',
+          requesterName: 'Jordan Client',
+          requesterEmail: 'jordan@acme.com',
+        },
+      });
+      expect(intakeRes.status).toBe(201);
+      expect((intakeRes.body.intake as { key: string }).key).toBe('IN-1');
+
+      // 5. Admin fetches workspace and accepts intake into a real task
+      const wsAfterIntake = await injectRequest(b3App, { method: 'GET', url: '/api/v1/workspace', headers: { Cookie: admin.cookie } });
+      const intakeItem = (
+        wsAfterIntake.body.projects as Array<{ id: string; intakeQueue?: Array<{ id: string; key: string }> }>
+      ).find((p) => p.id === projectId)?.intakeQueue?.[0];
+      expect(intakeItem?.key).toBe('IN-1');
+
+      const acceptRes = await injectRequest(b3App, {
+        method: 'POST',
+        url: `/api/v1/projects/${projectId}/intake/${intakeItem!.id}/triage`,
+        headers: { Cookie: admin.cookie },
+        body: { decision: 'accept' },
+      });
+      expect(acceptRes.status).toBe(201);
+      expect((acceptRes.body.task as { title: string; tags: string[] }).title).toBe('Add SSO SAML button');
+      expect((acceptRes.body.task as { tags: string[] }).tags).toContain('Client Intake');
+
+      // Re-triaging returns 409
+      const dupTriage = await injectRequest(b3App, {
+        method: 'POST',
+        url: `/api/v1/projects/${projectId}/intake/${intakeItem!.id}/triage`,
+        headers: { Cookie: admin.cookie },
+        body: { decision: 'decline' },
+      });
+      expect(dupTriage.status).toBe(409);
+
+      // 6. Rotating token immediately invalidates old token
+      const rotRes = await injectRequest(b3App, {
+        method: 'PATCH',
+        url: `/api/v1/projects/${projectId}/portal`,
+        headers: { Cookie: admin.cookie },
+        body: { rotateToken: true },
+      });
+      const token2 = (rotRes.body.portal as { token: string }).token;
+      expect(token2).not.toBe(token1);
+      expect((await injectRequest(b3App, { method: 'GET', url: `/api/v1/portal/${token1}` })).status).toBe(404);
+      expect((await injectRequest(b3App, { method: 'GET', url: `/api/v1/portal/${token2}` })).status).toBe(200);
+
+      // 7. Expired portal returns 404
+      await injectRequest(b3App, {
+        method: 'PATCH',
+        url: `/api/v1/projects/${projectId}/portal`,
+        headers: { Cookie: admin.cookie },
+        body: { expiresAt: '2020-01-01T00:00:00.000Z' },
+      });
+      expect((await injectRequest(b3App, { method: 'GET', url: `/api/v1/portal/${token2}` })).status).toBe(404);
+    } finally {
+      b3Inst.wss?.close();
+      await b3Inst.db.close();
+    }
+  });
 });

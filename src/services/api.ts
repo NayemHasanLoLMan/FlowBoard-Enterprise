@@ -3,12 +3,14 @@ import type {
   AutomationRule,
   ChangeRequest,
   ChangeRequestStatus,
+  ClientPortalConfig,
   Deliverable,
   DeliverableStatus,
   DocumentApprovalStatus,
   Expense,
   FileFolder,
   HealthStatus,
+  IntakeCategory,
   Issue,
   NotificationPreferences,
   PersonalApiToken,
@@ -505,6 +507,73 @@ export const api = {
 
   getCompliancePackUrl: (projectId: string, format: 'json' | 'html') =>
     `/api/v1/projects/${encodeURIComponent(projectId)}/compliance-pack?format=${format}`,
+
+  // Client Portal & Intake Triage
+  updateClientPortal: (
+    projectId: string,
+    patch: Partial<Omit<ClientPortalConfig, 'token'>> & { rotateToken?: boolean }
+  ) =>
+    request<{ portal: ClientPortalConfig; workspace: WorkspaceData }>(
+      `/api/v1/projects/${encodeURIComponent(projectId)}/portal`,
+      { method: 'PATCH', body: JSON.stringify(patch) },
+      projectId
+    ),
+
+  triageIntake: (projectId: string, intakeId: string, decision: 'accept' | 'decline', columnId?: string) =>
+    request<{ task?: Task; workspace: WorkspaceData }>(
+      `/api/v1/projects/${encodeURIComponent(projectId)}/intake/${encodeURIComponent(intakeId)}/triage`,
+      { method: 'POST', body: JSON.stringify({ decision, columnId }) },
+      projectId
+    ),
+
+  getPublicPortal: (token: string) =>
+    request<{
+      organizationName: string;
+      projectKey: string;
+      projectName: string;
+      health: HealthStatus;
+      charter: string;
+      updatedAt: string;
+      portal: Omit<ClientPortalConfig, 'token'>;
+      progress: { totalTasks: number; doneTasks: number; inProgressTasks: number; pct: number };
+      activeSprint: { name: string; goal: string; startDate: string; endDate: string } | null;
+      milestones: Array<{ id: string; title: string; dueDate: string; completed: boolean }>;
+      deliverables: Array<{ id: string; name: string; description: string; dueDate: string; status: DeliverableStatus }>;
+      releases: Array<{
+        id: string;
+        name: string;
+        description: string;
+        releaseDate: string;
+        status: ReleaseStatus;
+        totalIssues: number;
+        doneIssues: number;
+      }>;
+      roadmapItems: Array<{
+        key: string;
+        title: string;
+        issueType: Task['issueType'];
+        priority: PriorityId;
+        statusName: string;
+        statusCategory: string;
+        dueDate: string;
+      }>;
+    }>(`/api/v1/portal/${encodeURIComponent(token)}`),
+
+  submitPortalIntake: (
+    token: string,
+    payload: {
+      title: string;
+      description: string;
+      category: IntakeCategory;
+      urgency: 'low' | 'medium' | 'high';
+      requesterName: string;
+      requesterEmail: string;
+    }
+  ) =>
+    request<{ intake: { key: string; title: string; status: string; createdAt: string } }>(
+      `/api/v1/portal/${encodeURIComponent(token)}/intake`,
+      { method: 'POST', body: JSON.stringify(payload) }
+    ),
 
   // Project File Vault
   uploadProjectFile: (

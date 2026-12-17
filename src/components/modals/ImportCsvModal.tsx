@@ -117,19 +117,125 @@ export function parseCsvToTasks(csvText: string): ParsedCsvTask[] {
   return tasks;
 }
 
+export function parseTrelloJsonToTasks(rawJson: string): ParsedCsvTask[] {
+  let doc: unknown;
+  try {
+    doc = JSON.parse(rawJson);
+  } catch {
+    return [];
+  }
+  if (!doc || typeof doc !== 'object') return [];
+  const board = doc as {
+    lists?: Array<{ id?: string; name?: string }>;
+    cards?: Array<{
+      name?: string;
+      desc?: string;
+      closed?: boolean;
+      idList?: string;
+      due?: string | null;
+      labels?: Array<{ name?: string; color?: string }>;
+    }>;
+  };
+  if (!Array.isArray(board.cards)) return [];
+  const listNames = new Map<string, string>();
+  for (const list of board.lists || []) {
+    if (list.id && list.name) listNames.set(list.id, list.name);
+  }
+
+  const tasks: ParsedCsvTask[] = [];
+  for (const card of board.cards) {
+    const title = (card.name || '').trim();
+    if (!title) continue;
+    const labels = (card.labels || [])
+      .map((l) => (l.name || l.color || '').trim())
+      .filter(Boolean);
+    const labelStr = labels.join(' ');
+    const listName = card.idList ? listNames.get(card.idList) : undefined;
+    tasks.push({
+      title: title.slice(0, 200),
+      description: (card.desc || '').slice(0, 10_000),
+      issueType: normalizeIssueType(labelStr),
+      priority: normalizePriority(labelStr),
+      status: card.closed ? 'Done' : listName,
+      storyPoints: 3,
+      dueDate: card.due ? normalizeDate(card.due) : undefined,
+      tags: ['Trello', ...labels].slice(0, 8),
+    });
+    if (tasks.length >= 200) break;
+  }
+  return tasks;
+}
+
+export function parseGitHubIssuesJsonToTasks(rawJson: string): ParsedCsvTask[] {
+  let doc: unknown;
+  try {
+    doc = JSON.parse(rawJson);
+  } catch {
+    return [];
+  }
+  const items = Array.isArray(doc)
+    ? doc
+    : doc && typeof doc === 'object' && Array.isArray((doc as { items?: unknown[] }).items)
+      ? (doc as { items: unknown[] }).items
+      : [];
+
+  const tasks: ParsedCsvTask[] = [];
+  for (const raw of items) {
+    if (!raw || typeof raw !== 'object') continue;
+    const issue = raw as {
+      number?: number;
+      title?: string;
+      body?: string | null;
+      state?: string;
+      html_url?: string;
+      pull_request?: unknown;
+      labels?: Array<string | { name?: string }>;
+    };
+    // GitHub's /issues endpoint also returns PRs; skip them cleanly
+    if (issue.pull_request) continue;
+    const title = (issue.title || '').trim();
+    if (!title) continue;
+    const labels = (issue.labels || [])
+      .map((l) => (typeof l === 'string' ? l : l?.name || '').trim())
+      .filter(Boolean);
+    const labelStr = labels.join(' ');
+    const refPrefix = issue.number ? `[GH-#${issue.number}] ` : '';
+    const sourceFooter = issue.html_url ? `\n\nSource: ${issue.html_url}` : '';
+    tasks.push({
+      title: `${refPrefix}${title}`.slice(0, 200),
+      description: `${(issue.body || '').trim()}${sourceFooter}`.trim().slice(0, 10_000),
+      issueType: normalizeIssueType(labelStr),
+      priority: normalizePriority(labelStr),
+      status: issue.state?.toLowerCase() === 'closed' ? 'Done' : 'To Do',
+      storyPoints: 3,
+      tags: ['GitHub', ...labels].slice(0, 8),
+    });
+    if (tasks.length >= 200) break;
+  }
+  return tasks;
+}
+
+type ImportSource = 'csv' | 'trello' | 'github';
+
 export function ImportCsvModal({ project, onClose, onImport }: ImportCsvModalProps) {
   const fileRef = useRef<HTMLInputElement>(null);
 
-  const [csvText, setCsvText] = useState('');
+  const [source, setSource] = useState<ImportSource>('csv');
+  const [rawText, setRawText] = useState('');
   const [importing, setImporting] = useState(false);
 
-  const parsed = parseCsvToTasks(csvText);
+  const parsed =
+    source === 'csv'
+      ? parseCsvToTasks(rawText)
+      : source === 'trello'
+        ? parseTrelloJsonToTasks(rawText)
+        : parseGitHubIssuesJsonToTasks(rawText);
 
   const handleFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
     const text = await file.text();
-    setCsvText(text);
+    setRawText(text);
   };
 
   const handleSubmit = async () => {
@@ -144,23 +250,77 @@ export function ImportCsvModal({ project, onClose, onImport }: ImportCsvModalPro
   };
 
   return (
-    <ModalShell title={`Import Jira / CSV Tasks into ${project.name}`} onClose={onClose} maxWidthClass="max-w-2xl">
+    <ModalShell title={`Import Tasks into ${project.name}`} onClose={onClose} maxWidthClass="max-w-2xl">
       <div className="space-y-4">
+        <div className="flex flex-wrap items-center gap-1.5" role="tablist" aria-label="Import source format">
+          {(
+            [
+              ['csv', 'Jira / CSV'],
+              ['trello', 'Trello JSON'],
+              ['github', 'GitHub Issues JSON'],
+            ] as const
+          ).map(([id, label]) => (
+            <button
+              key={id}
+              type="button"
+              role="tab"
+              aria-selected={source === id}
+              onClick={() => {
+                setSource(id);
+                setRawText('');
+              }}
+              className={`px-3 py-1.5 rounded-lg text-xs font-semibold border transition-colors ${
+                source === id
+                  ? 'bg-indigo-600 text-white border-indigo-600'
+                  : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300'
+              }`}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+
         <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500 dark:text-slate-400">
           <span>
-            Supports Jira CSV exports (<code className="font-mono">Summary, Issue Type, Priority, Status, Story Points, Due Date, Labels</code>).
+            {source === 'csv' && (
+              <>
+                Supports Jira CSV exports (<code className="font-mono">Summary, Issue Type, Priority, Status, Story Points, Due Date, Labels</code>).
+              </>
+            )}
+            {source === 'trello' && (
+              <>
+                Paste or upload a Trello Board JSON export (<code className="font-mono">Menu → Print and Export → Export as JSON</code>).
+              </>
+            )}
+            {source === 'github' && (
+              <>
+                Paste or upload GitHub REST API <code className="font-mono">/repos/:owner/:repo/issues</code> JSON (PRs are skipped automatically).
+              </>
+            )}
           </span>
-          <input ref={fileRef} type="file" accept=".csv,text/csv" onChange={handleFile} className="hidden" />
+          <input
+            ref={fileRef}
+            type="file"
+            accept={source === 'csv' ? '.csv,text/csv' : '.json,application/json'}
+            onChange={handleFile}
+            className="hidden"
+          />
           <button type="button" onClick={() => fileRef.current?.click()} className="fb-btn-glass !h-8 !px-3 !text-xs">
-            <Upload className="w-3.5 h-3.5" /> Choose .csv file
+            <Upload className="w-3.5 h-3.5" /> Choose {source === 'csv' ? '.csv' : '.json'} file
           </button>
         </div>
 
         <textarea
-          value={csvText}
-          onChange={(e) => setCsvText(e.target.value)}
+          value={rawText}
+          onChange={(e) => setRawText(e.target.value)}
           rows={6}
-          placeholder={'Summary,Issue Type,Priority,Status,Story Points,Due Date,Labels\nMigrate auth cookies,Story,High,In Progress,5,2026-12-30,Security;Auth'}
+          placeholder={
+            source === 'csv'
+              ? 'Summary,Issue Type,Priority,Status,Story Points,Due Date,Labels\nMigrate auth cookies,Story,High,In Progress,5,2026-12-30,Security;Auth'
+              : source === 'trello'
+                ? '{"lists":[{"id":"l1","name":"In Progress"}],"cards":[{"name":"Design portal","desc":"Client view","idList":"l1","labels":[{"name":"High"}]}]}'
+                : '[{"number":42,"title":"Fix SSO redirect","body":"Details...","state":"open","labels":[{"name":"bug"},{"name":"high"}]}]'
+          }
           className="w-full p-3 rounded-xl border border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-slate-950 text-xs font-mono text-slate-900 dark:text-slate-100 focus:outline-none focus:border-indigo-500"
         />
 
