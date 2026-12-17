@@ -20,10 +20,14 @@ import { parseGitHubIssuesJsonToTasks, parseTrelloJsonToTasks } from '../compone
 import {
   analyzeRequirementChangeImpact,
   buildComplianceExportPack,
+  computeCycleTimeAnalytics,
+  computeObjectiveProgress,
   evaluateReleaseReadiness,
   evaluateTaskTransition,
   renderComplianceHtml,
+  shiftDateByFrequency,
 } from './delivery';
+import { translate } from './i18n';
 import { sanitizeCSVCell, toCSV } from './export';
 import { matchesJql, parseJql } from './jql';
 import { getProjectFinancials } from './financials';
@@ -365,5 +369,35 @@ describe('Batch 2 delivery engine (guardrails, release gate, CR impact, complian
 
     expect(parseTrelloJsonToTasks('{bad json')).toEqual([]);
     expect(parseGitHubIssuesJsonToTasks('{bad json')).toEqual([]);
+  });
+
+  it('Batch 4: computes OKR progress, recurrence date shifts, cycle-time analytics, and EN/BN translations', () => {
+    expect(shiftDateByFrequency('2026-12-01', 'daily')).toBe('2026-12-02');
+    expect(shiftDateByFrequency('2026-12-01', 'weekly')).toBe('2026-12-08');
+    expect(shiftDateByFrequency('2026-12-01', 'biweekly')).toBe('2026-12-15');
+    expect(shiftDateByFrequency('2026-12-01', 'monthly')).toBe('2027-01-01');
+
+    expect(
+      computeObjectiveProgress({
+        id: 'o1',
+        title: 'Zero P0 regressions',
+        quarter: 'Q4 2026',
+        ownerId: 'u1',
+        status: 'on_track',
+        createdAt: new Date().toISOString(),
+        keyResults: [
+          { id: 'kr1', title: 'Test coverage', current: 50, target: 100, unit: '%' },
+          { id: 'kr2', title: 'Deployments', current: 10, target: 10, unit: 'releases' },
+        ],
+      })
+    ).toBe(75);
+
+    const data = getInitialData();
+    const cycle = computeCycleTimeAnalytics(data.projects[0]);
+    expect(cycle.columns.length).toBeGreaterThan(0);
+    expect(cycle.avgCycleDays).toBeGreaterThanOrEqual(0);
+
+    expect(translate('en', 'today')).toBe('Today');
+    expect(translate('bn', 'today')).toBe('আজকের কাজ');
   });
 });

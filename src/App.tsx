@@ -699,6 +699,26 @@ function WorkspaceApp() {
                       );
                     });
                   }}
+                  onCreateObjective={async (payload) => {
+                    await runAction(async () => {
+                      const res = await api.createObjective(activeProject.id, payload);
+                      applyWorkspace(res.workspace);
+                      addToast(`Added OKR "${res.objective.title}"`, 'success');
+                    });
+                  }}
+                  onUpdateObjective={async (objId, patch) => {
+                    await runAction(async () => {
+                      const res = await api.updateObjective(activeProject.id, objId, patch);
+                      applyWorkspace(res.workspace);
+                    });
+                  }}
+                  onDeleteObjective={(objId) => {
+                    void runAction(async () => {
+                      const res = await api.deleteObjective(activeProject.id, objId);
+                      applyWorkspace(res.workspace);
+                      addToast('Objective removed', 'info');
+                    });
+                  }}
                   onNavigateTab={(tab, entityId) => navigateToProjectTab(activeProject.id, tab, entityId)}
                   onOpenTask={(tId) => setActiveTaskId(tId)}
                   onQuickAction={handleQuickAction}
@@ -1427,6 +1447,13 @@ function WorkspaceApp() {
           users={data.users}
           defaultCol={newTaskDefaultCol}
           onClose={() => setShowNewTaskModal(false)}
+          onSaveTemplate={async (tpl) => {
+            await runAction(async () => {
+              const res = await api.createTaskTemplate(activeProject.id, tpl);
+              applyWorkspace(res.workspace);
+              addToast(`Saved template "${res.template.name}"`, 'success');
+            });
+          }}
           onCreate={(taskData) => {
             void runAction(async () => {
               const res = await api.createTask(activeProject.id, taskData);

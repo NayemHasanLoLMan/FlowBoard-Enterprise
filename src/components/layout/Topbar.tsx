@@ -1,10 +1,31 @@
 import { useEffect, useRef, useState } from 'react';
-import { Bell, CheckCheck, Menu, Plus, Search, SlidersHorizontal } from 'lucide-react';
+import { Bell, CheckCheck, Clock, Menu, Plus, Rows3, Search, SlidersHorizontal } from 'lucide-react';
 import { HEALTH_META, ROLES } from '../../constants/rbac';
 import { useWorkspace } from '../../context/WorkspaceContext';
 import { api } from '../../services/api';
 import type { NotificationPreferences } from '../../types';
 import { formatRelativeTime } from '../../utils/dates';
+import { useLocale } from '../../utils/i18n';
+
+const SNOOZE_STORAGE_KEY = 'flowboard_snoozed_notifs_v1';
+const DENSITY_STORAGE_KEY = 'flowboard_density_v1';
+
+function readSnoozedMap(): Record<string, number> {
+  try {
+    const raw = localStorage.getItem(SNOOZE_STORAGE_KEY);
+    return raw ? (JSON.parse(raw) as Record<string, number>) : {};
+  } catch {
+    return {};
+  }
+}
+
+function readDensity(): 'comfortable' | 'compact' {
+  try {
+    return localStorage.getItem(DENSITY_STORAGE_KEY) === 'compact' ? 'compact' : 'comfortable';
+  } catch {
+    return 'comfortable';
+  }
+}
 
 interface TopbarProps {
   onOpenMobileMenu: () => void;
@@ -29,7 +50,21 @@ export function Topbar({ onOpenMobileMenu, onOpenCommandPalette, onNewTask, isBu
 
   const [notifOpen, setNotifOpen] = useState(false);
   const [showPrefs, setShowPrefs] = useState(false);
+  const [showSnoozed, setShowSnoozed] = useState(false);
+  const [snoozedUntil, setSnoozedUntil] = useState<Record<string, number>>(() => readSnoozedMap());
+  const [nowTs, setNowTs] = useState<number>(() => Date.now());
+  const [density, setDensity] = useState<'comfortable' | 'compact'>(() => readDensity());
+  const { t } = useLocale();
   const notifRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    document.documentElement.dataset.density = density;
+    try {
+      localStorage.setItem(DENSITY_STORAGE_KEY, density);
+    } catch {
+      // ignore storage quota errors
+    }
+  }, [density]);
 
   useEffect(() => {
     if (!notifOpen) return;
@@ -56,7 +91,23 @@ export function Topbar({ onOpenMobileMenu, onOpenCommandPalette, onNewTask, isBu
   if (!currentUser) return null;
 
   const isMac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform);
-  const unreadCount = data.notifications.filter((n) => !n.read).length;
+  const isSnoozed = (id: string) => (snoozedUntil[id] || 0) > nowTs;
+  const visibleNotifs = showSnoozed ? data.notifications : data.notifications.filter((n) => !isSnoozed(n.id));
+  const snoozedCount = data.notifications.filter((n) => isSnoozed(n.id)).length;
+  const unreadCount = data.notifications.filter((n) => !n.read && !isSnoozed(n.id)).length;
+
+  const snoozeNotif = (id: string, hours: number) => {
+    const now = Date.now();
+    setNowTs(now);
+    const next = { ...snoozedUntil, [id]: now + hours * 3_600_000 };
+    setSnoozedUntil(next);
+    try {
+      localStorage.setItem(SNOOZE_STORAGE_KEY, JSON.stringify(next));
+    } catch {
+      // ignore
+    }
+    addToast(`Notification snoozed for ${hours}h`, 'info');
+  };
 
   const handleMarkAllRead = async () => {
     try {
@@ -129,23 +180,23 @@ export function Topbar({ onOpenMobileMenu, onOpenCommandPalette, onNewTask, isBu
           <Menu className="w-4 h-4" strokeWidth={1.5} />
         </button>
 
-        {navMode === 'today' && <h1 className="text-[15px] font-medium text-slate-900 dark:text-slate-100 truncate">Today</h1>}
+        {navMode === 'today' && <h1 className="text-[15px] font-medium text-slate-900 dark:text-slate-100 truncate">{t('today')}</h1>}
         {navMode === 'calendar' && (
-          <h1 className="text-[15px] font-medium text-slate-900 dark:text-slate-100 truncate">Calendar</h1>
+          <h1 className="text-[15px] font-medium text-slate-900 dark:text-slate-100 truncate">{t('calendar')}</h1>
         )}
         {navMode === 'portfolio' && (
-          <h1 className="text-[15px] font-medium text-slate-900 dark:text-slate-100 truncate">Portfolio</h1>
+          <h1 className="text-[15px] font-medium text-slate-900 dark:text-slate-100 truncate">{t('portfolio')}</h1>
         )}
         {navMode === 'mywork' && (
-          <h1 className="text-[15px] font-medium text-slate-900 dark:text-slate-100 truncate">My work &amp; time</h1>
+          <h1 className="text-[15px] font-medium text-slate-900 dark:text-slate-100 truncate">{t('myWork')}</h1>
         )}
         {navMode === 'team' && (
           <h1 className="text-[15px] font-medium text-slate-900 dark:text-slate-100 truncate">
-            {perms.canViewUsers ? 'Team & access' : 'Security & API'}
+            {perms.canViewUsers ? t('teamAccess') : t('securityApi')}
           </h1>
         )}
         {navMode === 'superadmin' && (
-          <h1 className="text-[15px] font-medium text-slate-900 dark:text-slate-100 truncate">Platform Admin</h1>
+          <h1 className="text-[15px] font-medium text-slate-900 dark:text-slate-100 truncate">{t('platformAdmin')}</h1>
         )}
         {navMode === 'project' && activeProject && (
           <div className="flex items-center gap-2.5 min-w-0">
@@ -205,10 +256,25 @@ export function Topbar({ onOpenMobileMenu, onOpenCommandPalette, onNewTask, isBu
         )}
 
         {/* Notification Center + Preferences */}
+        <button
+          type="button"
+          onClick={() => setDensity((d) => (d === 'compact' ? 'comfortable' : 'compact'))}
+          title={density === 'compact' ? 'Switch to comfortable spacing' : 'Switch to compact density'}
+          aria-label={`Toggle layout density (currently ${density})`}
+          aria-pressed={density === 'compact'}
+          className="hidden sm:inline-flex fb-btn-glass !h-10 !px-2.5 text-xs text-slate-600 dark:text-slate-300 items-center gap-1.5"
+        >
+          <Rows3 className="w-3.5 h-3.5" strokeWidth={1.6} aria-hidden="true" />
+          <span className="hidden xl:inline capitalize">{t(density)}</span>
+        </button>
+
         <div className="relative" ref={notifRef}>
           <button
             type="button"
-            onClick={() => setNotifOpen((o) => !o)}
+            onClick={() => {
+              setNowTs(Date.now());
+              setNotifOpen((o) => !o);
+            }}
             aria-label={`Notifications (${unreadCount} unread)`}
             aria-expanded={notifOpen}
             className="fb-btn-glass relative !h-10 !w-10 !p-0 text-slate-600 dark:text-slate-300"
@@ -232,6 +298,15 @@ export function Topbar({ onOpenMobileMenu, onOpenCommandPalette, onNewTask, isBu
                   {showPrefs ? 'Notification preferences' : 'Notifications'}
                 </span>
                 <div className="flex items-center gap-2">
+                  {!showPrefs && snoozedCount > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => setShowSnoozed((s) => !s)}
+                      className="text-xs font-medium text-amber-600 dark:text-amber-400 hover:underline"
+                    >
+                      {showSnoozed ? 'Hide snoozed' : `Snoozed (${snoozedCount})`}
+                    </button>
+                  )}
                   {!showPrefs && unreadCount > 0 && (
                     <button
                       type="button"
@@ -316,28 +391,54 @@ export function Topbar({ onOpenMobileMenu, onOpenCommandPalette, onNewTask, isBu
                 </div>
               ) : (
                 <div className="max-h-80 overflow-y-auto divide-y divide-slate-100 dark:divide-slate-800">
-                  {data.notifications.length === 0 ? (
-                    <div className="p-6 text-center text-xs text-slate-400">No unread notifications</div>
+                  {visibleNotifs.length === 0 ? (
+                    <div className="p-6 text-center text-xs text-slate-400">No active notifications</div>
                   ) : (
-                    data.notifications.map((n) => (
-                      <button
+                    visibleNotifs.map((n) => (
+                      <div
                         key={n.id}
-                        type="button"
-                        onClick={() => void handleClickNotif(n)}
-                        className={`w-full text-left p-3.5 hover:bg-slate-50 dark:hover:bg-slate-800/60 transition-colors ${
+                        className={`p-3.5 hover:bg-slate-50 dark:hover:bg-slate-800/60 transition-colors ${
                           !n.read ? 'bg-indigo-50/40 dark:bg-indigo-500/5' : ''
                         }`}
                       >
-                        <div className="flex items-start justify-between gap-2">
-                          <span className="text-xs font-medium text-slate-900 dark:text-slate-100">{n.title}</span>
-                          {!n.read && <span className="w-1.5 h-1.5 rounded-full bg-indigo-600 mt-1.5 shrink-0" />}
+                        <button
+                          type="button"
+                          onClick={() => void handleClickNotif(n)}
+                          className="w-full text-left"
+                        >
+                          <div className="flex items-start justify-between gap-2">
+                            <span className="text-xs font-medium text-slate-900 dark:text-slate-100">{n.title}</span>
+                            {!n.read && <span className="w-1.5 h-1.5 rounded-full bg-indigo-600 mt-1.5 shrink-0" />}
+                          </div>
+                          <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 line-clamp-2">{n.body}</p>
+                        </button>
+                        <div className="font-mono text-xs text-slate-400 mt-1.5 flex items-center justify-between gap-2">
+                          <div className="flex items-center gap-2">
+                            <span>{formatRelativeTime(n.createdAt)}</span>
+                            {n.targetTab && <span className="capitalize">→ {n.targetTab}</span>}
+                          </div>
+                          {!n.read && !isSnoozed(n.id) && (
+                            <div className="flex items-center gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => snoozeNotif(n.id, 1)}
+                                className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-500 hover:text-indigo-600 text-xs"
+                                title="Snooze 1 hour"
+                              >
+                                <Clock className="w-3 h-3" /> 1h
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => snoozeNotif(n.id, 24)}
+                                className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-500 hover:text-indigo-600 text-xs"
+                                title="Snooze until tomorrow"
+                              >
+                                24h
+                              </button>
+                            </div>
+                          )}
                         </div>
-                        <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 line-clamp-2">{n.body}</p>
-                        <div className="font-mono text-xs text-slate-400 mt-1.5 flex items-center gap-2">
-                          <span>{formatRelativeTime(n.createdAt)}</span>
-                          {n.targetTab && <span className="capitalize">→ {n.targetTab}</span>}
-                        </div>
-                      </button>
+                      </div>
                     ))
                   )}
                 </div>

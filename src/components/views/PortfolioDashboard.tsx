@@ -1,8 +1,9 @@
 import { useMemo, useState } from 'react';
-import { Activity, Download, Lock, Search, TrendingUp } from 'lucide-react';
+import { Activity, Download, Lock, Search, Target, TrendingUp } from 'lucide-react';
 import { HEALTH_META } from '../../constants/rbac';
 import type { AuditEntry, Permissions, Project, User } from '../../types';
 import { formatCurrency, formatRelativeTime, getWeekBounds, isOverdue } from '../../utils/dates';
+import { computeObjectiveProgress } from '../../utils/delivery';
 import { exportAsCSV, exportAsJSON } from '../../utils/export';
 import { getProjectFinancials, isDoneColumnId } from '../../utils/financials';
 import { EmptyState, PageHeader } from '../common/UIPrimitives';
@@ -84,6 +85,19 @@ export function PortfolioDashboard({
   }, [auditLog, auditFilter, userMap]);
 
   const visibleAudit = showAllAudit ? filteredAudit : filteredAudit.slice(0, 10);
+  const allObjectives = useMemo(
+    () =>
+      projects.flatMap((p) =>
+        (p.objectives || []).map((obj) => ({
+          projectId: p.id,
+          projectKey: p.key,
+          projectName: p.name,
+          obj,
+          pct: computeObjectiveProgress(obj),
+        }))
+      ),
+    [projects]
+  );
 
   const handleExportAudit = (fmt: 'csv' | 'json') => {
     const rows = filteredAudit.map((a) => ({
@@ -360,6 +374,45 @@ export function PortfolioDashboard({
           )}
         </div>
       </div>
+
+      {/* Portfolio Strategic Initiatives / OKRs Rollup */}
+      {allObjectives.length > 0 && (
+        <div className="bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 rounded-2xl p-5 space-y-4">
+          <div className="flex items-center justify-between gap-2">
+            <h3 className="text-sm font-bold flex items-center gap-2 text-slate-900 dark:text-white">
+              <Target className="w-4 h-4 text-indigo-500" aria-hidden="true" />
+              Strategic Initiatives &amp; OKRs ({allObjectives.length})
+            </h3>
+            <span className="text-xs font-mono text-slate-500">
+              Avg progress:{' '}
+              <strong>
+                {Math.round(allObjectives.reduce((s, o) => s + o.pct, 0) / allObjectives.length)}%
+              </strong>
+            </span>
+          </div>
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
+            {allObjectives.map(({ projectId, projectKey, obj, pct }) => (
+              <button
+                key={obj.id}
+                type="button"
+                onClick={() => onSelectProject(projectId)}
+                className="text-left p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200/70 dark:border-slate-800 hover:border-indigo-400 transition-colors space-y-2"
+              >
+                <div className="flex items-center justify-between gap-2 text-xs">
+                  <span className="font-mono font-bold text-indigo-600 dark:text-indigo-400">
+                    {projectKey} • {obj.quarter}
+                  </span>
+                  <span className="font-mono font-bold">{pct}%</span>
+                </div>
+                <div className="text-xs font-semibold text-slate-900 dark:text-white line-clamp-2">{obj.title}</div>
+                <div className="h-1.5 rounded-full bg-slate-200 dark:bg-slate-700 overflow-hidden">
+                  <div className="h-full bg-indigo-600 rounded-full" style={{ width: `${pct}%` }} />
+                </div>
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
     </div>
   );
 }

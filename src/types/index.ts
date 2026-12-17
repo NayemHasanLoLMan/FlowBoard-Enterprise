@@ -326,6 +326,42 @@ export interface TaskActivity {
   createdAt: string;
 }
 
+export type RecurrenceFrequency = 'daily' | 'weekly' | 'biweekly' | 'monthly';
+
+export interface TaskRecurrence {
+  frequency: RecurrenceFrequency;
+  spawnedNext?: boolean;
+}
+
+export interface TaskTemplate {
+  id: string;
+  name: string;
+  issueType: TaskIssueType;
+  priority: PriorityId;
+  storyPoints: number;
+  description: string;
+  tags: string[];
+  subtasks: string[];
+}
+
+export interface KeyResult {
+  id: string;
+  title: string;
+  current: number;
+  target: number;
+  unit: string;
+}
+
+export interface Objective {
+  id: string;
+  title: string;
+  quarter: string;
+  ownerId: string;
+  status: 'on_track' | 'at_risk' | 'behind' | 'achieved';
+  keyResults: KeyResult[];
+  createdAt: string;
+}
+
 export interface Task {
   id: string;
   key: string;
@@ -345,6 +381,11 @@ export interface Task {
   dueDate: string;
   /** YYYY-MM-DD date the task entered a Done column (used for historical sprint burndown) */
   completedAt?: string;
+  /** ISO-8601 timestamp of last column change (for cycle-time analytics) */
+  statusChangedAt?: string;
+  /** Accumulated milliseconds spent per columnId */
+  statusDurationsMs?: Record<string, number>;
+  recurrence?: TaskRecurrence;
   storyPoints: number;
   estimateHours?: number;
   tags: string[];
@@ -670,6 +711,8 @@ export interface Project {
   changeRequests?: ChangeRequest[];
   portal?: ClientPortalConfig;
   intakeQueue?: IntakeItem[];
+  objectives?: Objective[];
+  taskTemplates?: TaskTemplate[];
 }
 
 export interface WorkspaceData {

@@ -13,3 +13,11 @@ createRoot(rootEl).render(
     <App />
   </StrictMode>
 );
+
+if (window.location.protocol === 'https:' && 'serviceWorker' in navigator) {
+  window.addEventListener('load', () => {
+    void navigator.serviceWorker.register('/sw.js').catch(() => {
+      // Service worker registration is optional; fail silently on restricted origins
+    });
+  });
+}

@@ -22,6 +22,7 @@ import type {
   IntakeItem,
   Issue,
   Meeting,
+  Objective,
   Permissions,
   Project,
   ProjectDoc,
@@ -31,6 +32,7 @@ import type {
   Repository,
   Requirement,
   Task,
+  TaskTemplate,
   User,
   WorkflowGuardrails,
 } from '../src/types/index.js';
@@ -48,6 +50,7 @@ import {
   evaluateReleaseReadiness,
   evaluateTaskTransition,
   renderComplianceHtml,
+  shiftDateByFrequency,
 } from '../src/utils/delivery.js';
 import { isDoneColumnId } from '../src/utils/financials.js';
 import { hasDependencyCycle } from '../src/utils/scheduling.js';
@@ -3023,6 +3026,165 @@ export function createServerApp(options: ServerOptions = {}) {
     });
   });
 
+  // --- Batch 4: Initiatives / OKRs & Reusable Task Templates ---
+  const keyResultSchema = z.object({
+    id: z.string().min(1).optional(),
+    title: z.string().trim().min(1).max(160),
+    current: z.number().min(0).max(1_000_000_000).default(0),
+    target: z.number().positive().max(1_000_000_000),
+    unit: z.string().trim().max(24).default('%'),
+  });
+
+  app.post('/api/v1/projects/:projectId/objectives', requireAuth, requirePerm('canManageSprints'), async (req: AuthenticatedRequest, res) => {
+    const project = await getAuthorizedProject(req, res);
+    if (!project) return;
+    const parsed = z
+      .object({
+        title: z.string().trim().min(3).max(160),
+        quarter: z.string().trim().min(2).max(30).default('Q4 2026'),
+        ownerId: z.string().min(1).optional(),
+        keyResults: z.array(keyResultSchema).min(1).max(10),
+      })
+      .safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Objective title and at least one key result are required' });
+      return;
+    }
+    const obj: Objective = {
+      id: `obj-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+      title: parsed.data.title,
+      quarter: parsed.data.quarter,
+      ownerId: parsed.data.ownerId || req.user!.id,
+      status: 'on_track',
+      keyResults: parsed.data.keyResults.map((kr, idx) => ({
+        id: kr.id || `kr-${Date.now()}-${idx}`,
+        title: kr.title,
+        current: kr.current,
+        target: kr.target,
+        unit: kr.unit,
+      })),
+      createdAt: new Date().toISOString(),
+    };
+    const saved = await saveProjectWithLock(req, res, {
+      ...project,
+      objectives: [obj, ...(project.objectives || [])],
+    });
+    if (!saved) return;
+    await db.appendAudit(
+      {
+        userId: req.user!.id,
+        action: 'created OKR objective',
+        target: `${obj.quarter}: ${obj.title}`,
+        project: project.name,
+        projectId: project.id,
+        category: 'project',
+      },
+      userOrgId(req.user)
+    );
+    notifyWorkspaceUpdated(req.user!.id, 'objective_created', project.id);
+    res.status(201).json({ objective: obj, workspace: await buildSanitizedWorkspace(req.user!) });
+  });
+
+  app.patch('/api/v1/projects/:projectId/objectives/:objId', requireAuth, requirePerm('canManageSprints'), async (req: AuthenticatedRequest, res) => {
+    const project = await getAuthorizedProject(req, res);
+    if (!project) return;
+    const objId = String(req.params.objId);
+    const existing = (project.objectives || []).find((o) => o.id === objId);
+    if (!existing) {
+      res.status(404).json({ error: 'Objective not found' });
+      return;
+    }
+    const parsed = z
+      .object({
+        title: z.string().trim().min(3).max(160).optional(),
+        quarter: z.string().trim().min(2).max(30).optional(),
+        status: z.enum(['on_track', 'at_risk', 'behind', 'achieved']).optional(),
+        keyResults: z.array(keyResultSchema).min(1).max(10).optional(),
+      })
+      .safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Invalid objective update' });
+      return;
+    }
+    const updated: Objective = {
+      ...existing,
+      ...parsed.data,
+      keyResults: parsed.data.keyResults
+        ? parsed.data.keyResults.map((kr, idx) => ({
+            id: kr.id || `kr-${Date.now()}-${idx}`,
+            title: kr.title,
+            current: kr.current,
+            target: kr.target,
+            unit: kr.unit,
+          }))
+        : existing.keyResults,
+    };
+    const saved = await saveProjectWithLock(req, res, {
+      ...project,
+      objectives: (project.objectives || []).map((o) => (o.id === objId ? updated : o)),
+    });
+    if (!saved) return;
+    notifyWorkspaceUpdated(req.user!.id, 'objective_updated', project.id);
+    res.json({ objective: updated, workspace: await buildSanitizedWorkspace(req.user!) });
+  });
+
+  app.delete('/api/v1/projects/:projectId/objectives/:objId', requireAuth, requirePerm('canManageSprints'), async (req: AuthenticatedRequest, res) => {
+    const project = await getAuthorizedProject(req, res);
+    if (!project) return;
+    const objId = String(req.params.objId);
+    const saved = await saveProjectWithLock(req, res, {
+      ...project,
+      objectives: (project.objectives || []).filter((o) => o.id !== objId),
+    });
+    if (!saved) return;
+    notifyWorkspaceUpdated(req.user!.id, 'objective_deleted', project.id);
+    res.json({ workspace: await buildSanitizedWorkspace(req.user!) });
+  });
+
+  app.post('/api/v1/projects/:projectId/templates', requireAuth, requirePerm('canEditTasks'), async (req: AuthenticatedRequest, res) => {
+    const project = await getAuthorizedProject(req, res);
+    if (!project) return;
+    const parsed = z
+      .object({
+        name: z.string().trim().min(2).max(80),
+        issueType: z.enum(['task', 'story', 'bug', 'epic']).default('task'),
+        priority: z.enum(['urgent', 'high', 'medium', 'low']).default('medium'),
+        storyPoints: z.number().int().min(0).max(100).default(3),
+        description: z.string().max(4000).default(''),
+        tags: z.array(z.string().trim().min(1).max(30)).default([]),
+        subtasks: z.array(z.string().trim().min(1).max(140)).default([]),
+      })
+      .safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Invalid task template payload' });
+      return;
+    }
+    const template: TaskTemplate = {
+      id: `tpl-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+      ...parsed.data,
+    };
+    const saved = await saveProjectWithLock(req, res, {
+      ...project,
+      taskTemplates: [template, ...(project.taskTemplates || [])].slice(0, 30),
+    });
+    if (!saved) return;
+    notifyWorkspaceUpdated(req.user!.id, 'template_created', project.id);
+    res.status(201).json({ template, workspace: await buildSanitizedWorkspace(req.user!) });
+  });
+
+  app.delete('/api/v1/projects/:projectId/templates/:tplId', requireAuth, requirePerm('canEditTasks'), async (req: AuthenticatedRequest, res) => {
+    const project = await getAuthorizedProject(req, res);
+    if (!project) return;
+    const tplId = String(req.params.tplId);
+    const saved = await saveProjectWithLock(req, res, {
+      ...project,
+      taskTemplates: (project.taskTemplates || []).filter((t) => t.id !== tplId),
+    });
+    if (!saved) return;
+    notifyWorkspaceUpdated(req.user!.id, 'template_deleted', project.id);
+    res.json({ workspace: await buildSanitizedWorkspace(req.user!) });
+  });
+
   // --- Phase 2: Project Document & File Vault ---
   app.post(
     '/api/v1/projects/:projectId/files',
@@ -3240,6 +3402,8 @@ export function createServerApp(options: ServerOptions = {}) {
     estimateHours: z.number().min(0).max(1000).optional(),
     tags: z.array(z.string().trim().min(1).max(30)).default([]),
     linkedIssues: z.array(issueLinkSchema).default([]),
+    recurrence: z.object({ frequency: z.enum(['daily', 'weekly', 'biweekly', 'monthly']) }).optional(),
+    subtasks: z.array(z.object({ id: z.string(), text: z.string().min(1), done: z.boolean() })).optional(),
   });
 
   const patchTaskSchema = z
@@ -3265,8 +3429,81 @@ export function createServerApp(options: ServerOptions = {}) {
       subtasks: z.array(z.object({ id: z.string(), text: z.string().min(1), done: z.boolean() })).optional(),
       watchers: z.array(z.string()).optional(),
       customFields: z.record(z.string(), z.string()).optional(),
+      recurrence: z.object({ frequency: z.enum(['daily', 'weekly', 'biweekly', 'monthly']) }).nullable().optional(),
     })
     .strict();
+
+  function applyStatusTimingAndRecurrence(
+    project: Project,
+    prevTask: Task,
+    nextTask: Task,
+    actorId: string
+  ): { project: Project; nextTask: Task; spawnedTask?: Task } {
+    const nowIso = new Date().toISOString();
+    const prevColId = prevTask.columnId;
+    const nextColId = nextTask.columnId;
+    let timedTask = nextTask;
+
+    if (prevColId !== nextColId) {
+      const enteredMs = prevTask.statusChangedAt ? Date.parse(prevTask.statusChangedAt) : Date.now();
+      const elapsed = Number.isNaN(enteredMs) ? 0 : Math.max(0, Date.now() - enteredMs);
+      const durations = { ...(prevTask.statusDurationsMs || {}) };
+      durations[prevColId] = (durations[prevColId] || 0) + elapsed;
+      timedTask = {
+        ...nextTask,
+        statusChangedAt: nowIso,
+        statusDurationsMs: durations,
+      };
+    }
+
+    const movingToDone = prevColId !== nextColId && isDoneColumnId(project, nextColId);
+    if (movingToDone && timedTask.recurrence && !timedTask.recurrence.spawnedNext) {
+      const freq = timedTask.recurrence.frequency;
+      const todoCol = project.columns.find((c) => c.category === 'todo') || project.columns[0];
+      const nextKey = `${project.key}-${project.nextSeq}`;
+      const nextStart = shiftDateByFrequency(timedTask.startDate, freq);
+      const nextDue = shiftDateByFrequency(timedTask.dueDate, freq);
+      const spawned: Task = {
+        ...timedTask,
+        id: `t-rec-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+        key: nextKey,
+        columnId: todoCol.id,
+        position: 0,
+        startDate: nextStart,
+        dueDate: nextDue,
+        completedAt: undefined,
+        statusChangedAt: nowIso,
+        statusDurationsMs: {},
+        recurrence: { frequency: freq, spawnedNext: false },
+        subtasks: (timedTask.subtasks || []).map((s, idx) => ({ ...s, id: `sub-rec-${Date.now()}-${idx}`, done: false })),
+        timeLogs: [],
+        comments: [],
+        attachments: [],
+        activity: [{ id: `act-rec-${Date.now()}`, userId: actorId, text: `Auto-created (${freq} recurrence from ${timedTask.key})`, createdAt: nowIso }],
+      };
+      const markedDone: Task = {
+        ...timedTask,
+        recurrence: { ...timedTask.recurrence, spawnedNext: true },
+      };
+      return {
+        project: {
+          ...project,
+          nextSeq: project.nextSeq + 1,
+          tasks: [spawned, ...project.tasks.map((t) => (t.id === markedDone.id ? markedDone : t))],
+        },
+        nextTask: markedDone,
+        spawnedTask: spawned,
+      };
+    }
+
+    return {
+      project: {
+        ...project,
+        tasks: project.tasks.map((t) => (t.id === timedTask.id ? timedTask : t)),
+      },
+      nextTask: timedTask,
+    };
+  }
 
   // --- CSV / Jira CSV Task Importer ---
   app.post('/api/v1/projects/:projectId/tasks/import', requireAuth, requirePerm('canEditTasks'), async (req: AuthenticatedRequest, res) => {
@@ -3402,10 +3639,12 @@ export function createServerApp(options: ServerOptions = {}) {
       ...parsed.data,
       reporterId: parsed.data.reporterId || req.user!.id,
       completedAt: isDoneColumnId(project, parsed.data.columnId) ? relDate(0) : undefined,
+      statusChangedAt: nowIso,
+      statusDurationsMs: {},
       blockedBy: [],
       watchers: [req.user!.id, parsed.data.assigneeId].filter((v, i, a) => a.indexOf(v) === i),
       customFields: {},
-      subtasks: [],
+      subtasks: parsed.data.subtasks || [],
       timeLogs: [],
       comments: [],
       attachments: [],
@@ -3507,15 +3746,14 @@ export function createServerApp(options: ServerOptions = {}) {
       requirementId: patch.requirementId === null ? undefined : (patch.requirementId ?? existing.requirementId),
       fixVersionId: patch.fixVersionId === null ? undefined : (patch.fixVersionId ?? existing.fixVersionId),
       reporterId: patch.reporterId === null ? undefined : (patch.reporterId ?? existing.reporterId),
+      recurrence: patch.recurrence === null ? undefined : (patch.recurrence ?? existing.recurrence),
       id: existing.id,
       key: existing.key,
     };
 
     const columnChanged = patch.columnId && patch.columnId !== existing.columnId;
-    let updatedProject: Project = {
-      ...project,
-      tasks: project.tasks.map((t) => (t.id === taskId ? merged : t)),
-    };
+    const timingResult = applyStatusTimingAndRecurrence(project, existing, merged, req.user!.id);
+    let updatedProject: Project = timingResult.project;
     let triggered: string[] = [];
     let guardrailOverridden = false;
     if (columnChanged) {
@@ -3629,7 +3867,7 @@ export function createServerApp(options: ServerOptions = {}) {
     colTasks.splice(insertAt, 0, movedTask);
     const posMap = new Map(colTasks.map((t, idx) => [t.id, idx]));
 
-    const updatedProject: Project = {
+    const baseUpdatedProject: Project = {
       ...project,
       tasks: project.tasks.map((t) => {
         if (t.id === taskId) return { ...movedTask, position: posMap.get(t.id) ?? 0 };
@@ -3637,6 +3875,13 @@ export function createServerApp(options: ServerOptions = {}) {
         return t;
       }),
     };
+    const timingMove = applyStatusTimingAndRecurrence(
+      baseUpdatedProject,
+      task,
+      { ...movedTask, position: posMap.get(taskId) ?? 0 },
+      req.user!.id
+    );
+    const updatedProject = timingMove.project;
 
     const orgId = userOrgId(req.user);
     const outcome =

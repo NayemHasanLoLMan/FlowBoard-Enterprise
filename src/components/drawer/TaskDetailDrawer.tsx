@@ -726,16 +726,71 @@ export function TaskDetailDrawer({
                         </button>
                         <span className="ml-auto text-xs">Markdown &amp; @mentions supported</span>
                       </div>
-                      <div className="flex gap-2 items-end">
+                      <div className="relative flex gap-2 items-end">
                         <label htmlFor={ids.comment} className="sr-only">Write a comment</label>
-                        <textarea
-                          id={ids.comment}
-                          rows={2}
-                          value={newComment}
-                          onChange={(e) => setNewComment(e.target.value)}
-                          placeholder="Add a comment... (**bold**, `code`, [link](https://...), @mention)"
-                          className="flex-1 px-3 py-2 rounded-md border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-950 text-xs resize-none"
-                        />
+                        {(() => {
+                          const mentionMatch = /(?:^|\s)@([a-zA-Z0-9._-]{0,24})$/.exec(newComment);
+                          const mentionQuery = mentionMatch ? mentionMatch[1].toLowerCase() : null;
+                          const mentionCandidates =
+                            mentionQuery !== null
+                              ? users
+                                  .filter(
+                                    (u) =>
+                                      u.status !== 'disabled' &&
+                                      (u.name.toLowerCase().includes(mentionQuery) || u.email.toLowerCase().includes(mentionQuery))
+                                  )
+                                  .slice(0, 5)
+                              : [];
+                          const insertMention = (u: User) => {
+                            const handle = u.name.split(/\s+/)[0] || u.name;
+                            setNewComment((prev) => prev.replace(/@[a-zA-Z0-9._-]{0,24}$/, `@${handle} `));
+                          };
+                          return (
+                            <>
+                              {mentionCandidates.length > 0 && (
+                                <div
+                                  role="listbox"
+                                  aria-label="Mention teammate"
+                                  className="absolute bottom-full left-0 mb-1.5 w-64 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-lg z-30 overflow-hidden"
+                                >
+                                  {mentionCandidates.map((u) => (
+                                    <button
+                                      key={u.id}
+                                      type="button"
+                                      role="option"
+                                      aria-selected={false}
+                                      onMouseDown={(ev) => {
+                                        ev.preventDefault();
+                                        insertMention(u);
+                                      }}
+                                      className="w-full px-3 py-2 flex items-center gap-2 text-left text-xs hover:bg-indigo-50 dark:hover:bg-indigo-500/15 transition-colors"
+                                    >
+                                      <span className={`w-5 h-5 rounded-full ${u.color} text-white text-xs font-bold flex items-center justify-center shrink-0`}>
+                                        {u.initials}
+                                      </span>
+                                      <span className="font-medium text-slate-900 dark:text-slate-100 truncate">{u.name}</span>
+                                      <span className="text-slate-400 truncate ml-auto">{u.title}</span>
+                                    </button>
+                                  ))}
+                                </div>
+                              )}
+                              <textarea
+                                id={ids.comment}
+                                rows={2}
+                                value={newComment}
+                                onChange={(e) => setNewComment(e.target.value)}
+                                onKeyDown={(e) => {
+                                  if (mentionCandidates.length > 0 && (e.key === 'Tab' || (e.key === 'Enter' && !e.shiftKey))) {
+                                    e.preventDefault();
+                                    insertMention(mentionCandidates[0]);
+                                  }
+                                }}
+                                placeholder="Add a comment... (**bold**, `code`, [link](https://...), @mention)"
+                                className="flex-1 px-3 py-2 rounded-md border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-950 text-xs resize-none"
+                              />
+                            </>
+                          );
+                        })()}
                         <button
                           type="submit"
                           aria-label="Send comment"

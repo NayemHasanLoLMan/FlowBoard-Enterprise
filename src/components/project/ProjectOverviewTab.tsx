@@ -17,6 +17,7 @@ import {
   Play,
   Plus,
   RefreshCw,
+  Target,
   Trash2,
   Upload,
   Video,
@@ -27,6 +28,7 @@ import type {
   ClientPortalConfig,
   DeliverableStatus,
   HealthStatus,
+  Objective,
   Permissions,
   Project,
   ProjectFinancials,
@@ -34,6 +36,7 @@ import type {
   User,
 } from '../../types';
 import { diffCalendarDays, formatCurrency, formatDateShort, formatRelativeTime, isOverdue, relDate } from '../../utils/dates';
+import { computeObjectiveProgress } from '../../utils/delivery';
 import { isDoneColumnId } from '../../utils/financials';
 import { isTaskActivelyBlocked } from '../../utils/scheduling';
 import type { QuickActionKind } from '../layout/Sidebar';
@@ -71,6 +74,13 @@ interface ProjectOverviewTabProps {
   onDeleteDeliverable?: (delId: string) => void;
   onUpdatePortal?: (patch: Partial<Omit<ClientPortalConfig, 'token'>> & { rotateToken?: boolean }) => Promise<void>;
   onTriageIntake?: (intakeId: string, decision: 'accept' | 'decline') => Promise<void>;
+  onCreateObjective?: (payload: {
+    title: string;
+    quarter: string;
+    keyResults: Array<{ title: string; current: number; target: number; unit: string }>;
+  }) => Promise<void>;
+  onUpdateObjective?: (objId: string, patch: Partial<Pick<Objective, 'status' | 'keyResults'>>) => Promise<void>;
+  onDeleteObjective?: (objId: string) => void;
   onNavigateTab?: (tab: ProjectTabId, entityId?: string) => void;
   onOpenTask?: (taskId: string) => void;
   onQuickAction?: (action: QuickActionKind) => void;
@@ -93,11 +103,20 @@ export function ProjectOverviewTab({
   onDeleteDeliverable,
   onUpdatePortal,
   onTriageIntake,
+  onCreateObjective,
+  onUpdateObjective,
+  onDeleteObjective,
   onNavigateTab,
   onOpenTask,
   onQuickAction,
 }: ProjectOverviewTabProps) {
   const [portalCopied, setPortalCopied] = useState(false);
+  const [showOkrForm, setShowOkrForm] = useState(false);
+  const [okrTitle, setOkrTitle] = useState('');
+  const [okrQuarter, setOkrQuarter] = useState('Q4 2026');
+  const [okrKrTitle, setOkrKrTitle] = useState('');
+  const [okrKrTarget, setOkrKrTarget] = useState(100);
+  const [okrKrUnit, setOkrKrUnit] = useState('%');
   const [newTitle, setNewTitle] = useState('');
   const [newDue, setNewDue] = useState(() => relDate(14));
   const [showMilestoneForm, setShowMilestoneForm] = useState(false);
@@ -1099,6 +1118,153 @@ export function ProjectOverviewTab({
             )}
           </div>
         </div>
+      </div>
+
+      {/* Initiatives & OKRs */}
+      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-6 space-y-4 text-xs">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h3 className="text-sm font-bold flex items-center gap-2 text-slate-900 dark:text-white">
+              <Target className="w-4 h-4 text-indigo-500" aria-hidden="true" />
+              Initiatives &amp; OKRs ({(project.objectives || []).length})
+            </h3>
+            <p className="text-slate-500 mt-0.5">Track quarterly objectives and measurable key results rolled up to the Portfolio.</p>
+          </div>
+          {perms.canManageSprints && onCreateObjective && (
+            <button
+              type="button"
+              onClick={() => setShowOkrForm((v) => !v)}
+              className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 font-semibold"
+            >
+              <Plus className="w-3.5 h-3.5" aria-hidden="true" /> Add OKR
+            </button>
+          )}
+        </div>
+
+        {showOkrForm && onCreateObjective && (
+          <form
+            onSubmit={async (e) => {
+              e.preventDefault();
+              if (!okrTitle.trim() || !okrKrTitle.trim()) return;
+              await onCreateObjective({
+                title: okrTitle.trim(),
+                quarter: okrQuarter.trim() || 'Q4 2026',
+                keyResults: [{ title: okrKrTitle.trim(), current: 0, target: Math.max(1, okrKrTarget), unit: okrKrUnit.trim() || '%' }],
+              });
+              setOkrTitle('');
+              setOkrKrTitle('');
+              setShowOkrForm(false);
+            }}
+            className="grid grid-cols-1 sm:grid-cols-12 gap-2 p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200/80 dark:border-slate-800"
+          >
+            <input
+              required
+              aria-label="Objective title"
+              value={okrTitle}
+              onChange={(e) => setOkrTitle(e.target.value)}
+              placeholder="Objective (e.g. Achieve enterprise SOC-2 readiness)"
+              className="sm:col-span-4 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
+            />
+            <input
+              aria-label="Quarter"
+              value={okrQuarter}
+              onChange={(e) => setOkrQuarter(e.target.value)}
+              placeholder="Q4 2026"
+              className="sm:col-span-2 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 font-mono"
+            />
+            <input
+              required
+              aria-label="Primary key result"
+              value={okrKrTitle}
+              onChange={(e) => setOkrKrTitle(e.target.value)}
+              placeholder="Key Result (e.g. 100% critical controls verified)"
+              className="sm:col-span-3 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
+            />
+            <div className="sm:col-span-2 flex gap-1">
+              <input
+                type="number"
+                min={1}
+                aria-label="Target value"
+                value={okrKrTarget}
+                onChange={(e) => setOkrKrTarget(Math.max(1, Number(e.target.value) || 1))}
+                className="w-2/3 px-2 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 font-mono"
+              />
+              <input
+                aria-label="Unit"
+                value={okrKrUnit}
+                onChange={(e) => setOkrKrUnit(e.target.value)}
+                className="w-1/3 px-2 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-center"
+              />
+            </div>
+            <button type="submit" className="sm:col-span-1 px-2.5 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white font-semibold">
+              Save
+            </button>
+          </form>
+        )}
+
+        {(project.objectives || []).length === 0 ? (
+          <p className="text-slate-400">No objectives configured for this project yet.</p>
+        ) : (
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+            {(project.objectives || []).map((obj) => {
+              const pct = computeObjectiveProgress(obj);
+              return (
+                <div key={obj.id} className="p-4 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200/70 dark:border-slate-800 space-y-2.5">
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <span className="font-mono font-bold text-indigo-600 dark:text-indigo-400">{obj.quarter}</span>
+                      <div className="font-bold text-slate-900 dark:text-white mt-0.5">{obj.title}</div>
+                    </div>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <span className="font-mono font-bold text-sm">{pct}%</span>
+                      {perms.canManageSprints && onDeleteObjective && (
+                        <button
+                          type="button"
+                          aria-label={`Delete objective ${obj.title}`}
+                          onClick={() => onDeleteObjective(obj.id)}
+                          className="p-1 rounded text-slate-400 hover:text-rose-600"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                  <div className="h-1.5 rounded-full bg-slate-200 dark:bg-slate-700 overflow-hidden">
+                    <div className="h-full bg-indigo-600 rounded-full transition-all" style={{ width: `${pct}%` }} />
+                  </div>
+                  <div className="space-y-1.5 pt-1">
+                    {obj.keyResults.map((kr) => (
+                      <div key={kr.id} className="flex items-center justify-between gap-2">
+                        <span className="text-slate-600 dark:text-slate-300 truncate">{kr.title}</span>
+                        <div className="flex items-center gap-1.5 shrink-0 font-mono">
+                          <span>
+                            {kr.current}/{kr.target}
+                            {kr.unit}
+                          </span>
+                          {perms.canManageSprints && onUpdateObjective && kr.current < kr.target && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const step = Math.max(1, Math.round(kr.target * 0.1));
+                                const nextKrs = obj.keyResults.map((k) =>
+                                  k.id === kr.id ? { ...k, current: Math.min(k.target, k.current + step) } : k
+                                );
+                                void onUpdateObjective(obj.id, { keyResults: nextKrs });
+                              }}
+                              className="px-1.5 py-0.5 rounded bg-indigo-50 dark:bg-indigo-500/15 text-indigo-700 dark:text-indigo-300 font-semibold hover:bg-indigo-100"
+                            >
+                              +10%
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
       </div>
 
       {/* Client Portal Share Link & Stakeholder Intake Triage */}

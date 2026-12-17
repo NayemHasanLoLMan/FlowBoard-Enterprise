@@ -13,9 +13,11 @@ import type {
   IntakeCategory,
   Issue,
   NotificationPreferences,
+  Objective,
   PersonalApiToken,
   PriorityId,
   ProjectFile,
+  RecurrenceFrequency,
   Release,
   ReleaseStatus,
   Requirement,
@@ -26,6 +28,7 @@ import type {
   SuperAdminOverview,
   SwimlaneMode,
   Task,
+  TaskTemplate,
   ThemeMode,
   TimeLogStatus,
   User,
@@ -575,6 +578,62 @@ export const api = {
       { method: 'POST', body: JSON.stringify(payload) }
     ),
 
+  // Initiatives / OKRs & Task Templates
+  createObjective: (
+    projectId: string,
+    payload: {
+      title: string;
+      quarter: string;
+      ownerId?: string;
+      keyResults: Array<{ title: string; current: number; target: number; unit: string }>;
+    }
+  ) =>
+    request<{ objective: Objective; workspace: WorkspaceData }>(
+      `/api/v1/projects/${encodeURIComponent(projectId)}/objectives`,
+      { method: 'POST', body: JSON.stringify(payload) },
+      projectId
+    ),
+
+  updateObjective: (
+    projectId: string,
+    objId: string,
+    patch: Partial<{
+      title: string;
+      quarter: string;
+      status: Objective['status'];
+      keyResults: Objective['keyResults'];
+    }>
+  ) =>
+    request<{ objective: Objective; workspace: WorkspaceData }>(
+      `/api/v1/projects/${encodeURIComponent(projectId)}/objectives/${encodeURIComponent(objId)}`,
+      { method: 'PATCH', body: JSON.stringify(patch) },
+      projectId
+    ),
+
+  deleteObjective: (projectId: string, objId: string) =>
+    request<{ workspace: WorkspaceData }>(
+      `/api/v1/projects/${encodeURIComponent(projectId)}/objectives/${encodeURIComponent(objId)}`,
+      { method: 'DELETE' },
+      projectId
+    ),
+
+  createTaskTemplate: (
+    projectId: string,
+    payload: Omit<TaskTemplate, 'id'>
+  ) =>
+    request<{ template: TaskTemplate; workspace: WorkspaceData }>(
+      `/api/v1/projects/${encodeURIComponent(projectId)}/templates`,
+      { method: 'POST', body: JSON.stringify(payload) },
+      projectId
+    ),
+
+  deleteTaskTemplate: (projectId: string, tplId: string) =>
+    request<{ workspace: WorkspaceData }>(
+      `/api/v1/projects/${encodeURIComponent(projectId)}/templates/${encodeURIComponent(tplId)}`,
+      { method: 'DELETE' },
+      projectId
+    ),
+
   // Project File Vault
   uploadProjectFile: (
     projectId: string,
@@ -629,6 +688,8 @@ export const api = {
       dueDate: string;
       storyPoints: number;
       tags: string[];
+      recurrence?: { frequency: RecurrenceFrequency };
+      subtasks?: Array<{ id: string; text: string; done: boolean }>;
     }
   ) =>
     request<{ task: Task; triggered: string[]; workspace: WorkspaceData }>(

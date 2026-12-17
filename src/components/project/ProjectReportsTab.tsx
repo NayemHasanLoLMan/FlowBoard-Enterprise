@@ -3,7 +3,7 @@ import { CheckCircle2, Download, FileCheck2, Layers, TrendingUp } from 'lucide-r
 import { api } from '../../services/api';
 import type { Project, User } from '../../types';
 import { formatDateShort } from '../../utils/dates';
-import { buildTraceabilityMatrix } from '../../utils/delivery';
+import { buildTraceabilityMatrix, computeCycleTimeAnalytics } from '../../utils/delivery';
 import { isDoneColumnId } from '../../utils/financials';
 import { IssueTypeIcon, PriorityIcon, StatusLozenge } from '../common/JiraPrimitives';
 import { EmptyState, PageHeader, SegmentedControl } from '../common/UIPrimitives';
@@ -69,6 +69,7 @@ export function ProjectReportsTab({ project, users, onOpenTask }: ProjectReports
   }, [project]);
 
   const traceabilityRows = useMemo(() => buildTraceabilityMatrix(project), [project]);
+  const cycleAnalytics = useMemo(() => computeCycleTimeAnalytics(project), [project]);
 
   return (
     <div className="p-6 lg:p-8 max-w-[1440px] mx-auto space-y-6">
@@ -299,6 +300,46 @@ export function ProjectReportsTab({ project, users, onOpenTask }: ProjectReports
                     </div>
                     <div className="h-2 rounded-md bg-slate-100 dark:bg-slate-800 overflow-hidden">
                       <div className="h-full bg-indigo-600" style={{ width: `${pct}%` }} />
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Cycle Time & Time-in-Status Analytics */}
+          <div className="lg:col-span-2 bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 rounded-xl p-5 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h3 className="text-sm font-bold text-slate-900 dark:text-white">Time-in-Status &amp; Cycle-Time Analytics</h3>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  Average days items spend in each workflow stage and end-to-end delivery cycle time.
+                </p>
+              </div>
+              <div className="flex items-center gap-3 text-xs">
+                <span className="px-2.5 py-1 rounded-lg bg-indigo-50 dark:bg-indigo-500/15 text-indigo-700 dark:text-indigo-300 font-semibold">
+                  Avg Cycle Time: <strong className="font-mono">{cycleAnalytics.avgCycleDays}d</strong> ({cycleAnalytics.completedSample} done)
+                </span>
+                {cycleAnalytics.bottleneckColumn && (
+                  <span className="px-2.5 py-1 rounded-lg bg-amber-50 dark:bg-amber-500/15 text-amber-700 dark:text-amber-300 font-semibold">
+                    Bottleneck: {cycleAnalytics.bottleneckColumn}
+                  </span>
+                )}
+              </div>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
+              {cycleAnalytics.columns.map((col) => {
+                const maxDays = Math.max(1, ...cycleAnalytics.columns.map((c) => c.avgDays));
+                const pct = Math.min(100, Math.round((col.avgDays / maxDays) * 100));
+                return (
+                  <div key={col.columnId} className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200/70 dark:border-slate-800 space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-semibold truncate">{col.name}</span>
+                      <span className="font-mono text-slate-500">{col.taskCount} active</span>
+                    </div>
+                    <div className="text-lg font-mono font-bold text-slate-900 dark:text-white">{col.avgDays} days</div>
+                    <div className="h-1.5 rounded-full bg-slate-200 dark:bg-slate-700 overflow-hidden">
+                      <div className="h-full bg-indigo-600 rounded-full" style={{ width: `${pct}%` }} />
                     </div>
                   </div>
                 );

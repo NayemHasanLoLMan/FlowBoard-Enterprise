@@ -38,6 +38,7 @@ import { useWorkspace } from '../../context/WorkspaceContext';
 import type { ProjectTabId } from '../../types';
 import { formatTimer } from '../../utils/dates';
 import { isDoneColumnId } from '../../utils/financials';
+import { useLocale } from '../../utils/i18n';
 import { FlowBoardMark } from '../common/FlowBoardMark';
 
 export type QuickActionKind = 'task' | 'requirement' | 'document' | 'meeting';
@@ -166,6 +167,7 @@ export function Sidebar({
     resetDemoData,
   } = useWorkspace();
 
+  const { locale, setLocale, t } = useLocale();
   const [openGroups, setOpenGroups] = useState<Record<string, boolean>>(() => ({
     Planning: true,
     Delivery: currentUser?.role === 'dev',
@@ -210,30 +212,30 @@ export function Sidebar({
     {
       heading: 'Planning',
       items: [
-        { id: 'overview', label: 'Summary', icon: LayoutDashboard },
-        { id: 'timeline', label: 'Timeline', icon: CalendarRange },
-        { id: 'sprints', label: 'Backlog', icon: Layers, badge: activeProject?.sprints.length || 0 },
-        { id: 'board', label: 'Board', icon: Kanban, badge: openTaskCount },
-        { id: 'requirements', label: 'Requirements', icon: ClipboardList, badge: activeProject?.requirements?.length || 0 },
+        { id: 'overview', label: t('overview'), icon: LayoutDashboard },
+        { id: 'timeline', label: t('timeline'), icon: CalendarRange },
+        { id: 'sprints', label: t('sprints'), icon: Layers, badge: activeProject?.sprints.length || 0 },
+        { id: 'board', label: t('board'), icon: Kanban, badge: openTaskCount },
+        { id: 'requirements', label: t('requirements'), icon: ClipboardList, badge: activeProject?.requirements?.length || 0 },
       ],
     },
     {
       heading: 'Delivery',
       items: [
-        { id: 'releases', label: 'Releases', icon: Rocket, badge: activeProject?.releases?.length || 0 },
-        { id: 'reports', label: 'Reports', icon: BarChart3 },
-        { id: 'issues', label: 'Issues & risks', icon: AlertTriangle, badge: openIssueCount },
-        { id: 'repo', label: 'Code', icon: GitBranch, restricted: !perms.canViewRepo },
+        { id: 'releases', label: t('releases'), icon: Rocket, badge: activeProject?.releases?.length || 0 },
+        { id: 'reports', label: t('reports'), icon: BarChart3 },
+        { id: 'issues', label: t('issues'), icon: AlertTriangle, badge: openIssueCount },
+        { id: 'repo', label: t('repo'), icon: GitBranch, restricted: !perms.canViewRepo },
       ],
     },
     {
       heading: 'Knowledge & operations',
       items: [
-        { id: 'docs', label: 'Pages & files', icon: FileText, badge: docsCount },
-        { id: 'meetings', label: 'Meetings', icon: Video, badge: upcomingMeetingsCount },
-        { id: 'resources', label: 'People', icon: Users },
-        { id: 'budget', label: 'Budget', icon: DollarSign, restricted: !perms.canViewBudget },
-        { id: 'automations', label: 'Automation', icon: Zap, restricted: !perms.canManageAutomations },
+        { id: 'docs', label: t('docs'), icon: FileText, badge: docsCount },
+        { id: 'meetings', label: t('meetings'), icon: Video, badge: upcomingMeetingsCount },
+        { id: 'resources', label: t('people'), icon: Users },
+        { id: 'budget', label: t('budget'), icon: DollarSign, restricted: !perms.canViewBudget },
+        { id: 'automations', label: t('automation'), icon: Zap, restricted: !perms.canManageAutomations },
       ],
     },
   ];
@@ -294,10 +296,10 @@ export function Sidebar({
         <nav className="flex-1 overflow-y-auto px-3 py-4 space-y-6">
           {/* Workspace Level */}
           <div className="space-y-1">
-            {!collapsed && <div className="px-2.5 text-xs font-medium text-slate-400 mb-2">Workspace</div>}
+            {!collapsed && <div className="px-2.5 text-xs font-medium text-slate-400 mb-2">{t('workspace')}</div>}
             <SidebarBtn
               icon={Sunrise}
-              label="Today"
+              label={t('today')}
               active={navMode === 'today'}
               collapsed={collapsed}
               onClick={() => {
@@ -307,7 +309,7 @@ export function Sidebar({
             />
             <SidebarBtn
               icon={Briefcase}
-              label="Portfolio"
+              label={t('portfolio')}
               active={navMode === 'portfolio'}
               collapsed={collapsed}
               badge={accessibleProjects.length}
@@ -318,7 +320,7 @@ export function Sidebar({
             />
             <SidebarBtn
               icon={Calendar}
-              label="Calendar"
+              label={t('calendar')}
               active={navMode === 'calendar'}
               collapsed={collapsed}
               onClick={() => {
@@ -328,7 +330,7 @@ export function Sidebar({
             />
             <SidebarBtn
               icon={CheckSquare}
-              label="My work & time"
+              label={t('myWork')}
               active={navMode === 'mywork'}
               collapsed={collapsed}
               onClick={() => {
@@ -338,7 +340,7 @@ export function Sidebar({
             />
             <SidebarBtn
               icon={Shield}
-              label={perms.canViewUsers ? 'Team & access' : 'Security & API'}
+              label={perms.canViewUsers ? t('teamAccess') : t('securityApi')}
               active={navMode === 'team'}
               collapsed={collapsed}
               onClick={() => {
@@ -349,7 +351,7 @@ export function Sidebar({
             {currentUser.isSuperAdmin && (
               <SidebarBtn
                 icon={Crown}
-                label="Platform Admin"
+                label={t('platformAdmin')}
                 active={navMode === 'superadmin'}
                 collapsed={collapsed}
                 onClick={() => {
@@ -587,7 +589,16 @@ export function Sidebar({
               ) : (
                 <Moon className="w-4 h-4" strokeWidth={1.6} />
               )}
-              {!collapsed && <span>{data.theme === 'dark' ? 'Light' : 'Dark'}</span>}
+              {!collapsed && <span>{data.theme === 'dark' ? t('light') : t('dark')}</span>}
+            </button>
+            <button
+              type="button"
+              onClick={() => setLocale(locale === 'en' ? 'bn' : 'en')}
+              aria-label={locale === 'en' ? 'Switch language to Bengali' : 'Switch language to English'}
+              title="Switch language (EN / বাংলা)"
+              className="fb-btn-glass !h-9.5 !px-2.5 !text-xs !rounded-xl font-mono font-semibold"
+            >
+              {locale === 'en' ? 'বাং' : 'EN'}
             </button>
             {data.allowDemoLogin &&
               perms.canResetWorkspace &&

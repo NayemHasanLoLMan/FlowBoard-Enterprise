@@ -1,4 +1,4 @@
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
 import {
   AlertTriangle,
   ArrowRight,
@@ -11,6 +11,7 @@ import {
   Plus,
   RefreshCw,
   Video,
+  X,
 } from 'lucide-react';
 import { PRIORITY_META } from '../../constants/rbac';
 import type { Permissions, Project, ProjectTabId, User, WorkspaceNotification } from '../../types';
@@ -49,6 +50,13 @@ export function TodayHomeView({
   canManageUsers,
 }: TodayHomeViewProps) {
   const today = useMemo(() => relDate(0), []);
+  const [checklistDismissed, setChecklistDismissed] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem(`flowboard_onboarding_dismissed_${currentUser.id}`) === '1';
+    } catch {
+      return false;
+    }
+  });
   const formattedToday = useMemo(
     () =>
       new Intl.DateTimeFormat('en-US', {
@@ -133,6 +141,37 @@ export function TodayHomeView({
   }, [projects, currentUser.id, perms, notifications, today]);
 
   const primaryProject = projects[0];
+  const onboardingItems = useMemo(() => {
+    if (!primaryProject) return [];
+    return [
+      {
+        id: 'task',
+        label: 'Track your first delivery task',
+        done: projects.some((p) => p.tasks.length > 0),
+        onAction: () => (canCreateTask && onCreateTask ? onCreateTask() : onNavigateProjectTab(primaryProject.id, 'board')),
+      },
+      {
+        id: 'req_okr',
+        label: 'Add a traceable requirement or OKR',
+        done: projects.some((p) => (p.requirements || []).length > 0 || (p.objectives || []).length > 0),
+        onAction: () => onNavigateProjectTab(primaryProject.id, 'requirements'),
+      },
+      {
+        id: '2fa',
+        label: 'Protect your account with TOTP 2FA',
+        done: Boolean(currentUser.totpEnabled),
+        onAction: () => onOpenTeam?.(),
+      },
+      {
+        id: 'portal_or_auto',
+        label: 'Enable Client Portal or workflow guardrails',
+        done: projects.some((p) => Boolean(p.portal?.enabled) || (p.automations || []).length > 0),
+        onAction: () => onNavigateProjectTab(primaryProject.id, 'overview'),
+      },
+    ];
+  }, [primaryProject, projects, currentUser.totpEnabled, canCreateTask, onCreateTask, onNavigateProjectTab, onOpenTeam]);
+  const onboardingDoneCount = onboardingItems.filter((i) => i.done).length;
+  const showOnboarding = !checklistDismissed && onboardingItems.length > 0 && onboardingDoneCount < onboardingItems.length;
 
   return (
     <div className="p-6 lg:p-8 max-w-[1440px] mx-auto space-y-6 fb-enter">
@@ -154,6 +193,60 @@ export function TodayHomeView({
           </>
         }
       />
+
+      {/* Interactive Workspace Setup Checklist */}
+      {showOnboarding && (
+        <section
+          aria-label="Workspace onboarding checklist"
+          className="bg-white dark:bg-slate-900 border border-indigo-200/80 dark:border-indigo-500/30 rounded-2xl p-5 space-y-3"
+        >
+          <div className="flex items-center justify-between gap-2">
+            <div>
+              <div className="text-xs font-mono font-semibold text-indigo-600 dark:text-indigo-400">
+                Setup checklist • {onboardingDoneCount}/{onboardingItems.length} complete
+              </div>
+              <h3 className="text-sm font-bold text-slate-900 dark:text-white mt-0.5">
+                Get the most out of FlowBoard Enterprise
+              </h3>
+            </div>
+            <button
+              type="button"
+              aria-label="Dismiss setup checklist"
+              onClick={() => {
+                setChecklistDismissed(true);
+                try {
+                  localStorage.setItem(`flowboard_onboarding_dismissed_${currentUser.id}`, '1');
+                } catch {
+                  // ignore
+                }
+              }}
+              className="p-1.5 rounded-lg text-slate-400 hover:text-slate-600 dark:hover:text-slate-200"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5 text-xs">
+            {onboardingItems.map((item) => (
+              <button
+                key={item.id}
+                type="button"
+                onClick={item.onAction}
+                className={`p-3 rounded-xl border text-left flex items-center justify-between gap-2 transition-colors ${
+                  item.done
+                    ? 'bg-emerald-50/60 dark:bg-emerald-500/10 border-emerald-200 dark:border-emerald-500/25 text-emerald-800 dark:text-emerald-200'
+                    : 'bg-slate-50 dark:bg-slate-800/50 border-slate-200/80 dark:border-slate-800 hover:border-indigo-400 text-slate-700 dark:text-slate-200'
+                }`}
+              >
+                <span className={`font-medium flex items-center gap-2 ${item.done ? 'line-through opacity-80' : ''}`}>
+                  <CheckCircle2 className={`w-4 h-4 shrink-0 ${item.done ? 'text-emerald-600' : 'text-slate-300 dark:text-slate-600'}`} />
+                  {item.label}
+                </span>
+                {!item.done && <ArrowRight className="w-3.5 h-3.5 text-slate-400 shrink-0" />}
+              </button>
+            ))}
+          </div>
+        </section>
+      )}
 
       {/* First-Run Onboarding Guide (only shown when workspace has 0 open tasks) */}
       {summary.totalWorkspaceOpenTasks === 0 && primaryProject && (

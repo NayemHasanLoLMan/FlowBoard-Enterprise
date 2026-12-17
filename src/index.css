@@ -13,16 +13,16 @@
   --font-mono: "Geist Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
   --font-display: "Newsreader", Georgia, "Times New Roman", serif;
 
-  /* Terracotta Ink accent ramp */
+  /* Terracotta Ink accent ramp (WCAG AA >= 4.5:1 tuned) */
   --color-indigo-50: #fdf4ef;
   --color-indigo-100: #fae5da;
   --color-indigo-200: #f3c6b0;
   --color-indigo-300: #e79e7c;
-  --color-indigo-400: #dd774d;
-  --color-indigo-500: #c85225;
-  --color-indigo-600: #b54216;
-  --color-indigo-700: #963511;
-  --color-indigo-800: #772a0f;
+  --color-indigo-400: #e2845d;
+  --color-indigo-500: #b9461a;
+  --color-indigo-600: #a53c14;
+  --color-indigo-700: #8c310f;
+  --color-indigo-800: #72280d;
   --color-indigo-900: #5c220e;
   --color-indigo-950: #331107;
 
@@ -65,10 +65,10 @@
   --fb-hairline: rgba(25, 24, 23, 0.09);
   --fb-ink: #191817;
   --fb-ink-secondary: #59554e;
-  --fb-ink-muted: #78736a;
-  --fb-accent: #c85225;
-  --fb-accent-glow: rgba(200, 82, 37, 0.24);
-  --fb-spotlight-color: rgba(200, 82, 37, 0.08);
+  --fb-ink-muted: #69645c;
+  --fb-accent: #b9461a;
+  --fb-accent-glow: rgba(185, 70, 26, 0.24);
+  --fb-spotlight-color: rgba(185, 70, 26, 0.08);
   --fb-shimmer-base: #edeae4;
   --fb-shimmer-highlight: #f7f5f1;
 }
@@ -80,13 +80,29 @@
   --fb-raised: #22211f;
   --fb-hairline: rgba(239, 235, 228, 0.09);
   --fb-ink: #efebe4;
-  --fb-ink-secondary: #aba69c;
-  --fb-ink-muted: #847f76;
-  --fb-accent: #dd774d;
-  --fb-accent-glow: rgba(221, 119, 77, 0.28);
-  --fb-spotlight-color: rgba(221, 119, 77, 0.13);
+  --fb-ink-secondary: #b5b0a6;
+  --fb-ink-muted: #989389;
+  --fb-accent: #e2845d;
+  --fb-accent-glow: rgba(226, 132, 93, 0.28);
+  --fb-spotlight-color: rgba(226, 132, 93, 0.13);
   --fb-shimmer-base: #1f1e1c;
   --fb-shimmer-highlight: #2c2a27;
+}
+
+/* Compact Density Mode (toggled via Topbar density switch) */
+[data-density="compact"] main table th,
+[data-density="compact"] main table td {
+  padding-top: 0.375rem !important;
+  padding-bottom: 0.375rem !important;
+}
+[data-density="compact"] main .rounded-2xl.p-6 {
+  padding: 1rem !important;
+}
+[data-density="compact"] main .rounded-2xl.p-5 {
+  padding: 0.875rem !important;
+}
+[data-density="compact"] main .space-y-6 > :not([hidden]) ~ :not([hidden]) {
+  margin-top: 1rem;
 }
 
 @layer base {

@@ -7,8 +7,10 @@ import type {
   Issue,
   PriorityId,
   Project,
+  RecurrenceFrequency,
   Task,
   TaskIssueType,
+  TaskTemplate,
   User,
 } from '../../types';
 import { diffCalendarDays, relDate } from '../../utils/dates';
@@ -32,10 +34,13 @@ interface NewTaskModalProps {
     dueDate: string;
     storyPoints: number;
     tags: string[];
+    recurrence?: { frequency: RecurrenceFrequency };
+    subtasks?: Array<{ id: string; text: string; done: boolean }>;
   }) => void;
+  onSaveTemplate?: (tpl: Omit<TaskTemplate, 'id'>) => Promise<void>;
 }
 
-export function NewTaskModal({ project, users, defaultCol, onClose, onCreate }: NewTaskModalProps) {
+export function NewTaskModal({ project, users, defaultCol, onClose, onCreate, onSaveTemplate }: NewTaskModalProps) {
   const assignableUsers = users.filter((u) => u.role !== 'viewer');
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
@@ -49,8 +54,24 @@ export function NewTaskModal({ project, users, defaultCol, onClose, onCreate }: 
   const [dueDate, setDueDate] = useState(relDate(7));
   const [storyPoints, setStoryPoints] = useState(3);
   const [tagsText, setTagsText] = useState('');
+  const [recurrence, setRecurrence] = useState<'' | RecurrenceFrequency>('');
+  const [templateSubtasks, setTemplateSubtasks] = useState<string[]>([]);
+  const [saveAsTemplateName, setSaveAsTemplateName] = useState('');
   const [showMore, setShowMore] = useState(false);
   const [error, setError] = useState('');
+
+  const applyTemplate = (tplId: string) => {
+    const tpl = (project.taskTemplates || []).find((t) => t.id === tplId);
+    if (!tpl) return;
+    if (!title.trim()) setTitle(tpl.name);
+    setDescription(tpl.description);
+    setIssueType(tpl.issueType);
+    setPriority(tpl.priority);
+    setStoryPoints(tpl.storyPoints);
+    setTagsText(tpl.tags.join(', '));
+    setTemplateSubtasks(tpl.subtasks || []);
+    setShowMore(true);
+  };
 
   const ids = {
     title: useId(),
@@ -78,6 +99,22 @@ export function NewTaskModal({ project, users, defaultCol, onClose, onCreate }: 
       return;
     }
     setError('');
+    const parsedTags = tagsText
+      .split(',')
+      .map((t) => t.trim())
+      .filter(Boolean);
+    const clampedPoints = Math.max(0, Math.min(100, Number(storyPoints) || 0));
+    if (saveAsTemplateName.trim() && onSaveTemplate) {
+      void onSaveTemplate({
+        name: saveAsTemplateName.trim(),
+        issueType,
+        priority,
+        storyPoints: clampedPoints,
+        description: description.trim(),
+        tags: parsedTags,
+        subtasks: templateSubtasks,
+      });
+    }
     onCreate({
       title: title.trim(),
       description: description.trim(),
@@ -89,11 +126,13 @@ export function NewTaskModal({ project, users, defaultCol, onClose, onCreate }: 
       assigneeId,
       startDate,
       dueDate,
-      storyPoints: Math.max(0, Math.min(100, Number(storyPoints) || 0)),
-      tags: tagsText
-        .split(',')
-        .map((t) => t.trim())
-        .filter(Boolean),
+      storyPoints: clampedPoints,
+      tags: parsedTags,
+      recurrence: recurrence ? { frequency: recurrence } : undefined,
+      subtasks:
+        templateSubtasks.length > 0
+          ? templateSubtasks.map((text, idx) => ({ id: `sub-tpl-${Date.now()}-${idx}`, text, done: false }))
+          : undefined,
     });
   };
 
@@ -101,6 +140,26 @@ export function NewTaskModal({ project, users, defaultCol, onClose, onCreate }: 
     <ModalShell title={`Create Task in ${project.name}`} onClose={onClose}>
       <form onSubmit={handleSubmit} className="space-y-4">
         {error && <div className="p-3 rounded-xl bg-rose-500/12 border border-rose-500/25 text-rose-500 text-xs font-medium">{error}</div>}
+        {(project.taskTemplates || []).length > 0 && (
+          <div className="flex items-center gap-2 text-xs">
+            <label htmlFor="tpl-select" className="font-medium text-slate-500 shrink-0">
+              Template:
+            </label>
+            <select
+              id="tpl-select"
+              defaultValue=""
+              onChange={(e) => applyTemplate(e.target.value)}
+              className="flex-1 h-9 px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-xs"
+            >
+              <option value="">Choose a reusable template...</option>
+              {(project.taskTemplates || []).map((tpl) => (
+                <option key={tpl.id} value={tpl.id}>
+                  {tpl.name} ({tpl.issueType}, {tpl.storyPoints}pt)
+                </option>
+              ))}
+            </select>
+          </div>
+        )}
         <div>
           <label htmlFor={ids.title} className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1.5">Title</label>
           <input
@@ -265,6 +324,37 @@ export function NewTaskModal({ project, users, defaultCol, onClose, onCreate }: 
                     className="w-full h-10 px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-xs"
                   />
                 </div>
+                <div>
+                  <label htmlFor="task-recurrence" className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1.5">
+                    Repeat on completion
+                  </label>
+                  <select
+                    id="task-recurrence"
+                    value={recurrence}
+                    onChange={(e) => setRecurrence(e.target.value as '' | RecurrenceFrequency)}
+                    className="w-full h-10 px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-xs"
+                  >
+                    <option value="">Does not repeat</option>
+                    <option value="daily">Daily</option>
+                    <option value="weekly">Weekly</option>
+                    <option value="biweekly">Every 2 weeks</option>
+                    <option value="monthly">Monthly</option>
+                  </select>
+                </div>
+                {onSaveTemplate && (
+                  <div>
+                    <label htmlFor="save-template-name" className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1.5">
+                      Save as template (optional)
+                    </label>
+                    <input
+                      id="save-template-name"
+                      value={saveAsTemplateName}
+                      onChange={(e) => setSaveAsTemplateName(e.target.value)}
+                      placeholder="e.g. Weekly Security Audit"
+                      className="w-full h-10 px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-xs"
+                    />
+                  </div>
+                )}
               </div>
             </div>
           </div>

@@ -2,14 +2,17 @@ import type {
   AuditEntry,
   BoardColumn,
   ChangeRequestImpact,
+  Objective,
   Project,
   ProjectFinancials,
+  RecurrenceFrequency,
   Requirement,
   RoleId,
   Task,
   User,
   WorkflowGuardrails,
 } from '../types/index.js';
+import { diffCalendarDays, relDate } from './dates.js';
 import { getProjectFinancials, isDoneColumnId } from './financials.js';
 
 export const DEFAULT_WORKFLOW_GUARDRAILS: WorkflowGuardrails = {
@@ -704,4 +707,97 @@ export function renderComplianceHtml(pack: ComplianceExportPack): string {
   </section>
 </body>
 </html>`;
+}
+
+export function shiftDateByFrequency(dateStr: string | undefined, frequency: RecurrenceFrequency): string {
+  const base = dateStr && /^\d{4}-\d{2}-\d{2}$/.test(dateStr) ? new Date(`${dateStr}T12:00:00Z`) : new Date();
+  if (frequency === 'daily') base.setUTCDate(base.getUTCDate() + 1);
+  else if (frequency === 'weekly') base.setUTCDate(base.getUTCDate() + 7);
+  else if (frequency === 'biweekly') base.setUTCDate(base.getUTCDate() + 14);
+  else base.setUTCMonth(base.getUTCMonth() + 1);
+  return base.toISOString().slice(0, 10);
+}
+
+export function computeObjectiveProgress(obj: Objective): number {
+  if (!obj.keyResults || obj.keyResults.length === 0) return obj.status === 'achieved' ? 100 : 0;
+  const sum = obj.keyResults.reduce((acc, kr) => {
+    const target = kr.target > 0 ? kr.target : 1;
+    return acc + Math.max(0, Math.min(1, kr.current / target));
+  }, 0);
+  return Math.round((sum / obj.keyResults.length) * 100);
+}
+
+export interface CycleTimeAnalytics {
+  avgCycleDays: number;
+  completedSample: number;
+  columns: Array<{
+    columnId: string;
+    name: string;
+    category: BoardColumn['category'];
+    avgDays: number;
+    taskCount: number;
+  }>;
+  bottleneckColumn: string | null;
+}
+
+export function computeCycleTimeAnalytics(project: Project): CycleTimeAnalytics {
+  const today = relDate(0);
+  const nowMs = Date.now();
+  const completedDurations: number[] = [];
+
+  for (const t of project.tasks) {
+    if (isDoneColumnId(project, t.columnId) && t.startDate) {
+      const end = t.completedAt || t.dueDate || today;
+      const days = Math.max(1, diffCalendarDays(t.startDate, end));
+      completedDurations.push(days);
+    }
+  }
+
+  const avgCycleDays =
+    completedDurations.length > 0
+      ? Math.round((completedDurations.reduce((a, b) => a + b, 0) / completedDurations.length) * 10) / 10
+      : 0;
+
+  const colStats = project.columns
+    .filter((c) => c.category !== 'done')
+    .map((col) => {
+      const durationsDays: number[] = [];
+      let currentCount = 0;
+      for (const t of project.tasks) {
+        if (t.columnId === col.id) currentCount++;
+        const recordedMs = t.statusDurationsMs?.[col.id] || 0;
+        let totalMs = recordedMs;
+        if (t.columnId === col.id) {
+          const enteredMs = t.statusChangedAt ? Date.parse(t.statusChangedAt) : t.startDate ? Date.parse(`${t.startDate}T09:00:00Z`) : nowMs;
+          if (!Number.isNaN(enteredMs) && nowMs > enteredMs) {
+            totalMs += Math.min(nowMs - enteredMs, 90 * 86_400_000);
+          }
+        }
+        if (totalMs > 0) {
+          durationsDays.push(totalMs / 86_400_000);
+        }
+      }
+      const avgDays =
+        durationsDays.length > 0
+          ? Math.round((durationsDays.reduce((a, b) => a + b, 0) / durationsDays.length) * 10) / 10
+          : 0;
+      return {
+        columnId: col.id,
+        name: col.name,
+        category: col.category,
+        avgDays,
+        taskCount: currentCount,
+      };
+    });
+
+  const activeBottleneck = [...colStats]
+    .filter((c) => c.category !== 'backlog' && c.avgDays > 0)
+    .sort((a, b) => b.avgDays - a.avgDays)[0];
+
+  return {
+    avgCycleDays,
+    completedSample: completedDurations.length,
+    columns: colStats,
+    bottleneckColumn: activeBottleneck ? activeBottleneck.name : null,
+  };
 }

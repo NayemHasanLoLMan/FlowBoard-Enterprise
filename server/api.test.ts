@@ -1690,4 +1690,158 @@ describe('FlowBoard Enterprise Backend API & RBAC Integration Suite', () => {
       await b3Inst.db.close();
     }
   });
+
+  it('Batch 4: supports OKR objectives, task templates, status timing, and idempotent recurring task rollover', async () => {
+    const b4Inst = createServerApp({
+      dbPath: ':memory:',
+      uploadsDir: path.join(os.tmpdir(), `flowboard-b4-${Date.now()}`),
+      allowDemoLogin: true,
+    });
+    const b4App = b4Inst.app;
+    const b4Login = async (email: string) => {
+      const res = await injectRequest(b4App, {
+        method: 'POST',
+        url: '/api/v1/auth/login',
+        body: { email, password: DEFAULT_SEED_PASSWORD },
+      });
+      const rawCookie = res.headers['set-cookie'];
+      const cookieStr = Array.isArray(rawCookie) ? rawCookie[0] : String(rawCookie || '');
+      return { status: res.status, cookie: cookieStr.split(';')[0], body: res.body };
+    };
+    try {
+      const admin = await b4Login('alex@flowboard.io');
+      const ws = admin.body.workspace as {
+        projects: Array<{ id: string; columns: Array<{ id: string; category: string }>; tasks: Array<{ id: string }> }>;
+      };
+      const project = ws.projects[0];
+      const todoCol = project.columns.find((c) => c.category === 'todo')!;
+      const doneCol = project.columns.find((c) => c.category === 'done')!;
+
+      // 1. OKR create, update KR progress, and delete
+      const okrRes = await injectRequest(b4App, {
+        method: 'POST',
+        url: `/api/v1/projects/${project.id}/objectives`,
+        headers: { Cookie: admin.cookie },
+        body: {
+          title: 'Achieve 99.9% API uptime',
+          quarter: 'Q4 2026',
+          keyResults: [{ title: 'Zero P0 incidents', current: 20, target: 100, unit: '%' }],
+        },
+      });
+      expect(okrRes.status).toBe(201);
+      const okr = okrRes.body.objective as { id: string; keyResults: Array<{ id: string; title: string; current: number; target: number; unit: string }> };
+
+      const updOkr = await injectRequest(b4App, {
+        method: 'PATCH',
+        url: `/api/v1/projects/${project.id}/objectives/${okr.id}`,
+        headers: { Cookie: admin.cookie },
+        body: { keyResults: [{ ...okr.keyResults[0], current: 60 }] },
+      });
+      expect(updOkr.status).toBe(200);
+      expect((updOkr.body.objective as { keyResults: Array<{ current: number }> }).keyResults[0].current).toBe(60);
+
+      // 2. Reusable Task Template create & delete
+      const tplRes = await injectRequest(b4App, {
+        method: 'POST',
+        url: `/api/v1/projects/${project.id}/templates`,
+        headers: { Cookie: admin.cookie },
+        body: {
+          name: 'Weekly Security Review',
+          issueType: 'task',
+          priority: 'high',
+          storyPoints: 2,
+          description: 'Review auth logs & dependencies',
+          tags: ['Security'],
+          subtasks: ['Check npm audit', 'Review active PATs'],
+        },
+      });
+      expect(tplRes.status).toBe(201);
+      const tplId = (tplRes.body.template as { id: string }).id;
+      expect(
+        (
+          await injectRequest(b4App, {
+            method: 'DELETE',
+            url: `/api/v1/projects/${project.id}/templates/${tplId}`,
+            headers: { Cookie: admin.cookie },
+          })
+        ).status
+      ).toBe(200);
+
+      // 3. Recurring task rollover + status timing tracking
+      const recCreate = await injectRequest(b4App, {
+        method: 'POST',
+        url: `/api/v1/projects/${project.id}/tasks`,
+        headers: { Cookie: admin.cookie },
+        body: {
+          title: 'Weekly backup drill',
+          description: 'Verify Neon PITR snapshot',
+          columnId: todoCol.id,
+          priority: 'high',
+          assigneeId: (admin.body.user as { id: string }).id,
+          startDate: '2026-12-01',
+          dueDate: '2026-12-08',
+          storyPoints: 2,
+          tags: ['Ops'],
+          recurrence: { frequency: 'weekly' },
+          subtasks: [{ id: 's-1', text: 'Verify checksum', done: true }],
+        },
+      });
+      expect(recCreate.status).toBe(201);
+      const recTask = recCreate.body.task as { id: string; key: string };
+
+      const moveDone = await injectRequest(b4App, {
+        method: 'POST',
+        url: `/api/v1/projects/${project.id}/tasks/${recTask.id}/move`,
+        headers: { Cookie: admin.cookie },
+        body: { targetColId: doneCol.id },
+      });
+      expect(moveDone.status).toBe(200);
+
+      const projAfter = (
+        moveDone.body.workspace as {
+          projects: Array<{
+            id: string;
+            tasks: Array<{
+              id: string;
+              title: string;
+              columnId: string;
+              dueDate: string;
+              statusDurationsMs?: Record<string, number>;
+              subtasks: Array<{ done: boolean }>;
+            }>;
+          }>;
+        }
+      ).projects.find((p) => p.id === project.id)!;
+
+      const matching = projAfter.tasks.filter((t) => t.title === 'Weekly backup drill');
+      expect(matching).toHaveLength(2);
+      const finished = matching.find((t) => t.id === recTask.id)!;
+      const spawned = matching.find((t) => t.id !== recTask.id)!;
+      expect(finished.statusDurationsMs?.[todoCol.id]).toBeGreaterThanOrEqual(0);
+      expect(spawned.columnId).toBe(todoCol.id);
+      expect(spawned.dueDate).toBe('2026-12-15');
+      expect(spawned.subtasks[0]?.done).toBe(false);
+
+      // Moving the already-completed occurrence back and to Done again does NOT duplicate
+      await injectRequest(b4App, {
+        method: 'POST',
+        url: `/api/v1/projects/${project.id}/tasks/${recTask.id}/move`,
+        headers: { Cookie: admin.cookie },
+        body: { targetColId: todoCol.id },
+      });
+      const moveDoneAgain = await injectRequest(b4App, {
+        method: 'POST',
+        url: `/api/v1/projects/${project.id}/tasks/${recTask.id}/move`,
+        headers: { Cookie: admin.cookie },
+        body: { targetColId: doneCol.id },
+      });
+      const projAfterSecond = (
+        moveDoneAgain.body.workspace as { projects: Array<{ id: string; tasks: Array<{ title: string }> }> }
+      ).projects.find((p) => p.id === project.id)!;
+      expect(projAfterSecond.tasks.filter((t) => t.title === 'Weekly backup drill')).toHaveLength(2);
+    } finally {
+      b4Inst.wss?.close();
+      await b4Inst.db.close();
+    }
+  });
 });
