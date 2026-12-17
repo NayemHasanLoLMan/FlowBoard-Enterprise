@@ -1,93 +1,57 @@
 import crypto from 'node:crypto';
 import { attachDatabasePool } from '@vercel/functions';
-import { Pool } from 'pg';
+import { Pool, type PoolClient } from 'pg';
 import { DEFAULT_NOTIFICATION_PREFS, SCHEMA_VERSION } from '../src/constants/rbac.js';
 import { getInitialData } from '../src/data/seed.js';
 import type {
   AuditEntry,
-  NotificationPreferences,
   PersonalApiToken,
   Project,
-  ProjectTabId,
   RoleId,
   SuperAdminOverview,
   ThemeMode,
   User,
   WorkspaceNotification,
 } from '../src/types/index.js';
-import { generateSessionToken, hashPassword, hashSessionToken, SESSION_TTL_MS } from './auth.js';
+import {
+  decryptSecret,
+  encryptSecret,
+  generateSessionToken,
+  hashPassword,
+  hashSessionToken,
+  safeEqual,
+  SESSION_TTL_MS,
+} from './auth.js';
 import {
   type AdminBootstrapConfig,
+  assembleSuperAdminOverview,
   buildCleanProductionSeed,
   buildStarterProject,
+  DDL_VERSION,
   DEFAULT_SEED_PASSWORD,
+  extractPortalColumns,
   type FlowBoardStore,
+  isExpiredIso,
+  mapAuditRow,
+  mapFileRow,
+  mapNotificationRow,
+  mapProjectRow,
+  mapUserRow,
   OptimisticLockError,
   type SeedMode,
+  type SharedAuditRow,
+  type SharedFileRow,
+  type SharedNotificationRow,
+  type SharedProjectRow,
+  type SharedUserRow,
   type StoredFileRecord,
   type StoredSession,
+  SUPER_ADMIN_USER_COLS,
+  type TotpChallengeRecord,
 } from './store.js';
 
-interface UserRow {
-  id: string;
-  org_id: string;
-  is_super_admin?: boolean | number;
-  name: string;
-  email: string;
-  password_hash: string;
-  role: RoleId;
-  title: string;
-  department: string;
-  status: User['status'];
-  initials: string;
-  color: string;
-  hourly_rate: number;
-  weekly_capacity: number;
-  pto_dates_json: string;
-  project_ids_json: string;
-  notification_prefs_json?: string;
-  created_at?: string;
-  last_login_at?: string | null;
-  login_count?: number;
-  totp_enabled?: boolean | number;
-  totp_secret?: string | null;
-  totp_recovery_json?: string | null;
-}
-
-interface ProjectRow {
-  id: string;
-  org_id: string;
-  revision: number;
-  updated_at: string;
-  webhook_secret: string;
-  data_json: string;
-}
-
-interface AuditRow {
-  id: string;
-  user_id: string;
-  action: string;
-  target: string;
-  project: string;
-  project_id: string | null;
-  category: AuditEntry['category'];
-  timestamp: string;
-  details: string | null;
-}
-
-interface NotificationRow {
-  id: string;
-  user_id: string;
-  type: WorkspaceNotification['type'];
-  title: string;
-  body: string;
-  project_id: string | null;
-  task_id: string | null;
-  target_tab: string | null;
-  target_entity_id: string | null;
-  read: boolean | number;
-  created_at: string;
-}
+const USER_COLS_U =
+  'u.id, u.org_id, u.is_super_admin, u.name, u.email, u.role, u.title, u.department, u.status, u.initials, u.color, u.hourly_rate, u.weekly_capacity, u.pto_dates_json, u.project_ids_json, u.notification_prefs_json, u.created_at, u.last_login_at, u.login_count, u.totp_enabled';
 
 function normalizePostgresConnectionString(connectionString: string): string {
   try {
@@ -122,6 +86,9 @@ export class PostgresFlowBoardDB implements FlowBoardStore {
       idleTimeoutMillis: 20_000,
       connectionTimeoutMillis: 10_000,
     });
+    this.pool.on('error', (err) => {
+      console.error('[pg] idle client error:', err);
+    });
     attachDatabasePool(this.pool);
   }
 
@@ -140,10 +107,39 @@ export class PostgresFlowBoardDB implements FlowBoardStore {
   }
 
   private async initAndSeed(): Promise<void> {
-    // Serialize cold-start schema migrations across concurrent serverless instances to prevent pg_type races
-    const client = await this.pool.connect();
+    // Fast-path: skip advisory lock and DDL when another instance has already applied DDL_VERSION
     try {
-      await client.query('SELECT pg_advisory_lock($1)', [SCHEMA_LOCK_KEY]);
+      const fast = await this.pool.query<{ value: string }>(
+        "SELECT value FROM platform_settings WHERE key = 'ddl_version'"
+      );
+      if (fast.rows[0]?.value === DDL_VERSION) {
+        return;
+      }
+    } catch {
+      // Fresh database before platform_settings exists; proceed into locked migration
+    }
+
+    // Use transaction-scoped pg_advisory_xact_lock so serialization works under Neon PgBouncer transaction pooling
+    const client = await this.pool.connect();
+    let released = false;
+    try {
+      await client.query('BEGIN');
+      await client.query('SELECT pg_advisory_xact_lock($1)', [SCHEMA_LOCK_KEY]);
+
+      // Re-check inside lock in case a concurrent cold start finished while we waited
+      const hasSettings = await client.query<{ reg: string | null }>(
+        "SELECT to_regclass('public.platform_settings')::text AS reg"
+      );
+      if (hasSettings.rows[0]?.reg) {
+        const ver = await client.query<{ value: string }>(
+          "SELECT value FROM platform_settings WHERE key = 'ddl_version'"
+        );
+        if (ver.rows[0]?.value === DDL_VERSION) {
+          await client.query('COMMIT');
+          return;
+        }
+      }
+
       await client.query(`
       CREATE TABLE IF NOT EXISTS organizations (
         id TEXT PRIMARY KEY,
@@ -188,7 +184,6 @@ export class PostgresFlowBoardDB implements FlowBoardStore {
         user_agent TEXT NOT NULL DEFAULT '',
         created_at TEXT NOT NULL
       );
-      CREATE INDEX IF NOT EXISTS idx_sessions_token_hash ON sessions(token_hash);
       CREATE INDEX IF NOT EXISTS idx_sessions_user_id ON sessions(user_id);
 
       CREATE TABLE IF NOT EXISTS projects (
@@ -275,6 +270,17 @@ export class PostgresFlowBoardDB implements FlowBoardStore {
         expires_at TEXT
       );
 
+      CREATE TABLE IF NOT EXISTS totp_challenges (
+        token_hash TEXT PRIMARY KEY,
+        user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        kind TEXT NOT NULL,
+        password_hash_prefix TEXT NOT NULL,
+        payload_json TEXT,
+        attempts INTEGER NOT NULL DEFAULT 0,
+        expires_at TEXT NOT NULL,
+        created_at TEXT NOT NULL
+      );
+
       ALTER TABLE users ADD COLUMN IF NOT EXISTS is_super_admin BOOLEAN NOT NULL DEFAULT FALSE;
       ALTER TABLE users ADD COLUMN IF NOT EXISTS created_at TEXT NOT NULL DEFAULT '';
       ALTER TABLE users ADD COLUMN IF NOT EXISTS last_login_at TEXT;
@@ -282,21 +288,70 @@ export class PostgresFlowBoardDB implements FlowBoardStore {
       ALTER TABLE users ADD COLUMN IF NOT EXISTS totp_enabled BOOLEAN NOT NULL DEFAULT FALSE;
       ALTER TABLE users ADD COLUMN IF NOT EXISTS totp_secret TEXT;
       ALTER TABLE users ADD COLUMN IF NOT EXISTS totp_recovery_json TEXT;
+      ALTER TABLE users ADD COLUMN IF NOT EXISTS totp_last_step INTEGER NOT NULL DEFAULT 0;
+      ALTER TABLE users ADD COLUMN IF NOT EXISTS notification_prefs_json TEXT NOT NULL DEFAULT '{}';
+      ALTER TABLE projects ADD COLUMN IF NOT EXISTS revision INTEGER NOT NULL DEFAULT 1;
+      ALTER TABLE projects ADD COLUMN IF NOT EXISTS webhook_secret TEXT NOT NULL DEFAULT '';
+      ALTER TABLE projects ADD COLUMN IF NOT EXISTS portal_token_hash TEXT;
+      ALTER TABLE projects ADD COLUMN IF NOT EXISTS portal_enabled BOOLEAN NOT NULL DEFAULT FALSE;
+      ALTER TABLE projects ADD COLUMN IF NOT EXISTS portal_expires_at TEXT;
+      ALTER TABLE notifications ADD COLUMN IF NOT EXISTS target_tab TEXT;
+      ALTER TABLE notifications ADD COLUMN IF NOT EXISTS target_entity_id TEXT;
+      ALTER TABLE attachments ADD COLUMN IF NOT EXISTS scope TEXT NOT NULL DEFAULT 'task';
+
+      DROP INDEX IF EXISTS idx_sessions_token_hash;
+      CREATE INDEX IF NOT EXISTS idx_users_org_id ON users(org_id);
+      CREATE INDEX IF NOT EXISTS idx_users_lower_email ON users(LOWER(email));
+      CREATE INDEX IF NOT EXISTS idx_projects_org_pos ON projects(org_id, position, id);
+      CREATE UNIQUE INDEX IF NOT EXISTS idx_projects_portal_token_hash ON projects(portal_token_hash) WHERE portal_token_hash IS NOT NULL;
+      CREATE INDEX IF NOT EXISTS idx_audit_org_timestamp ON audit_logs(org_id, timestamp DESC);
+      CREATE INDEX IF NOT EXISTS idx_sessions_expires_at ON sessions(expires_at);
+      CREATE INDEX IF NOT EXISTS idx_user_invites_user_id ON user_invites(user_id);
+      CREATE INDEX IF NOT EXISTS idx_api_tokens_user_id ON api_tokens(user_id);
+      CREATE INDEX IF NOT EXISTS idx_totp_challenges_expires_at ON totp_challenges(expires_at);
+      CREATE INDEX IF NOT EXISTS idx_attachments_org_id ON attachments(org_id);
+      CREATE INDEX IF NOT EXISTS idx_attachments_project_id ON attachments(project_id);
+      CREATE INDEX IF NOT EXISTS idx_rate_limits_window_start ON rate_limits(window_start);
+      CREATE INDEX IF NOT EXISTS idx_reminder_log_sent_at ON reminder_log(sent_at);
     `);
 
       const existingOrg = await client.query<{ id: string }>('SELECT id FROM organizations WHERE id = $1', [
         this.orgId,
       ]);
-      if (existingOrg.rowCount === 0) {
-        await this.seedFresh();
+      const wasFresh = existingOrg.rowCount === 0;
+      if (wasFresh) {
+        await this.seedFreshWithClient(client);
+      } else {
+        const portalRows = await client.query<{ id: string; data_json: string }>(
+          "SELECT id, data_json FROM projects WHERE portal_token_hash IS NULL AND data_json LIKE '%\"portal\"%'"
+        );
+        for (const pr of portalRows.rows) {
+          try {
+            const parsed = JSON.parse(pr.data_json) as Project;
+            const cols = extractPortalColumns(parsed);
+            if (cols.portalTokenHash) {
+              await client.query(
+                'UPDATE projects SET portal_token_hash = $1, portal_enabled = $2, portal_expires_at = $3 WHERE id = $4',
+                [cols.portalTokenHash, cols.portalEnabled, cols.portalExpiresAt, pr.id]
+              );
+            }
+          } catch {
+            // ignore malformed legacy row
+          }
+        }
       }
 
-      // Backfill created_at and guarantee platform owner has super_admin privilege
       const now = new Date().toISOString();
       await client.query("UPDATE users SET created_at = $1 WHERE created_at = '' OR created_at IS NULL", [now]);
-      const ownerEmail = (this.adminConfig.email || process.env.ADMIN_EMAIL || '').trim().toLowerCase();
-      if (ownerEmail) {
-        await client.query('UPDATE users SET is_super_admin = TRUE WHERE LOWER(email) = $1', [ownerEmail]);
+      // Only promote ADMIN_EMAIL inside the primary org on fresh bootstrap
+      if (wasFresh) {
+        const ownerEmail = (this.adminConfig.email || process.env.ADMIN_EMAIL || '').trim().toLowerCase();
+        if (ownerEmail) {
+          await client.query('UPDATE users SET is_super_admin = TRUE WHERE LOWER(email) = $1 AND org_id = $2', [
+            ownerEmail,
+            this.orgId,
+          ]);
+        }
       }
       const superCnt = await client.query<{ cnt: string }>(
         'SELECT COUNT(*)::text AS cnt FROM users WHERE is_super_admin = TRUE'
@@ -308,13 +363,24 @@ export class PostgresFlowBoardDB implements FlowBoardStore {
           [this.orgId]
         );
       }
+
+      await client.query(
+        `INSERT INTO platform_settings (key, value, updated_at) VALUES ('ddl_version', $1, $2)
+         ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = EXCLUDED.updated_at`,
+        [DDL_VERSION, now]
+      );
+      await client.query('COMMIT');
+    } catch (err) {
+      await client.query('ROLLBACK').catch(() => undefined);
+      client.release(err instanceof Error ? err : new Error(String(err)));
+      released = true;
+      throw err;
     } finally {
-      await client.query('SELECT pg_advisory_unlock($1)', [SCHEMA_LOCK_KEY]).catch(() => undefined);
-      client.release();
+      if (!released) client.release();
     }
   }
 
-  public async seedFresh(preserveTheme?: ThemeMode): Promise<void> {
+  private async seedFreshWithClient(client: PoolClient, preserveTheme?: ThemeMode): Promise<void> {
     const now = new Date().toISOString();
     const initial =
       this.seedMode === 'clean'
@@ -323,149 +389,120 @@ export class PostgresFlowBoardDB implements FlowBoardStore {
     const theme = preserveTheme ?? initial.theme;
     const defaultHash = hashPassword(initial.adminPassword);
 
+    await client.query('DELETE FROM totp_challenges');
+    await client.query('DELETE FROM api_tokens');
+    await client.query('DELETE FROM reminder_log');
+    await client.query('DELETE FROM user_invites');
+    await client.query('DELETE FROM attachments');
+    await client.query('DELETE FROM notifications');
+    await client.query('DELETE FROM audit_logs');
+    await client.query('DELETE FROM projects');
+    await client.query('DELETE FROM sessions');
+    await client.query('DELETE FROM users');
+    await client.query('DELETE FROM organizations');
+
+    await client.query(
+      'INSERT INTO organizations (id, name, theme, schema_version, created_at) VALUES ($1, $2, $3, $4, $5)',
+      [this.orgId, initial.organizationName, theme, SCHEMA_VERSION, now]
+    );
+
+    for (const u of initial.users) {
+      const isSuper = Boolean(u.isSuperAdmin) || (u.role === 'admin' && (u.id === 'u-admin' || u.id === 'u1'));
+      await client.query(
+        `INSERT INTO users (
+          id, org_id, is_super_admin, name, email, password_hash, role, title, department, status,
+          initials, color, hourly_rate, weekly_capacity, pto_dates_json, project_ids_json, notification_prefs_json,
+          created_at, last_login_at, login_count
+        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, NULL, 0)`,
+        [
+          u.id,
+          this.orgId,
+          isSuper,
+          u.name,
+          u.email.toLowerCase(),
+          defaultHash,
+          u.role,
+          u.title,
+          u.department,
+          u.status,
+          u.initials,
+          u.color,
+          u.hourlyRate ?? 0,
+          u.weeklyCapacity,
+          JSON.stringify(u.ptoDates || []),
+          JSON.stringify(u.projectIds || []),
+          JSON.stringify(u.notificationPrefs || DEFAULT_NOTIFICATION_PREFS),
+          now,
+        ]
+      );
+    }
+
+    for (let idx = 0; idx < initial.projects.length; idx++) {
+      const p = initial.projects[idx];
+      const portal = extractPortalColumns(p);
+      await client.query(
+        `INSERT INTO projects (id, org_id, key, name, position, revision, webhook_secret, portal_token_hash, portal_enabled, portal_expires_at, data_json, updated_at)
+         VALUES ($1, $2, $3, $4, $5, $6, '', $7, $8, $9, $10, $11)`,
+        [p.id, this.orgId, p.key, p.name, idx, p.revision || 1, portal.portalTokenHash, portal.portalEnabled, portal.portalExpiresAt, JSON.stringify(p), now]
+      );
+    }
+
+    for (const a of initial.auditLog) {
+      await client.query(
+        `INSERT INTO audit_logs (id, org_id, user_id, action, target, project, project_id, category, timestamp, details)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
+        [
+          a.id,
+          this.orgId,
+          a.userId,
+          a.action,
+          a.target,
+          a.project,
+          a.projectId,
+          a.category,
+          a.timestamp,
+          a.details ?? null,
+        ]
+      );
+    }
+
+    for (const n of initial.notifications) {
+      await client.query(
+        `INSERT INTO notifications (id, org_id, user_id, type, title, body, project_id, task_id, target_tab, target_entity_id, read, created_at)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)`,
+        [
+          n.id,
+          this.orgId,
+          n.userId,
+          n.type,
+          n.title,
+          n.body,
+          n.projectId ?? null,
+          n.taskId ?? null,
+          n.targetTab ?? null,
+          n.targetEntityId ?? null,
+          Boolean(n.read),
+          n.createdAt,
+        ]
+      );
+    }
+  }
+
+  public async seedFresh(preserveTheme?: ThemeMode): Promise<void> {
     const client = await this.pool.connect();
+    let released = false;
     try {
       await client.query('BEGIN');
-      await client.query('DELETE FROM reminder_log');
-      await client.query('DELETE FROM user_invites');
-      await client.query('DELETE FROM attachments');
-      await client.query('DELETE FROM notifications');
-      await client.query('DELETE FROM audit_logs');
-      await client.query('DELETE FROM projects');
-      await client.query('DELETE FROM sessions');
-      await client.query('DELETE FROM users');
-      await client.query('DELETE FROM organizations');
-
-      await client.query(
-        'INSERT INTO organizations (id, name, theme, schema_version, created_at) VALUES ($1, $2, $3, $4, $5)',
-        [this.orgId, initial.organizationName, theme, SCHEMA_VERSION, now]
-      );
-
-      for (const u of initial.users) {
-        const isSuper = Boolean(u.isSuperAdmin) || (u.role === 'admin' && (u.id === 'u-admin' || u.id === 'u1'));
-        await client.query(
-          `INSERT INTO users (
-            id, org_id, is_super_admin, name, email, password_hash, role, title, department, status,
-            initials, color, hourly_rate, weekly_capacity, pto_dates_json, project_ids_json, notification_prefs_json,
-            created_at, last_login_at, login_count
-          ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, NULL, 0)`,
-          [
-            u.id,
-            this.orgId,
-            isSuper,
-            u.name,
-            u.email.toLowerCase(),
-            defaultHash,
-            u.role,
-            u.title,
-            u.department,
-            u.status,
-            u.initials,
-            u.color,
-            u.hourlyRate ?? 0,
-            u.weeklyCapacity,
-            JSON.stringify(u.ptoDates || []),
-            JSON.stringify(u.projectIds || []),
-            JSON.stringify(u.notificationPrefs || DEFAULT_NOTIFICATION_PREFS),
-            now,
-          ]
-        );
-      }
-
-      for (let idx = 0; idx < initial.projects.length; idx++) {
-        const p = initial.projects[idx];
-        await client.query(
-          `INSERT INTO projects (id, org_id, key, name, position, revision, webhook_secret, data_json, updated_at)
-           VALUES ($1, $2, $3, $4, $5, $6, '', $7, $8)`,
-          [p.id, this.orgId, p.key, p.name, idx, p.revision || 1, JSON.stringify(p), now]
-        );
-      }
-
-      for (const a of initial.auditLog) {
-        await client.query(
-          `INSERT INTO audit_logs (id, org_id, user_id, action, target, project, project_id, category, timestamp, details)
-           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
-          [
-            a.id,
-            this.orgId,
-            a.userId,
-            a.action,
-            a.target,
-            a.project,
-            a.projectId,
-            a.category,
-            a.timestamp,
-            a.details ?? null,
-          ]
-        );
-      }
-
-      for (const n of initial.notifications) {
-        await client.query(
-          `INSERT INTO notifications (id, org_id, user_id, type, title, body, project_id, task_id, target_tab, target_entity_id, read, created_at)
-           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)`,
-          [
-            n.id,
-            this.orgId,
-            n.userId,
-            n.type,
-            n.title,
-            n.body,
-            n.projectId ?? null,
-            n.taskId ?? null,
-            n.targetTab ?? null,
-            n.targetEntityId ?? null,
-            Boolean(n.read),
-            n.createdAt,
-          ]
-        );
-      }
-
+      await this.seedFreshWithClient(client, preserveTheme);
       await client.query('COMMIT');
     } catch (err) {
-      await client.query('ROLLBACK');
+      await client.query('ROLLBACK').catch(() => undefined);
+      client.release(err instanceof Error ? err : new Error(String(err)));
+      released = true;
       throw err;
     } finally {
-      client.release();
+      if (!released) client.release();
     }
-  }
-
-  private parseNotificationPrefs(raw?: string): NotificationPreferences {
-    try {
-      const parsed = raw ? (JSON.parse(raw) as Partial<NotificationPreferences>) : {};
-      return {
-        ...DEFAULT_NOTIFICATION_PREFS,
-        ...parsed,
-        events: { ...DEFAULT_NOTIFICATION_PREFS.events, ...(parsed.events || {}) },
-      };
-    } catch {
-      return { ...DEFAULT_NOTIFICATION_PREFS };
-    }
-  }
-
-  private mapUser(row: UserRow): User {
-    return {
-      id: row.id,
-      orgId: row.org_id,
-      isSuperAdmin: Boolean(row.is_super_admin),
-      name: row.name,
-      email: row.email,
-      role: row.role,
-      title: row.title,
-      department: row.department,
-      status: row.status,
-      initials: row.initials,
-      color: row.color,
-      hourlyRate: Number(row.hourly_rate),
-      weeklyCapacity: Number(row.weekly_capacity),
-      ptoDates: JSON.parse(row.pto_dates_json || '[]'),
-      projectIds: JSON.parse(row.project_ids_json || '[]'),
-      notificationPrefs: this.parseNotificationPrefs(row.notification_prefs_json),
-      createdAt: row.created_at || undefined,
-      lastLoginAt: row.last_login_at ?? null,
-      loginCount: Number(row.login_count ?? 0),
-      totpEnabled: Boolean(row.totp_enabled),
-    };
   }
 
   public async getOrgMeta(orgId = this.orgId): Promise<{ name: string; theme: ThemeMode; schemaVersion: number }> {
@@ -578,7 +615,7 @@ export class PostgresFlowBoardDB implements FlowBoardStore {
       );
       await client.query('COMMIT');
     } catch (err) {
-      await client.query('ROLLBACK');
+      await client.query('ROLLBACK').catch(() => undefined);
       throw err;
     } finally {
       client.release();
@@ -590,24 +627,25 @@ export class PostgresFlowBoardDB implements FlowBoardStore {
 
   public async getUsers(orgId = this.orgId): Promise<User[]> {
     await this.ensureReady();
-    const res = await this.pool.query<UserRow>('SELECT * FROM users WHERE org_id = $1 ORDER BY id ASC', [orgId]);
-    return res.rows.map((r) => this.mapUser(r));
+    const res = await this.pool.query<SharedUserRow>(`SELECT ${USER_COLS_U} FROM users u WHERE u.org_id = $1 ORDER BY u.id ASC`, [orgId]);
+    return res.rows.map((r) => mapUserRow(r));
   }
 
   public async getUserById(id: string): Promise<User | null> {
     await this.ensureReady();
-    const res = await this.pool.query<UserRow>('SELECT * FROM users WHERE id = $1', [id]);
-    return res.rows[0] ? this.mapUser(res.rows[0]) : null;
+    const res = await this.pool.query<SharedUserRow>(`SELECT ${USER_COLS_U} FROM users u WHERE u.id = $1`, [id]);
+    return res.rows[0] ? mapUserRow(res.rows[0]) : null;
   }
 
   public async getUserAuthByEmail(email: string): Promise<{ user: User; passwordHash: string } | null> {
     await this.ensureReady();
-    const res = await this.pool.query<UserRow>('SELECT * FROM users WHERE LOWER(email) = $1', [
-      email.trim().toLowerCase(),
-    ]);
+    const res = await this.pool.query<SharedUserRow & { password_hash: string }>(
+      `SELECT ${USER_COLS_U}, u.password_hash FROM users u WHERE LOWER(u.email) = $1`,
+      [email.trim().toLowerCase()]
+    );
     const row = res.rows[0];
     if (!row) return null;
-    return { user: this.mapUser(row), passwordHash: row.password_hash };
+    return { user: mapUserRow(row), passwordHash: row.password_hash };
   }
 
   public async createUser(input: {
@@ -684,28 +722,39 @@ export class PostgresFlowBoardDB implements FlowBoardStore {
   public async acceptInvite(inviteToken: string, newPassword: string): Promise<User | null> {
     await this.ensureReady();
     const tokenHash = hashSessionToken(inviteToken);
-    const res = await this.pool.query<{ user_id: string; expires_at: string }>(
-      'SELECT user_id, expires_at FROM user_invites WHERE token_hash = $1',
-      [tokenHash]
-    );
-    const row = res.rows[0];
-    if (!row) return null;
-    if (Date.parse(row.expires_at) <= Date.now()) {
-      await this.pool.query('DELETE FROM user_invites WHERE token_hash = $1', [tokenHash]);
-      return null;
-    }
-    const targetUser = await this.getUserById(row.user_id);
-    if (!targetUser || targetUser.status === 'disabled') {
-      await this.pool.query('DELETE FROM user_invites WHERE token_hash = $1', [tokenHash]);
-      return null;
-    }
     const newHash = hashPassword(newPassword);
-    await this.pool.query("UPDATE users SET password_hash = $1, status = 'active' WHERE id = $2", [
-      newHash,
-      row.user_id,
-    ]);
-    await this.pool.query('DELETE FROM user_invites WHERE token_hash = $1', [tokenHash]);
-    return this.getUserById(row.user_id);
+    const client = await this.pool.connect();
+    try {
+      await client.query('BEGIN');
+      const delRes = await client.query<{ user_id: string; expires_at: string }>(
+        'DELETE FROM user_invites WHERE token_hash = $1 RETURNING user_id, expires_at',
+        [tokenHash]
+      );
+      const row = delRes.rows[0];
+      if (!row || isExpiredIso(row.expires_at, true)) {
+        await client.query('COMMIT');
+        return null;
+      }
+      const updRes = await client.query<SharedUserRow>(
+        `UPDATE users SET password_hash = $1, status = 'active' WHERE id = $2 AND status <> 'disabled' RETURNING *`,
+        [newHash, row.user_id]
+      );
+      const updated = updRes.rows[0];
+      if (!updated) {
+        await client.query('COMMIT');
+        return null;
+      }
+      await client.query('DELETE FROM sessions WHERE user_id = $1', [row.user_id]);
+      await client.query('DELETE FROM api_tokens WHERE user_id = $1', [row.user_id]);
+      await client.query('DELETE FROM totp_challenges WHERE user_id = $1', [row.user_id]);
+      await client.query('COMMIT');
+      return mapUserRow(updated);
+    } catch (err) {
+      await client.query('ROLLBACK').catch(() => undefined);
+      throw err;
+    } finally {
+      client.release();
+    }
   }
 
   public async setUserPassword(userId: string, newPassword: string): Promise<boolean> {
@@ -750,44 +799,38 @@ export class PostgresFlowBoardDB implements FlowBoardStore {
       >
     >
   ): Promise<User | null> {
-    const existing = await this.getUserById(id);
-    if (!existing) return null;
-
-    const merged: User = {
-      ...existing,
-      ...patch,
-      isSuperAdmin: patch.isSuperAdmin !== undefined ? patch.isSuperAdmin : Boolean(existing.isSuperAdmin),
-      hourlyRate: patch.hourlyRate !== undefined ? (patch.hourlyRate ?? 0) : existing.hourlyRate,
-      ptoDates: patch.ptoDates ?? existing.ptoDates,
-      projectIds: patch.projectIds ?? existing.projectIds,
-      notificationPrefs: patch.notificationPrefs ?? existing.notificationPrefs,
+    await this.ensureReady();
+    const sets: string[] = [];
+    const values: unknown[] = [];
+    const push = (col: string, val: unknown) => {
+      values.push(val);
+      sets.push(`${col} = $${values.length}`);
     };
+    if (patch.name !== undefined) push('name', patch.name);
+    if (patch.role !== undefined) push('role', patch.role);
+    if (patch.isSuperAdmin !== undefined) push('is_super_admin', Boolean(patch.isSuperAdmin));
+    if (patch.title !== undefined) push('title', patch.title);
+    if (patch.department !== undefined) push('department', patch.department);
+    if (patch.status !== undefined) push('status', patch.status);
+    if (patch.hourlyRate !== undefined) push('hourly_rate', patch.hourlyRate ?? 0);
+    if (patch.weeklyCapacity !== undefined) push('weekly_capacity', patch.weeklyCapacity);
+    if (patch.ptoDates !== undefined) push('pto_dates_json', JSON.stringify(patch.ptoDates));
+    if (patch.projectIds !== undefined) push('project_ids_json', JSON.stringify(patch.projectIds));
+    if (patch.notificationPrefs !== undefined) push('notification_prefs_json', JSON.stringify(patch.notificationPrefs));
 
-    await this.pool.query(
-      `UPDATE users
-       SET name = $1, role = $2, is_super_admin = $3, title = $4, department = $5, status = $6,
-           hourly_rate = $7, weekly_capacity = $8, pto_dates_json = $9, project_ids_json = $10, notification_prefs_json = $11
-       WHERE id = $12`,
-      [
-        merged.name,
-        merged.role,
-        Boolean(merged.isSuperAdmin),
-        merged.title,
-        merged.department,
-        merged.status,
-        merged.hourlyRate ?? 0,
-        merged.weeklyCapacity,
-        JSON.stringify(merged.ptoDates),
-        JSON.stringify(merged.projectIds),
-        JSON.stringify(merged.notificationPrefs),
-        id,
-      ]
-    );
+    if (sets.length > 0) {
+      values.push(id);
+      const upd = await this.pool.query(`UPDATE users SET ${sets.join(', ')} WHERE id = $${values.length}`, values);
+      if ((upd.rowCount ?? 0) === 0) return null;
+    }
 
-    if (merged.status === 'disabled') {
-      await this.revokeAllSessionsForUser(id);
-      await this.pool.query('DELETE FROM user_invites WHERE user_id = $1', [id]);
-      await this.pool.query('DELETE FROM api_tokens WHERE user_id = $1', [id]);
+    if (patch.status === 'disabled') {
+      await Promise.all([
+        this.revokeAllSessionsForUser(id),
+        this.pool.query('DELETE FROM user_invites WHERE user_id = $1', [id]),
+        this.pool.query('DELETE FROM api_tokens WHERE user_id = $1', [id]),
+        this.pool.query('DELETE FROM totp_challenges WHERE user_id = $1', [id]),
+      ]);
     }
 
     return this.getUserById(id);
@@ -844,23 +887,27 @@ export class PostgresFlowBoardDB implements FlowBoardStore {
   public async getUserBySessionToken(token: string): Promise<{ user: User; sessionId: string } | null> {
     await this.ensureReady();
     const tokenHash = hashSessionToken(token);
-    const res = await this.pool.query<{ id: string; user_id: string; expires_at: string }>(
-      'SELECT id, user_id, expires_at FROM sessions WHERE token_hash = $1',
+    const res = await this.pool.query<SharedUserRow & { _sess_id: string; _sess_expires_at: string }>(
+      `SELECT s.id AS _sess_id, s.expires_at AS _sess_expires_at, ${USER_COLS_U}
+       FROM sessions s
+       JOIN users u ON u.id = s.user_id
+       WHERE s.token_hash = $1`,
       [tokenHash]
     );
     const row = res.rows[0];
     if (!row) return null;
-    if (Date.parse(row.expires_at) <= Date.now()) {
-      await this.pool.query('DELETE FROM sessions WHERE id = $1', [row.id]);
+    if (isExpiredIso(row._sess_expires_at, true)) {
+      await this.pool.query('DELETE FROM sessions WHERE id = $1', [row._sess_id]);
       return null;
     }
-    const user = await this.getUserById(row.user_id);
-    if (!user || user.status !== 'active') return null;
-    return { user, sessionId: row.id };
+    const user = mapUserRow(row);
+    if (user.status !== 'active') return null;
+    return { user, sessionId: row._sess_id };
   }
 
   public async listSessionsForUser(userId: string): Promise<StoredSession[]> {
     await this.ensureReady();
+    const nowIso = new Date().toISOString();
     const res = await this.pool.query<{
       id: string;
       user_id: string;
@@ -869,8 +916,8 @@ export class PostgresFlowBoardDB implements FlowBoardStore {
       user_agent: string;
       created_at: string;
     }>(
-      'SELECT id, user_id, expires_at, ip_address, user_agent, created_at FROM sessions WHERE user_id = $1 ORDER BY created_at DESC',
-      [userId]
+      'SELECT id, user_id, expires_at, ip_address, user_agent, created_at FROM sessions WHERE user_id = $1 AND expires_at > $2 ORDER BY created_at DESC',
+      [userId, nowIso]
     );
     return res.rows.map((r) => ({
       id: r.id,
@@ -938,6 +985,7 @@ export class PostgresFlowBoardDB implements FlowBoardStore {
 
   public async listApiTokens(userId: string): Promise<PersonalApiToken[]> {
     await this.ensureReady();
+    const nowIso = new Date().toISOString();
     const res = await this.pool.query<{
       id: string;
       name: string;
@@ -946,8 +994,8 @@ export class PostgresFlowBoardDB implements FlowBoardStore {
       last_used_at: string | null;
       expires_at: string | null;
     }>(
-      'SELECT id, name, prefix, created_at, last_used_at, expires_at FROM api_tokens WHERE user_id = $1 ORDER BY created_at DESC',
-      [userId]
+      'SELECT id, name, prefix, created_at, last_used_at, expires_at FROM api_tokens WHERE user_id = $1 AND (expires_at IS NULL OR expires_at > $2) ORDER BY created_at DESC',
+      [userId, nowIso]
     );
     return res.rows.map((r) => ({
       id: r.id,
@@ -965,24 +1013,40 @@ export class PostgresFlowBoardDB implements FlowBoardStore {
     return (res.rowCount ?? 0) > 0;
   }
 
+  public async revokeAllApiTokensForUser(userId: string): Promise<void> {
+    await this.ensureReady();
+    await this.pool.query('DELETE FROM api_tokens WHERE user_id = $1', [userId]);
+  }
+
   public async getUserByApiToken(rawToken: string): Promise<{ user: User; tokenId: string } | null> {
     await this.ensureReady();
     if (!rawToken.startsWith('fb_pat_')) return null;
     const tokenHash = hashSessionToken(rawToken);
-    const res = await this.pool.query<{ id: string; user_id: string; expires_at: string | null }>(
-      'SELECT id, user_id, expires_at FROM api_tokens WHERE token_hash = $1',
+    const res = await this.pool.query<
+      SharedUserRow & { _tok_id: string; _tok_expires_at: string | null; _tok_last_used_at: string | null }
+    >(
+      `SELECT t.id AS _tok_id, t.expires_at AS _tok_expires_at, t.last_used_at AS _tok_last_used_at, ${USER_COLS_U}
+       FROM api_tokens t
+       JOIN users u ON u.id = t.user_id
+       WHERE t.token_hash = $1`,
       [tokenHash]
     );
     const row = res.rows[0];
     if (!row) return null;
-    if (row.expires_at && Date.parse(row.expires_at) <= Date.now()) {
-      await this.pool.query('DELETE FROM api_tokens WHERE id = $1', [row.id]);
+    if (isExpiredIso(row._tok_expires_at, false)) {
+      await this.pool.query('DELETE FROM api_tokens WHERE id = $1', [row._tok_id]);
       return null;
     }
-    const user = await this.getUserById(row.user_id);
-    if (!user || user.status !== 'active') return null;
-    await this.pool.query('UPDATE api_tokens SET last_used_at = $1 WHERE id = $2', [new Date().toISOString(), row.id]);
-    return { user, tokenId: row.id };
+    const user = mapUserRow(row);
+    if (user.status !== 'active') return null;
+    const lastMs = row._tok_last_used_at ? Date.parse(row._tok_last_used_at) : 0;
+    if (!lastMs || Date.now() - lastMs >= 5 * 60_000) {
+      await this.pool.query('UPDATE api_tokens SET last_used_at = $1 WHERE id = $2', [
+        new Date().toISOString(),
+        row._tok_id,
+      ]);
+    }
+    return { user, tokenId: row._tok_id };
   }
 
   public async getUserTotpAuth(
@@ -1003,89 +1067,181 @@ export class PostgresFlowBoardDB implements FlowBoardStore {
     } catch {
       recoveryHashes = [];
     }
-    return { enabled: Boolean(row.totp_enabled), secret: row.totp_secret || '', recoveryHashes };
+    return { enabled: Boolean(row.totp_enabled), secret: decryptSecret(row.totp_secret), recoveryHashes };
   }
 
   public async setUserTotp(
     userId: string,
-    config: { enabled: boolean; secret: string; recoveryHashes: string[] }
+    config: { enabled: boolean; secret: string; recoveryHashes: string[]; lastStep?: number }
   ): Promise<void> {
     await this.ensureReady();
     await this.pool.query(
-      'UPDATE users SET totp_enabled = $1, totp_secret = $2, totp_recovery_json = $3 WHERE id = $4',
-      [config.enabled, config.enabled ? config.secret : null, JSON.stringify(config.enabled ? config.recoveryHashes : []), userId]
+      'UPDATE users SET totp_enabled = $1, totp_secret = $2, totp_recovery_json = $3, totp_last_step = $4 WHERE id = $5',
+      [
+        config.enabled,
+        config.enabled ? encryptSecret(config.secret) : null,
+        JSON.stringify(config.enabled ? config.recoveryHashes : []),
+        config.enabled ? (config.lastStep ?? 0) : 0,
+        userId,
+      ]
     );
   }
 
-  public async consumeRecoveryCodeHash(userId: string, codeHash: string): Promise<boolean> {
-    const auth = await this.getUserTotpAuth(userId);
-    if (!auth || !auth.enabled || !auth.recoveryHashes.includes(codeHash)) return false;
-    const remaining = auth.recoveryHashes.filter((h) => h !== codeHash);
-    await this.pool.query('UPDATE users SET totp_recovery_json = $1 WHERE id = $2', [
-      JSON.stringify(remaining),
-      userId,
-    ]);
-    return true;
+  public async setUserTotpLastStep(userId: string, step: number): Promise<boolean> {
+    await this.ensureReady();
+    const res = await this.pool.query(
+      'UPDATE users SET totp_last_step = $1 WHERE id = $2 AND totp_enabled = TRUE AND COALESCE(totp_last_step, 0) < $1',
+      [step, userId]
+    );
+    return (res.rowCount ?? 0) > 0;
   }
 
-  private mapProject(row: ProjectRow): Project {
-    const parsed = JSON.parse(row.data_json) as Project;
+  public async consumeRecoveryCodeHash(userId: string, codeHash: string): Promise<boolean> {
+    await this.ensureReady();
+    const res = await this.pool.query<{ totp_enabled: boolean | null; totp_recovery_json: string | null }>(
+      'SELECT totp_enabled, totp_recovery_json FROM users WHERE id = $1',
+      [userId]
+    );
+    const row = res.rows[0];
+    if (!row || !row.totp_enabled || !row.totp_recovery_json) return false;
+    let hashes: string[] = [];
+    try {
+      const parsed = JSON.parse(row.totp_recovery_json);
+      if (Array.isArray(parsed)) hashes = parsed.filter((x): x is string => typeof x === 'string');
+    } catch {
+      return false;
+    }
+    if (!hashes.includes(codeHash)) return false;
+    const remaining = hashes.filter((h) => h !== codeHash);
+    const upd = await this.pool.query(
+      'UPDATE users SET totp_recovery_json = $1 WHERE id = $2 AND totp_enabled = TRUE AND totp_recovery_json = $3',
+      [JSON.stringify(remaining), userId, row.totp_recovery_json]
+    );
+    return (upd.rowCount ?? 0) > 0;
+  }
+
+  public async createTotpChallenge(input: {
+    tokenHash: string;
+    userId: string;
+    kind: 'login' | 'setup';
+    passwordHashPrefix: string;
+    payloadJson?: string;
+    ttlMs: number;
+  }): Promise<void> {
+    await this.ensureReady();
+    const now = new Date();
+    const expires = new Date(now.getTime() + input.ttlMs);
+    if (input.kind === 'setup') {
+      await this.pool.query("DELETE FROM totp_challenges WHERE user_id = $1 AND kind = 'setup'", [input.userId]);
+    }
+    await this.pool.query(
+      `INSERT INTO totp_challenges (token_hash, user_id, kind, password_hash_prefix, payload_json, attempts, expires_at, created_at)
+       VALUES ($1, $2, $3, $4, $5, 0, $6, $7)`,
+      [input.tokenHash, input.userId, input.kind, input.passwordHashPrefix, input.payloadJson ?? null, expires.toISOString(), now.toISOString()]
+    );
+  }
+
+  public async getTotpChallenge(tokenHash: string): Promise<TotpChallengeRecord | null> {
+    await this.ensureReady();
+    const res = await this.pool.query<{
+      token_hash: string;
+      user_id: string;
+      kind: 'login' | 'setup';
+      password_hash_prefix: string;
+      payload_json: string | null;
+      attempts: number;
+      expires_at: string;
+    }>(
+      'SELECT token_hash, user_id, kind, password_hash_prefix, payload_json, attempts, expires_at FROM totp_challenges WHERE token_hash = $1',
+      [tokenHash]
+    );
+    const row = res.rows[0];
+    if (!row) return null;
+    if (isExpiredIso(row.expires_at, true) || Number(row.attempts) >= 5) {
+      await this.pool.query('DELETE FROM totp_challenges WHERE token_hash = $1', [tokenHash]);
+      return null;
+    }
     return {
-      ...parsed,
-      revision: Number(row.revision),
-      updatedAt: row.updated_at,
-      repo: {
-        ...parsed.repo,
-        hasWebhookSecret: Boolean(row.webhook_secret),
-      },
+      tokenHash: row.token_hash,
+      userId: row.user_id,
+      kind: row.kind,
+      passwordHashPrefix: row.password_hash_prefix,
+      payloadJson: row.payload_json,
+      attempts: Number(row.attempts),
+      expiresAt: row.expires_at,
     };
+  }
+
+  public async incrementTotpChallengeAttempts(tokenHash: string): Promise<number> {
+    await this.ensureReady();
+    const res = await this.pool.query<{ attempts: number }>(
+      'UPDATE totp_challenges SET attempts = attempts + 1 WHERE token_hash = $1 RETURNING attempts',
+      [tokenHash]
+    );
+    const attempts = Number(res.rows[0]?.attempts ?? 5);
+    if (attempts >= 5) {
+      await this.pool.query('DELETE FROM totp_challenges WHERE token_hash = $1', [tokenHash]);
+    }
+    return attempts;
+  }
+
+  public async deleteTotpChallenge(tokenHash: string): Promise<boolean> {
+    await this.ensureReady();
+    const res = await this.pool.query('DELETE FROM totp_challenges WHERE token_hash = $1', [tokenHash]);
+    return (res.rowCount ?? 0) > 0;
   }
 
   public async getProjects(orgId = this.orgId): Promise<Project[]> {
     await this.ensureReady();
-    const res = await this.pool.query<ProjectRow>(
+    const res = await this.pool.query<SharedProjectRow>(
       'SELECT id, org_id, revision, updated_at, webhook_secret, data_json FROM projects WHERE org_id = $1 ORDER BY position ASC, id ASC',
       [orgId]
     );
-    return res.rows.map((r) => this.mapProject(r));
+    return res.rows.map((r) => mapProjectRow(r));
   }
 
   public async getProjectById(projectId: string, orgId?: string): Promise<Project | null> {
     await this.ensureReady();
     const res = orgId
-      ? await this.pool.query<ProjectRow>(
+      ? await this.pool.query<SharedProjectRow>(
           'SELECT id, org_id, revision, updated_at, webhook_secret, data_json FROM projects WHERE id = $1 AND org_id = $2',
           [projectId, orgId]
         )
-      : await this.pool.query<ProjectRow>(
+      : await this.pool.query<SharedProjectRow>(
           'SELECT id, org_id, revision, updated_at, webhook_secret, data_json FROM projects WHERE id = $1',
           [projectId]
         );
-    return res.rows[0] ? this.mapProject(res.rows[0]) : null;
+    return res.rows[0] ? mapProjectRow(res.rows[0]) : null;
+  }
+
+  public async getProjectWithOrgById(projectId: string): Promise<{ orgId: string; project: Project } | null> {
+    await this.ensureReady();
+    const res = await this.pool.query<SharedProjectRow>(
+      'SELECT id, org_id, revision, updated_at, webhook_secret, data_json FROM projects WHERE id = $1',
+      [projectId]
+    );
+    return res.rows[0] ? { orgId: res.rows[0].org_id, project: mapProjectRow(res.rows[0]) } : null;
   }
 
   public async getProjectByPortalToken(token: string): Promise<{ orgId: string; orgName: string; project: Project } | null> {
     await this.ensureReady();
     const clean = token.trim();
     if (!clean || clean.length < 16) return null;
-    const expectedBuf = Buffer.from(clean, 'utf8');
-    // shortcut: scans projects table to avoid a schema migration; add a dedicated portal_tokens index table if org/project count exceeds ~500
-    const res = await this.pool.query<ProjectRow & { org_name: string }>(
-      `SELECT p.id, p.org_id, p.revision, p.updated_at, p.webhook_secret, p.data_json, o.name AS org_name
+    const tokenHash = hashSessionToken(clean);
+    const res = await this.pool.query<SharedProjectRow & { org_name: string; portal_expires_at: string | null }>(
+      `SELECT p.id, p.org_id, p.revision, p.updated_at, p.webhook_secret, p.data_json, p.portal_expires_at, o.name AS org_name
        FROM projects p
-       JOIN organizations o ON o.id = p.org_id`
+       JOIN organizations o ON o.id = p.org_id
+       WHERE p.portal_token_hash = $1 AND p.portal_enabled = TRUE`,
+      [tokenHash]
     );
-    for (const row of res.rows) {
-      const project = this.mapProject(row);
-      const portal = project.portal;
-      if (!portal?.enabled || !portal.token) continue;
-      if (portal.expiresAt && Date.parse(portal.expiresAt) <= Date.now()) continue;
-      const storedBuf = Buffer.from(portal.token, 'utf8');
-      if (storedBuf.length === expectedBuf.length && crypto.timingSafeEqual(storedBuf, expectedBuf)) {
-        return { orgId: row.org_id, orgName: row.org_name, project };
-      }
-    }
-    return null;
+    const row = res.rows[0];
+    if (!row || isExpiredIso(row.portal_expires_at, false)) return null;
+    const project = mapProjectRow(row);
+    const portal = project.portal;
+    if (!portal?.enabled || !portal.token || isExpiredIso(portal.expiresAt, false)) return null;
+    if (!safeEqual(portal.token, clean)) return null;
+    return { orgId: row.org_id, orgName: row.org_name, project };
   }
 
   public async getProjectWebhookSecret(projectId: string): Promise<string> {
@@ -1094,12 +1250,16 @@ export class PostgresFlowBoardDB implements FlowBoardStore {
       'SELECT webhook_secret FROM projects WHERE id = $1',
       [projectId]
     );
-    return res.rows[0]?.webhook_secret || '';
+    return decryptSecret(res.rows[0]?.webhook_secret);
   }
 
   public async setProjectWebhookSecret(projectId: string, secret: string): Promise<void> {
     await this.ensureReady();
-    await this.pool.query('UPDATE projects SET webhook_secret = $1 WHERE id = $2', [secret.trim(), projectId]);
+    const trimmed = secret.trim();
+    await this.pool.query('UPDATE projects SET webhook_secret = $1 WHERE id = $2', [
+      trimmed ? encryptSecret(trimmed) : '',
+      projectId,
+    ]);
   }
 
   public async saveProject(project: Project, expectedRevision?: number, orgId?: string): Promise<Project> {
@@ -1132,16 +1292,37 @@ export class PostgresFlowBoardDB implements FlowBoardStore {
           hasWebhookSecret: Boolean(existing.webhook_secret),
         },
       };
+      const portal = extractPortalColumns(toStore);
       const upd = await this.pool.query(
         `UPDATE projects
-         SET key = $1, name = $2, revision = $3, data_json = $4, updated_at = $5
-         WHERE id = $6 AND org_id = $7 AND revision = $8`,
-        [toStore.key, toStore.name, nextRevision, JSON.stringify(toStore), now, toStore.id, targetOrgId, currentRev]
+         SET key = $1, name = $2, revision = $3, portal_token_hash = $4, portal_enabled = $5, portal_expires_at = $6, data_json = $7, updated_at = $8
+         WHERE id = $9 AND org_id = $10 AND revision = $11`,
+        [
+          toStore.key,
+          toStore.name,
+          nextRevision,
+          portal.portalTokenHash,
+          portal.portalEnabled,
+          portal.portalExpiresAt,
+          JSON.stringify(toStore),
+          now,
+          toStore.id,
+          targetOrgId,
+          currentRev,
+        ]
       );
       if ((upd.rowCount ?? 0) === 0) {
-        throw new OptimisticLockError(currentRev + 1);
+        const fresh = await this.pool.query<{ revision: number }>(
+          'SELECT revision FROM projects WHERE id = $1 AND org_id = $2',
+          [toStore.id, targetOrgId]
+        );
+        throw new OptimisticLockError(Number(fresh.rows[0]?.revision ?? 0));
       }
       return toStore;
+    }
+
+    if (expectedRevision !== undefined) {
+      throw new OptimisticLockError(0);
     }
 
     const cntRes = await this.pool.query<{ cnt: string }>(
@@ -1150,18 +1331,62 @@ export class PostgresFlowBoardDB implements FlowBoardStore {
     );
     const position = Number(cntRes.rows[0]?.cnt ?? 0);
     const toStore: Project = { ...project, revision: 1, updatedAt: now };
+    const portal = extractPortalColumns(toStore);
     await this.pool.query(
-      `INSERT INTO projects (id, org_id, key, name, position, revision, webhook_secret, data_json, updated_at)
-       VALUES ($1, $2, $3, $4, $5, 1, '', $6, $7)`,
-      [toStore.id, targetOrgId, toStore.key, toStore.name, position, JSON.stringify(toStore), now]
+      `INSERT INTO projects (id, org_id, key, name, position, revision, webhook_secret, portal_token_hash, portal_enabled, portal_expires_at, data_json, updated_at)
+       VALUES ($1, $2, $3, $4, $5, 1, '', $6, $7, $8, $9, $10)`,
+      [
+        toStore.id,
+        targetOrgId,
+        toStore.key,
+        toStore.name,
+        position,
+        portal.portalTokenHash,
+        portal.portalEnabled,
+        portal.portalExpiresAt,
+        JSON.stringify(toStore),
+        now,
+      ]
     );
     return toStore;
   }
 
   public async deleteProject(projectId: string, orgId = this.orgId): Promise<boolean> {
     await this.ensureReady();
-    const res = await this.pool.query('DELETE FROM projects WHERE id = $1 AND org_id = $2', [projectId, orgId]);
-    return (res.rowCount ?? 0) > 0;
+    const client = await this.pool.connect();
+    try {
+      await client.query('BEGIN');
+      const res = await client.query('DELETE FROM projects WHERE id = $1 AND org_id = $2', [projectId, orgId]);
+      if ((res.rowCount ?? 0) === 0) {
+        await client.query('COMMIT');
+        return false;
+      }
+      await client.query('DELETE FROM attachments WHERE project_id = $1 AND org_id = $2', [projectId, orgId]);
+      const members = await client.query<{ id: string; project_ids_json: string }>(
+        'SELECT id, project_ids_json FROM users WHERE org_id = $1',
+        [orgId]
+      );
+      for (const m of members.rows) {
+        try {
+          const ids = JSON.parse(m.project_ids_json || '[]') as string[];
+          if (ids.includes(projectId)) {
+            await client.query('UPDATE users SET project_ids_json = $1 WHERE id = $2', [
+              JSON.stringify(ids.filter((pid) => pid !== projectId)),
+              m.id,
+            ]);
+          }
+        } catch {
+          // ignore malformed JSON
+        }
+      }
+      await client.query('COMMIT');
+      return true;
+    } catch (err) {
+      await client.query('ROLLBACK').catch(() => undefined);
+      throw err;
+    } finally {
+      client.release();
+    }
   }
 
   public async appendAudit(entry: Omit<AuditEntry, 'id' | 'timestamp'>, orgId = this.orgId): Promise<AuditEntry> {
@@ -1192,21 +1417,11 @@ export class PostgresFlowBoardDB implements FlowBoardStore {
 
   public async getAuditLogs(limit = 200, orgId = this.orgId): Promise<AuditEntry[]> {
     await this.ensureReady();
-    const res = await this.pool.query<AuditRow>(
-      'SELECT * FROM audit_logs WHERE org_id = $1 ORDER BY timestamp DESC LIMIT $2',
+    const res = await this.pool.query<SharedAuditRow>(
+      'SELECT id, user_id, action, target, project, project_id, category, timestamp, details FROM audit_logs WHERE org_id = $1 ORDER BY timestamp DESC LIMIT $2',
       [orgId, limit]
     );
-    return res.rows.map((r) => ({
-      id: r.id,
-      userId: r.user_id,
-      action: r.action,
-      target: r.target,
-      project: r.project,
-      projectId: r.project_id,
-      category: r.category,
-      timestamp: r.timestamp,
-      details: r.details ?? undefined,
-    }));
+    return res.rows.map((r) => mapAuditRow(r));
   }
 
   public async addNotification(
@@ -1240,25 +1455,18 @@ export class PostgresFlowBoardDB implements FlowBoardStore {
     return full;
   }
 
-  public async getNotifications(limit = 150, orgId = this.orgId): Promise<WorkspaceNotification[]> {
+  public async getNotifications(limit = 150, orgId = this.orgId, userId?: string): Promise<WorkspaceNotification[]> {
     await this.ensureReady();
-    const res = await this.pool.query<NotificationRow>(
-      'SELECT * FROM notifications WHERE org_id = $1 ORDER BY created_at DESC LIMIT $2',
-      [orgId, limit]
-    );
-    return res.rows.map((r) => ({
-      id: r.id,
-      userId: r.user_id,
-      type: r.type,
-      title: r.title,
-      body: r.body,
-      projectId: r.project_id ?? undefined,
-      taskId: r.task_id ?? undefined,
-      targetTab: (r.target_tab as ProjectTabId | null) ?? undefined,
-      targetEntityId: r.target_entity_id ?? undefined,
-      read: Boolean(r.read),
-      createdAt: r.created_at,
-    }));
+    const res = userId
+      ? await this.pool.query<SharedNotificationRow>(
+          'SELECT id, user_id, type, title, body, project_id, task_id, target_tab, target_entity_id, read, created_at FROM notifications WHERE org_id = $1 AND user_id = $2 ORDER BY created_at DESC LIMIT $3',
+          [orgId, userId, limit]
+        )
+      : await this.pool.query<SharedNotificationRow>(
+          'SELECT id, user_id, type, title, body, project_id, task_id, target_tab, target_entity_id, read, created_at FROM notifications WHERE org_id = $1 ORDER BY created_at DESC LIMIT $2',
+          [orgId, limit]
+        );
+    return res.rows.map((r) => mapNotificationRow(r));
   }
 
   public async markNotificationRead(id: string, userId: string): Promise<boolean> {
@@ -1289,6 +1497,15 @@ export class PostgresFlowBoardDB implements FlowBoardStore {
     ]);
   }
 
+  public async claimReminder(dedupeKey: string): Promise<boolean> {
+    await this.ensureReady();
+    const res = await this.pool.query(
+      'INSERT INTO reminder_log (dedupe_key, sent_at) VALUES ($1, $2) ON CONFLICT DO NOTHING',
+      [dedupeKey, new Date().toISOString()]
+    );
+    return (res.rowCount ?? 0) > 0;
+  }
+
   public async saveFileRecord(rec: StoredFileRecord, orgId = this.orgId): Promise<void> {
     await this.ensureReady();
     await this.pool.query(
@@ -1316,37 +1533,95 @@ export class PostgresFlowBoardDB implements FlowBoardStore {
       ? 'SELECT * FROM attachments WHERE id = $1 AND org_id = $2'
       : 'SELECT * FROM attachments WHERE id = $1';
     const params = orgId ? [id, orgId] : [id];
-    const res = await this.pool.query<{
-      id: string;
-      scope: StoredFileRecord['scope'];
-      project_id: string;
-      task_id: string;
-      filename: string;
-      stored_path: string;
-      mime_type: string;
-      size: number;
-      uploaded_by: string;
-      uploaded_at: string;
-    }>(query, params);
-    const row = res.rows[0];
-    if (!row) return null;
-    return {
-      id: row.id,
-      scope: row.scope || 'task',
-      projectId: row.project_id,
-      entityId: row.task_id,
-      filename: row.filename,
-      storedPath: row.stored_path,
-      mimeType: row.mime_type,
-      size: Number(row.size),
-      uploadedBy: row.uploaded_by,
-      uploadedAt: row.uploaded_at,
-    };
+    const res = await this.pool.query<SharedFileRow>(query, params);
+    return res.rows[0] ? mapFileRow(res.rows[0]) : null;
+  }
+
+  public async listFileRecordsByProject(projectId: string, orgId?: string): Promise<StoredFileRecord[]> {
+    await this.ensureReady();
+    const res = orgId
+      ? await this.pool.query<SharedFileRow>('SELECT * FROM attachments WHERE project_id = $1 AND org_id = $2', [projectId, orgId])
+      : await this.pool.query<SharedFileRow>('SELECT * FROM attachments WHERE project_id = $1', [projectId]);
+    return res.rows.map((r) => mapFileRow(r));
+  }
+
+  public async listFileRecordsByOrg(orgId: string): Promise<StoredFileRecord[]> {
+    await this.ensureReady();
+    const res = await this.pool.query<SharedFileRow>('SELECT * FROM attachments WHERE org_id = $1', [orgId]);
+    return res.rows.map((r) => mapFileRow(r));
+  }
+
+  public async listAllFileRecords(): Promise<StoredFileRecord[]> {
+    await this.ensureReady();
+    const res = await this.pool.query<SharedFileRow>('SELECT * FROM attachments');
+    return res.rows.map((r) => mapFileRow(r));
   }
 
   public async deleteFileRecord(id: string): Promise<void> {
     await this.ensureReady();
     await this.pool.query('DELETE FROM attachments WHERE id = $1', [id]);
+  }
+
+  public async deleteFileRecordsByProject(projectId: string, orgId?: string): Promise<void> {
+    await this.ensureReady();
+    if (orgId) {
+      await this.pool.query('DELETE FROM attachments WHERE project_id = $1 AND org_id = $2', [projectId, orgId]);
+    } else {
+      await this.pool.query('DELETE FROM attachments WHERE project_id = $1', [projectId]);
+    }
+  }
+
+  public async getWorkspaceStamp(orgId: string, userId: string): Promise<string> {
+    await this.ensureReady();
+    const [orgRes, projRes, usersRes, auditRes, notifsRes] = await Promise.all([
+      this.pool.query('SELECT name, theme, schema_version FROM organizations WHERE id = $1', [orgId]),
+      this.pool.query(
+        "SELECT COUNT(*)::text AS c, COALESCE(SUM(revision), 0)::text AS r, COALESCE(MAX(updated_at), '') AS u FROM projects WHERE org_id = $1",
+        [orgId]
+      ),
+      this.pool.query(
+        'SELECT id, name, role, status, title, department, hourly_rate, totp_enabled, project_ids_json, notification_prefs_json, last_login_at, login_count FROM users WHERE org_id = $1 ORDER BY id ASC',
+        [orgId]
+      ),
+      this.pool.query(
+        "SELECT COUNT(*)::text AS c, COALESCE(MAX(timestamp), '') AS t FROM audit_logs WHERE org_id = $1",
+        [orgId]
+      ),
+      this.pool.query(
+        "SELECT COUNT(*)::text AS c, COALESCE(SUM(CASE WHEN read = FALSE THEN 1 ELSE 0 END), 0)::text AS u, COALESCE(MAX(created_at), '') AS t FROM notifications WHERE org_id = $1 AND user_id = $2",
+        [orgId, userId]
+      ),
+    ]);
+    return crypto
+      .createHash('sha256')
+      .update(
+        JSON.stringify({
+          org: orgRes.rows[0],
+          proj: projRes.rows[0],
+          users: usersRes.rows,
+          audit: auditRes.rows[0],
+          notifs: notifsRes.rows[0],
+        })
+      )
+      .digest('base64url');
+  }
+
+  public async pruneExpired(): Promise<void> {
+    await this.ensureReady();
+    const nowMs = Date.now();
+    const nowIso = new Date(nowMs).toISOString();
+    const rateCutoff = nowMs - 24 * 3_600_000;
+    const reminderCutoff = new Date(nowMs - 30 * 86_400_000).toISOString();
+    const notifCutoff = new Date(nowMs - 90 * 86_400_000).toISOString();
+    await Promise.all([
+      this.pool.query('DELETE FROM sessions WHERE expires_at <= $1', [nowIso]),
+      this.pool.query('DELETE FROM user_invites WHERE expires_at <= $1', [nowIso]),
+      this.pool.query('DELETE FROM totp_challenges WHERE expires_at <= $1', [nowIso]),
+      this.pool.query('DELETE FROM api_tokens WHERE expires_at IS NOT NULL AND expires_at <= $1', [nowIso]),
+      this.pool.query('DELETE FROM rate_limits WHERE window_start < $1', [rateCutoff]),
+      this.pool.query('DELETE FROM reminder_log WHERE sent_at < $1', [reminderCutoff]),
+      this.pool.query('DELETE FROM notifications WHERE read = TRUE AND created_at < $1', [notifCutoff]),
+    ]);
   }
 
   public async getSuperAdminOverview(
@@ -1359,171 +1634,38 @@ export class PostgresFlowBoardDB implements FlowBoardStore {
       this.pool.query<{ id: string; name: string; created_at: string }>(
         'SELECT id, name, created_at FROM organizations ORDER BY created_at DESC'
       ),
-      this.pool.query<UserRow>('SELECT * FROM users ORDER BY created_at DESC, id ASC'),
-      this.pool.query<{ user_id: string }>('SELECT user_id FROM sessions WHERE expires_at > $1', [nowIso]),
-      this.pool.query<{ id: string; org_id: string; data_json: string; updated_at: string }>(
-        'SELECT id, org_id, data_json, updated_at FROM projects'
+      this.pool.query<Parameters<typeof assembleSuperAdminOverview>[0]['userRows'][number]>(
+        `SELECT ${SUPER_ADMIN_USER_COLS} FROM users ORDER BY created_at DESC, id ASC`
       ),
-      this.pool.query<{ org_id: string; size: number }>('SELECT org_id, size FROM attachments'),
-      this.pool.query<AuditRow & { org_id: string }>(
-        'SELECT * FROM audit_logs ORDER BY timestamp DESC LIMIT 100'
+      this.pool.query<{ user_id: string; cnt: string }>(
+        'SELECT user_id, COUNT(*)::text AS cnt FROM sessions WHERE expires_at > $1 GROUP BY user_id',
+        [nowIso]
+      ),
+      this.pool.query<{ org_id: string; project_count: string; task_count: string; last_updated: string | null }>(
+        `SELECT org_id, COUNT(*)::text AS project_count,
+                COALESCE(SUM(CASE WHEN jsonb_typeof((data_json::jsonb)->'tasks') = 'array' THEN jsonb_array_length((data_json::jsonb)->'tasks') ELSE 0 END), 0)::text AS task_count,
+                MAX(updated_at) AS last_updated
+         FROM projects GROUP BY org_id`
+      ),
+      this.pool.query<{ org_id: string; file_count: string; total_bytes: string }>(
+        'SELECT org_id, COUNT(*)::text AS file_count, COALESCE(SUM(size), 0)::text AS total_bytes FROM attachments GROUP BY org_id'
+      ),
+      this.pool.query<SharedAuditRow & { org_id: string }>(
+        'SELECT id, org_id, user_id, action, target, project, project_id, category, timestamp, details FROM audit_logs ORDER BY timestamp DESC LIMIT 100'
       ),
       this.getPlatformSetting('allow_public_registration'),
     ]);
 
-    const orgNameById = new Map(orgsRes.rows.map((o) => [o.id, o.name]));
-    const userById = new Map(usersRes.rows.map((u) => [u.id, u]));
-    const sessionsByUser = new Map<string, number>();
-    for (const s of sessRes.rows) {
-      sessionsByUser.set(s.user_id, (sessionsByUser.get(s.user_id) || 0) + 1);
-    }
-
-    let totalTasks = 0;
-    const projectsByOrg = new Map<string, { count: number; tasks: number; lastUpdated: string | null }>();
-    for (const p of projRes.rows) {
-      let taskCount = 0;
-      try {
-        const parsed = JSON.parse(p.data_json) as { tasks?: unknown[] };
-        if (Array.isArray(parsed.tasks)) taskCount = parsed.tasks.length;
-      } catch {
-        // leave 0 on malformed JSON
-      }
-      totalTasks += taskCount;
-      const cur = projectsByOrg.get(p.org_id) || { count: 0, tasks: 0, lastUpdated: null };
-      cur.count += 1;
-      cur.tasks += taskCount;
-      if (!cur.lastUpdated || p.updated_at > cur.lastUpdated) cur.lastUpdated = p.updated_at;
-      projectsByOrg.set(p.org_id, cur);
-    }
-
-    let totalStorageBytes = 0;
-    const filesByOrg = new Map<string, { count: number; bytes: number }>();
-    for (const f of fileRes.rows) {
-      const sz = Number(f.size || 0);
-      totalStorageBytes += sz;
-      const cur = filesByOrg.get(f.org_id) || { count: 0, bytes: 0 };
-      cur.count += 1;
-      cur.bytes += sz;
-      filesByOrg.set(f.org_id, cur);
-    }
-
-    const nowMs = Date.now();
-    const sevenDaysMs = 7 * 86_400_000;
-    const oneDayMs = 86_400_000;
-    let activeUsers = 0;
-    let invitedUsers = 0;
-    let disabledUsers = 0;
-    let signupsLast7d = 0;
-    let activeLogins24h = 0;
-
-    const usersByOrg = new Map<string, UserRow[]>();
-    const users = usersRes.rows.map((r) => {
-      const list = usersByOrg.get(r.org_id) || [];
-      list.push(r);
-      usersByOrg.set(r.org_id, list);
-
-      if (r.status === 'active') activeUsers += 1;
-      else if (r.status === 'invited') invitedUsers += 1;
-      else if (r.status === 'disabled') disabledUsers += 1;
-      if (r.created_at && nowMs - Date.parse(r.created_at) <= sevenDaysMs) signupsLast7d += 1;
-      if (r.last_login_at && nowMs - Date.parse(r.last_login_at) <= oneDayMs) activeLogins24h += 1;
-
-      const projectIds = JSON.parse(r.project_ids_json || '[]') as string[];
-      return {
-        id: r.id,
-        orgId: r.org_id,
-        orgName: orgNameById.get(r.org_id) || r.org_id,
-        name: r.name,
-        email: r.email,
-        role: r.role,
-        isSuperAdmin: Boolean(r.is_super_admin),
-        title: r.title,
-        status: r.status,
-        initials: r.initials,
-        color: r.color,
-        createdAt: r.created_at || nowIso,
-        lastLoginAt: r.last_login_at ?? null,
-        loginCount: Number(r.login_count ?? 0),
-        activeSessionCount: sessionsByUser.get(r.id) || 0,
-        projectCount: r.role === 'admin' ? (projectsByOrg.get(r.org_id)?.count ?? projectIds.length) : projectIds.length,
-      };
+    return assembleSuperAdminOverview({
+      storageEngine: this.storageEngine,
+      blobStorageMode,
+      allowPublicRegistration: regSetting !== null ? regSetting === 'true' : defaultPublicRegistration,
+      orgs: orgsRes.rows,
+      userRows: usersRes.rows,
+      sessionCounts: sessRes.rows,
+      projectStats: projRes.rows,
+      fileStats: fileRes.rows,
+      auditRows: auditRes.rows,
     });
-
-    const organizations = orgsRes.rows.map((o) => {
-      const members = usersByOrg.get(o.id) || [];
-      const owner = members.find((m) => m.role === 'admin') || members[0];
-      const pStats = projectsByOrg.get(o.id) || { count: 0, tasks: 0, lastUpdated: null };
-      const fStats = filesByOrg.get(o.id) || { count: 0, bytes: 0 };
-      const lastLogin = members
-        .map((m) => m.last_login_at)
-        .filter((d): d is string => Boolean(d))
-        .sort()
-        .pop();
-      const lastActivityAt =
-        lastLogin && pStats.lastUpdated
-          ? lastLogin > pStats.lastUpdated
-            ? lastLogin
-            : pStats.lastUpdated
-          : lastLogin || pStats.lastUpdated || o.created_at;
-      return {
-        id: o.id,
-        name: o.name,
-        createdAt: o.created_at,
-        ownerName: owner?.name || 'Unassigned',
-        ownerEmail: owner?.email || '',
-        memberCount: members.length,
-        projectCount: pStats.count,
-        taskCount: pStats.tasks,
-        fileCount: fStats.count,
-        storageBytes: fStats.bytes,
-        lastActivityAt,
-      };
-    });
-
-    const recentActivity = auditRes.rows.map((a) => {
-      const actor = userById.get(a.user_id);
-      return {
-        id: a.id,
-        orgId: a.org_id,
-        orgName: orgNameById.get(a.org_id) || a.org_id,
-        userId: a.user_id,
-        actorName: actor?.name || 'System',
-        actorEmail: actor?.email || '',
-        action: a.action,
-        target: a.target,
-        project: a.project,
-        category: a.category,
-        timestamp: a.timestamp,
-        details: a.details ?? undefined,
-      };
-    });
-
-    const allowPublicRegistration =
-      regSetting !== null ? regSetting === 'true' : defaultPublicRegistration;
-
-    return {
-      metrics: {
-        totalUsers: usersRes.rows.length,
-        activeUsers,
-        invitedUsers,
-        disabledUsers,
-        totalOrganizations: orgsRes.rows.length,
-        activeSessions: sessRes.rows.length,
-        totalProjects: projRes.rows.length,
-        totalTasks,
-        totalFiles: fileRes.rows.length,
-        totalStorageBytes,
-        signupsLast7d,
-        activeLogins24h,
-      },
-      settings: {
-        allowPublicRegistration,
-        storageEngine: this.storageEngine,
-        blobStorageMode,
-      },
-      organizations,
-      users,
-      recentActivity,
-    };
   }
 }

@@ -15,12 +15,8 @@ const MESSAGES = {
     teamAccess: 'Team & access',
     securityApi: 'Security & API',
     platformAdmin: 'Platform Admin',
-    projects: 'Projects',
     light: 'Light',
     dark: 'Dark',
-    signOut: 'Sign out',
-    newTask: 'New task',
-    searchPlaceholder: 'Search tasks, specs, docs...',
     comfortable: 'Comfortable',
     compact: 'Compact',
     overview: 'Overview',
@@ -47,12 +43,8 @@ const MESSAGES = {
     teamAccess: 'টিম ও অ্যাক্সেস',
     securityApi: 'নিরাপত্তা ও এপিআই',
     platformAdmin: 'প্ল্যাটফর্ম অ্যাডমিন',
-    projects: 'প্রজেক্টসমূহ',
     light: 'লাইট',
     dark: 'ডার্ক',
-    signOut: 'লগ আউট',
-    newTask: 'নতুন টাস্ক',
-    searchPlaceholder: 'টাস্ক, স্পেক, ডক খুঁজুন...',
     comfortable: 'স্বাভাবিক',
     compact: 'সংক্ষিপ্ত',
     overview: 'সারসংক্ষেপ',
@@ -102,6 +94,12 @@ export function translate(locale: Locale, key: I18nKey): string {
 
 export function useLocale(): { locale: Locale; setLocale: (l: Locale) => void; t: (k: I18nKey) => string } {
   const [locale, setLocaleState] = useState<Locale>(() => getStoredLocale());
+
+  useEffect(() => {
+    if (typeof document !== 'undefined') {
+      document.documentElement.lang = locale;
+    }
+  }, [locale]);
 
   useEffect(() => {
     const handler = (ev: Event) => {

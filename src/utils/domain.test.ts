@@ -400,4 +400,67 @@ describe('Batch 2 delivery engine (guardrails, release gate, CR impact, complian
     expect(translate('en', 'today')).toBe('Today');
     expect(translate('bn', 'today')).toBe('আজকের কাজ');
   });
+
+  it('Deep audit domain regressions: month clamping, rejected logs, JQL, release readiness, and CPM cycles', () => {
+    expect(shiftDateByFrequency('2026-01-31', 'monthly')).toBe('2026-02-28');
+    expect(shiftDateByFrequency('2024-01-31', 'monthly')).toBe('2024-02-29');
+
+    const data = getInitialData();
+    const base = structuredClone(data.projects[0]);
+    base.totalBudget = 100_000;
+    base.expenses = [
+      { id: 'e1', title: 'Cloud', category: 'Infra', amount: 99_500, currency: 'USD', date: relDate(0), submittedBy: 'u2', status: 'Approved' },
+    ];
+    base.tasks = [
+      {
+        ...base.tasks[0],
+        timeLogs: [
+          { id: 'tl-rej', userId: 'u1', hours: 100, hourlyRate: 200, date: relDate(0), note: 'Oops', billable: true, status: 'rejected' },
+        ],
+      },
+    ];
+    const fin = getProjectFinancials(base, data.users);
+    expect(fin.actualSpend).toBe(99_500);
+    expect(fin.budgetStatus).toBe('warning');
+
+    // JQL: exact = on points, != De Morgan fix, sprint = active, priority >= high, quoted AND
+    const p1 = structuredClone(data.projects[0]);
+    const inProgCol = p1.columns.find((c) => c.category === 'in_progress')!;
+    const todoCol = p1.columns.find((c) => c.category === 'todo')!;
+    const activeSprint = p1.sprints.find((s) => s.status === 'active')!;
+    const tA = { ...p1.tasks[0], id: 'ta', title: 'Plan AND Ship', columnId: todoCol.id, sprintId: activeSprint.id, storyPoints: 1, priority: 'high' as const };
+    const tB = { ...p1.tasks[0], id: 'tb', title: 'Other', columnId: inProgCol.id, sprintId: activeSprint.id, storyPoints: 10, priority: 'low' as const };
+    const userMap = new Map(data.users.map((u) => [u.id, u]));
+    expect(matchesJql(tA, parseJql('points = 1'), p1, userMap)).toBe(true);
+    expect(matchesJql(tB, parseJql('points = 1'), p1, userMap)).toBe(false);
+    expect(matchesJql(tA, parseJql(`status != "${inProgCol.name}"`), p1, userMap)).toBe(true);
+    expect(matchesJql(tB, parseJql(`status != "${inProgCol.name}"`), p1, userMap)).toBe(false);
+    expect(matchesJql(tA, parseJql('sprint = active AND priority >= high'), p1, userMap)).toBe(true);
+    expect(matchesJql(tB, parseJql('sprint = active AND priority >= high'), p1, userMap)).toBe(false);
+    expect(parseJql('title ~ "Plan AND Ship"').clauses).toHaveLength(0);
+    expect(parseJql('sprint = "Sprint 1 AND 2"').clauses).toHaveLength(1);
+
+    // Release readiness: empty release scores 0; rejected deliverable is blocker
+    const emptyRel = { id: 'rel-empty', name: 'v0.0.1', description: '', releaseDate: relDate(5), status: 'unreleased' as const, createdAt: new Date().toISOString() };
+    p1.releases = [...(p1.releases || []), emptyRel];
+    expect(evaluateReleaseReadiness(p1, emptyRel.id).score).toBe(0);
+
+    const rejTask = { ...tA, id: 't-rej', key: 'FLW-999', fixVersionId: 'rel-rej' };
+    const rejRel = { id: 'rel-rej', name: 'v0.0.2', description: '', releaseDate: relDate(5), status: 'unreleased' as const, createdAt: new Date().toISOString() };
+    p1.releases.push(rejRel);
+    p1.tasks.push(rejTask);
+    p1.deliverables = [
+      ...(p1.deliverables || []),
+      { id: 'd-rej', name: 'Signoff', description: '', ownerId: 'u1', dueDate: relDate(2), status: 'rejected', taskId: rejTask.id, createdAt: new Date().toISOString() },
+    ];
+    const readiness = evaluateReleaseReadiness(p1, 'rel-rej');
+    expect(readiness.checks.some((c) => c.severity === 'blocker' && c.label.toLowerCase().includes('deliverable'))).toBe(true);
+
+    // CPM cycle flag
+    const cyc1 = { ...tA, id: 'c1', key: 'CYC-1', blockedBy: ['CYC-2'] };
+    const cyc2 = { ...tA, id: 'c2', key: 'CYC-2', blockedBy: ['CYC-1'] };
+    const cpm = computeCriticalPath([cyc1, cyc2]);
+    expect(cpm.hasCycle).toBe(true);
+    expect(cpm.cycleTaskIds.has('c1')).toBe(true);
+  });
 });

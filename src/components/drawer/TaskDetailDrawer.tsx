@@ -30,7 +30,15 @@ interface TaskDetailDrawerProps {
   currentUser: User;
   perms: Permissions;
   onClose: () => void;
-  onUpdateTask: (taskId: string, patch: Partial<Task>) => Promise<void>;
+  onUpdateTask: (
+    taskId: string,
+    patch: Partial<Omit<Task, 'reporterId' | 'sprintId' | 'epicId' | 'fixVersionId'>> & {
+      reporterId?: string | null;
+      sprintId?: string | null;
+      epicId?: string | null;
+      fixVersionId?: string | null;
+    }
+  ) => Promise<void>;
   onDeleteTask: (taskId: string) => void;
   onCloneTask?: (taskId: string) => Promise<void>;
   onOpenTaskByKey?: (taskKey: string) => void;
@@ -133,6 +141,12 @@ export function TaskDetailDrawer({
 }: TaskDetailDrawerProps) {
   const [titleDraft, setTitleDraft] = useState(task?.title || '');
   const [descDraft, setDescDraft] = useState(task?.description || '');
+  const [pointsDraft, setPointsDraft] = useState(String(task?.storyPoints ?? 0));
+  const [lastSyncedPoints, setLastSyncedPoints] = useState(task?.storyPoints ?? 0);
+  if ((task?.storyPoints ?? 0) !== lastSyncedPoints) {
+    setLastSyncedPoints(task?.storyPoints ?? 0);
+    setPointsDraft(String(task?.storyPoints ?? 0));
+  }
   const [newSub, setNewSub] = useState('');
   const [newComment, setNewComment] = useState('');
   const [manualHours, setManualHours] = useState('');
@@ -149,6 +163,10 @@ export function TaskDetailDrawer({
 
   const drawerRef = useRef<HTMLDivElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const onCloseRef = useRef(onClose);
+  useEffect(() => {
+    onCloseRef.current = onClose;
+  }, [onClose]);
 
   const ids = {
     title: useId(),
@@ -167,13 +185,14 @@ export function TaskDetailDrawer({
     comment: useId(),
   };
 
+  const hasTask = Boolean(task);
   useEffect(() => {
-    if (!task) return;
+    if (!hasTask) return;
     const prevFocus = document.activeElement as HTMLElement | null;
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         e.stopPropagation();
-        onClose();
+        onCloseRef.current();
       }
     };
     window.addEventListener('keydown', onKey);
@@ -181,7 +200,7 @@ export function TaskDetailDrawer({
       window.removeEventListener('keydown', onKey);
       prevFocus?.focus?.();
     };
-  }, [task, onClose]);
+  }, [hasTask]);
 
   const userMap = useMemo(() => new Map(users.map((u) => [u.id, u])), [users]);
   const assignableUsers = useMemo(() => users.filter((u) => u.role !== 'viewer'), [users]);
@@ -190,7 +209,7 @@ export function TaskDetailDrawer({
 
   const currentCol = project.columns.find((c) => c.id === task.columnId);
   const currentEpic = task.epicId ? project.epics.find((e) => e.id === task.epicId) : undefined;
-  const totalLogged = (task.timeLogs || []).reduce((s, l) => s + l.hours, 0);
+  const totalLogged = (task.timeLogs || []).reduce((s, l) => (l.status === 'rejected' ? s : s + l.hours), 0);
   const otherTasks = project.tasks.filter((t) => t.id !== task.id);
   const doneSubs = task.subtasks.filter((s) => s.done).length;
   const subPct = task.subtasks.length ? Math.round((doneSubs / task.subtasks.length) * 100) : 0;
@@ -888,7 +907,7 @@ export function TaskDetailDrawer({
                     >
                       <input
                         type="number"
-                        step="0.25"
+                        step="any"
                         min="0.1"
                         max="24"
                         aria-label="Manual hours"
@@ -979,7 +998,7 @@ export function TaskDetailDrawer({
                     id={ids.reporter}
                     disabled={!perms.canEditTasks}
                     value={task.reporterId || ''}
-                    onChange={(e) => void onUpdateTask(task.id, { reporterId: e.target.value || undefined })}
+                    onChange={(e) => void onUpdateTask(task.id, { reporterId: e.target.value || null })}
                     className="col-span-7 px-2 py-1 rounded-md border border-slate-200/80 dark:border-slate-800 bg-slate-100/80 dark:bg-slate-950"
                   >
                     <option value="">Unset</option>
@@ -1027,7 +1046,7 @@ export function TaskDetailDrawer({
                     id={ids.sprint}
                     disabled={!perms.canEditTasks}
                     value={task.sprintId || ''}
-                    onChange={(e) => void onUpdateTask(task.id, { sprintId: e.target.value || undefined })}
+                    onChange={(e) => void onUpdateTask(task.id, { sprintId: e.target.value || null })}
                     className="col-span-7 px-2 py-1 rounded-md border border-slate-200/80 dark:border-slate-800 bg-slate-100/80 dark:bg-slate-950"
                   >
                     <option value="">Backlog</option>
@@ -1041,7 +1060,7 @@ export function TaskDetailDrawer({
                     id={ids.epic}
                     disabled={!perms.canEditTasks}
                     value={task.epicId || ''}
-                    onChange={(e) => void onUpdateTask(task.id, { epicId: e.target.value || undefined })}
+                    onChange={(e) => void onUpdateTask(task.id, { epicId: e.target.value || null })}
                     className="col-span-7 px-2 py-1 rounded-md border border-slate-200/80 dark:border-slate-800 bg-slate-100/80 dark:bg-slate-950"
                   >
                     <option value="">None</option>
@@ -1055,7 +1074,7 @@ export function TaskDetailDrawer({
                     id={ids.release}
                     disabled={!perms.canEditTasks}
                     value={task.fixVersionId || ''}
-                    onChange={(e) => void onUpdateTask(task.id, { fixVersionId: e.target.value || undefined })}
+                    onChange={(e) => void onUpdateTask(task.id, { fixVersionId: e.target.value || null })}
                     className="col-span-7 px-2 py-1 rounded-md border border-slate-200/80 dark:border-slate-800 bg-slate-100/80 dark:bg-slate-950"
                   >
                     <option value="">None</option>
@@ -1071,10 +1090,15 @@ export function TaskDetailDrawer({
                     min={0}
                     max={100}
                     disabled={!perms.canEditTasks}
-                    value={task.storyPoints}
-                    onChange={(e) =>
-                      void onUpdateTask(task.id, { storyPoints: Math.max(0, Math.min(100, parseInt(e.target.value, 10) || 0)) })
-                    }
+                    value={pointsDraft}
+                    onChange={(e) => setPointsDraft(e.target.value)}
+                    onBlur={() => {
+                      const next = Math.max(0, Math.min(100, parseInt(pointsDraft, 10) || 0));
+                      setPointsDraft(String(next));
+                      if (next !== task.storyPoints) {
+                        void onUpdateTask(task.id, { storyPoints: next });
+                      }
+                    }}
                     className="col-span-7 px-2 py-1 rounded-md border border-slate-200/80 dark:border-slate-800 bg-slate-100/80 dark:bg-slate-950 font-mono"
                   />
                 </div>

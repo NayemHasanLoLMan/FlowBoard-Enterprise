@@ -9,10 +9,16 @@ import { useLocale } from '../../utils/i18n';
 
 const SNOOZE_STORAGE_KEY = 'flowboard_snoozed_notifs_v1';
 const DENSITY_STORAGE_KEY = 'flowboard_density_v1';
+export const SNOOZE_CHANGED_EVENT = 'flowboard:snooze-changed';
 
-function readSnoozedMap(): Record<string, number> {
+export function getSnoozeStorageKey(userId: string): string {
+  return `${SNOOZE_STORAGE_KEY}_${userId}`;
+}
+
+export function readSnoozedMap(userId: string | null | undefined): Record<string, number> {
+  if (!userId) return {};
   try {
-    const raw = localStorage.getItem(SNOOZE_STORAGE_KEY);
+    const raw = localStorage.getItem(getSnoozeStorageKey(userId));
     return raw ? (JSON.parse(raw) as Record<string, number>) : {};
   } catch {
     return {};
@@ -52,11 +58,29 @@ export function Topbar({ onOpenMobileMenu, onOpenCommandPalette, onNewTask, onOp
   const [notifOpen, setNotifOpen] = useState(false);
   const [showPrefs, setShowPrefs] = useState(false);
   const [showSnoozed, setShowSnoozed] = useState(false);
-  const [snoozedUntil, setSnoozedUntil] = useState<Record<string, number>>(() => readSnoozedMap());
+  const currentUserId = currentUser?.id ?? null;
+  const [snoozeOwnerId, setSnoozeOwnerId] = useState<string | null>(currentUserId);
+  const [snoozedUntil, setSnoozedUntil] = useState<Record<string, number>>(() => readSnoozedMap(currentUserId));
+  if (snoozeOwnerId !== currentUserId) {
+    setSnoozeOwnerId(currentUserId);
+    setSnoozedUntil(readSnoozedMap(currentUserId));
+  }
   const [nowTs, setNowTs] = useState<number>(() => Date.now());
   const [density, setDensity] = useState<'comfortable' | 'compact'>(() => readDensity());
   const { t } = useLocale();
   const notifRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const futureExpiries = Object.values(snoozedUntil).filter((ts) => ts > nowTs);
+    if (futureExpiries.length === 0) return;
+    const earliest = Math.min(...futureExpiries);
+    const delay = Math.min(2_147_483_000, Math.max(1000, earliest - nowTs + 250));
+    const timer = setTimeout(() => {
+      setNowTs(Date.now());
+      window.dispatchEvent(new Event(SNOOZE_CHANGED_EVENT));
+    }, delay);
+    return () => clearTimeout(timer);
+  }, [snoozedUntil, nowTs]);
 
   useEffect(() => {
     document.documentElement.dataset.density = density;
@@ -103,7 +127,8 @@ export function Topbar({ onOpenMobileMenu, onOpenCommandPalette, onNewTask, onOp
     const next = { ...snoozedUntil, [id]: now + hours * 3_600_000 };
     setSnoozedUntil(next);
     try {
-      localStorage.setItem(SNOOZE_STORAGE_KEY, JSON.stringify(next));
+      localStorage.setItem(getSnoozeStorageKey(currentUser.id), JSON.stringify(next));
+      window.dispatchEvent(new Event(SNOOZE_CHANGED_EVENT));
     } catch {
       // ignore
     }
@@ -243,7 +268,7 @@ export function Topbar({ onOpenMobileMenu, onOpenCommandPalette, onNewTask, onOp
           <kbd className="fb-keycap hidden sm:inline-flex">{isMac ? '⌘K' : 'Ctrl K'}</kbd>
         </button>
 
-        {activeProject && onOpenCopilot && (
+        {activeProject && perms.canEditTasks && onOpenCopilot && (
           <button
             type="button"
             onClick={onOpenCopilot}

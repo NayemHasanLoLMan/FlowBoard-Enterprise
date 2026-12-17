@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 import { CheckCircle2, Download, FileCheck2, Layers, TrendingUp } from 'lucide-react';
 import { api } from '../../services/api';
-import type { Project, User } from '../../types';
+import type { Permissions, Project, User } from '../../types';
 import { formatDateShort } from '../../utils/dates';
 import { buildTraceabilityMatrix, computeCycleTimeAnalytics } from '../../utils/delivery';
 import { isDoneColumnId } from '../../utils/financials';
@@ -11,10 +11,11 @@ import { EmptyState, PageHeader, SegmentedControl } from '../common/UIPrimitives
 interface ProjectReportsTabProps {
   project: Project;
   users: User[];
+  perms?: Permissions;
   onOpenTask: (taskId: string) => void;
 }
 
-export function ProjectReportsTab({ project, users, onOpenTask }: ProjectReportsTabProps) {
+export function ProjectReportsTab({ project, users, perms, onOpenTask }: ProjectReportsTabProps) {
   const [report, setReport] = useState<'velocity' | 'sprint' | 'cfd' | 'traceability'>('velocity');
   const defaultSprintId = project.sprints.find((s) => s.status === 'active')?.id || project.sprints[0]?.id || '';
   const [sprintId, setSprintId] = useState<string>(defaultSprintId);
@@ -90,22 +91,26 @@ export function ProjectReportsTab({ project, users, onOpenTask }: ProjectReports
                 { value: 'traceability', label: 'Traceability' },
               ]}
             />
-            <a
-              href={api.getCompliancePackUrl(project.id, 'html')}
-              download={`${project.key}-compliance-pack.html`}
-              className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 text-xs font-semibold text-slate-700 dark:text-slate-200 transition-colors"
-            >
-              <FileCheck2 className="w-3.5 h-3.5 text-indigo-500" aria-hidden="true" />
-              Compliance HTML
-            </a>
-            <a
-              href={api.getCompliancePackUrl(project.id, 'json')}
-              download={`${project.key}-compliance-pack.json`}
-              className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 text-xs font-semibold text-slate-700 dark:text-slate-200 transition-colors"
-            >
-              <Download className="w-3.5 h-3.5 text-slate-500" aria-hidden="true" />
-              Audit JSON
-            </a>
+            {perms?.canViewAuditLog && (
+              <>
+                <a
+                  href={api.getCompliancePackUrl(project.id, 'html')}
+                  download={`${project.key}-compliance-pack.html`}
+                  className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 text-xs font-semibold text-slate-700 dark:text-slate-200 transition-colors"
+                >
+                  <FileCheck2 className="w-3.5 h-3.5 text-indigo-500" aria-hidden="true" />
+                  Compliance HTML
+                </a>
+                <a
+                  href={api.getCompliancePackUrl(project.id, 'json')}
+                  download={`${project.key}-compliance-pack.json`}
+                  className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 text-xs font-semibold text-slate-700 dark:text-slate-200 transition-colors"
+                >
+                  <Download className="w-3.5 h-3.5 text-slate-500" aria-hidden="true" />
+                  Audit JSON
+                </a>
+              </>
+            )}
           </div>
         }
       />

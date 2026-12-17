@@ -81,9 +81,11 @@ export function TeamPermissionsView({
   const [copiedReset, setCopiedReset] = useState(false);
 
   // TOTP 2FA state
-  const [totpSetup, setTotpSetup] = useState<{ secret: string; otpAuthUri: string; recoveryCodes: string[] } | null>(null);
+  const [totpSetup, setTotpSetup] = useState<{ secret: string; otpAuthUri: string; recoveryCodes: string[]; setupToken: string } | null>(null);
+  const [totpEnablePw, setTotpEnablePw] = useState('');
   const [totpConfirmCode, setTotpConfirmCode] = useState('');
   const [totpDisablePw, setTotpDisablePw] = useState('');
+  const [totpDisableCode, setTotpDisableCode] = useState('');
   const [totpBusy, setTotpBusy] = useState(false);
 
   // Personal API Tokens & MCP state
@@ -116,6 +118,7 @@ export function TeamPermissionsView({
     try {
       const res = await api.setup2fa();
       setTotpSetup(res);
+      setTotpEnablePw('');
       setTotpConfirmCode('');
     } catch (err) {
       onToast(err instanceof Error ? err.message : 'Failed to initialize 2FA', 'error');
@@ -130,12 +133,13 @@ export function TeamPermissionsView({
     setTotpBusy(true);
     try {
       const res = await api.enable2fa({
-        secret: totpSetup.secret,
+        currentPassword: totpEnablePw,
+        setupToken: totpSetup.setupToken,
         code: totpConfirmCode.trim(),
-        recoveryCodes: totpSetup.recoveryCodes,
       });
       onWorkspaceUpdated?.(res.workspace);
       setTotpSetup(null);
+      setTotpEnablePw('');
       setTotpConfirmCode('');
       onToast('Two-factor authentication enabled', 'success');
     } catch (err) {
@@ -147,12 +151,16 @@ export function TeamPermissionsView({
 
   const handleDisable2fa = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!totpDisablePw || totpBusy) return;
+    if (!totpDisablePw || !totpDisableCode.trim() || totpBusy) return;
     setTotpBusy(true);
     try {
-      const res = await api.disable2fa(totpDisablePw);
+      const res = await api.disable2fa({
+        currentPassword: totpDisablePw,
+        code: totpDisableCode.trim(),
+      });
       onWorkspaceUpdated?.(res.workspace);
       setTotpDisablePw('');
+      setTotpDisableCode('');
       onToast('Two-factor authentication disabled', 'info');
     } catch (err) {
       onToast(err instanceof Error ? err.message : 'Failed to disable 2FA', 'error');
@@ -304,8 +312,12 @@ export function TeamPermissionsView({
   const handleResetUserPassword = async (user: User) => {
     try {
       const res = await api.resetUserPassword(user.id);
-      setIssuedResetToken({ email: user.email, token: res.resetToken });
-      onToast(`Generated single-use reset token for ${user.name}`, 'success');
+      if (res.resetToken) {
+        setIssuedResetToken({ email: user.email, token: res.resetToken });
+        onToast(`Generated single-use reset token for ${user.name}`, 'success');
+      } else {
+        onToast(`Password reset instructions emailed to ${user.name}`, 'success');
+      }
     } catch (err) {
       onToast(err instanceof Error ? err.message : 'Failed to generate reset token', 'error');
     }
@@ -745,8 +757,17 @@ export function TeamPermissionsView({
               </div>
 
               <div className="space-y-1.5">
-                <div className="font-semibold text-slate-800 dark:text-slate-100">3. Enter the 6-digit code to activate</div>
-                <div className="flex gap-2">
+                <div className="font-semibold text-slate-800 dark:text-slate-100">3. Confirm password and enter the 6-digit code to activate</div>
+                <div className="flex flex-wrap gap-2">
+                  <input
+                    type="password"
+                    required
+                    value={totpEnablePw}
+                    onChange={(e) => setTotpEnablePw(e.target.value)}
+                    placeholder="Current password"
+                    autoComplete="current-password"
+                    className="flex-1 min-w-[160px] h-9 px-3 rounded-lg border border-slate-200 dark:border-white/10 bg-white dark:bg-slate-950 text-xs"
+                  />
                   <input
                     type="text"
                     required
@@ -755,7 +776,7 @@ export function TeamPermissionsView({
                     value={totpConfirmCode}
                     onChange={(e) => setTotpConfirmCode(e.target.value)}
                     placeholder="123456"
-                    className="flex-1 h-9 px-3 rounded-lg border border-slate-200 dark:border-white/10 bg-white dark:bg-slate-950 font-mono text-xs"
+                    className="w-32 h-9 px-3 rounded-lg border border-slate-200 dark:border-white/10 bg-white dark:bg-slate-950 font-mono text-xs"
                   />
                   <button type="submit" disabled={totpBusy} className="fb-btn-primary !h-9 !px-4 !text-xs">
                     Verify &amp; Enable
@@ -775,8 +796,19 @@ export function TeamPermissionsView({
                 required
                 value={totpDisablePw}
                 onChange={(e) => setTotpDisablePw(e.target.value)}
-                placeholder="Confirm password to disable 2FA"
-                className="flex-1 min-w-[200px] h-9 px-3 rounded-lg border border-slate-200 dark:border-white/10 bg-white dark:bg-slate-950 text-xs"
+                placeholder="Current password"
+                autoComplete="current-password"
+                className="flex-1 min-w-[160px] h-9 px-3 rounded-lg border border-slate-200 dark:border-white/10 bg-white dark:bg-slate-950 text-xs"
+              />
+              <input
+                type="text"
+                required
+                minLength={6}
+                maxLength={24}
+                value={totpDisableCode}
+                onChange={(e) => setTotpDisableCode(e.target.value)}
+                placeholder="6-digit or recovery code"
+                className="flex-1 min-w-[160px] h-9 px-3 rounded-lg border border-slate-200 dark:border-white/10 bg-white dark:bg-slate-950 font-mono text-xs"
               />
               <button
                 type="submit"

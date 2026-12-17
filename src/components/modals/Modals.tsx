@@ -36,7 +36,7 @@ interface NewTaskModalProps {
     tags: string[];
     recurrence?: { frequency: RecurrenceFrequency };
     subtasks?: Array<{ id: string; text: string; done: boolean }>;
-  }) => void;
+  }) => void | Promise<boolean | void>;
   onSaveTemplate?: (tpl: Omit<TaskTemplate, 'id'>) => Promise<void>;
 }
 
@@ -58,6 +58,7 @@ export function NewTaskModal({ project, users, defaultCol, onClose, onCreate, on
   const [templateSubtasks, setTemplateSubtasks] = useState<string[]>([]);
   const [saveAsTemplateName, setSaveAsTemplateName] = useState('');
   const [showMore, setShowMore] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
 
   const applyTemplate = (tplId: string) => {
@@ -88,8 +89,9 @@ export function NewTaskModal({ project, users, defaultCol, onClose, onCreate, on
     tags: useId(),
   };
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (submitting) return;
     if (!title.trim()) {
       setError('Task title is required.');
       return;
@@ -99,41 +101,46 @@ export function NewTaskModal({ project, users, defaultCol, onClose, onCreate, on
       return;
     }
     setError('');
-    const parsedTags = tagsText
-      .split(',')
-      .map((t) => t.trim())
-      .filter(Boolean);
-    const clampedPoints = Math.max(0, Math.min(100, Number(storyPoints) || 0));
-    if (saveAsTemplateName.trim() && onSaveTemplate) {
-      void onSaveTemplate({
-        name: saveAsTemplateName.trim(),
-        issueType,
-        priority,
-        storyPoints: clampedPoints,
+    setSubmitting(true);
+    try {
+      const parsedTags = tagsText
+        .split(',')
+        .map((t) => t.trim())
+        .filter(Boolean);
+      const clampedPoints = Math.max(0, Math.min(100, Number(storyPoints) || 0));
+      if (saveAsTemplateName.trim() && onSaveTemplate) {
+        await onSaveTemplate({
+          name: saveAsTemplateName.trim(),
+          issueType,
+          priority,
+          storyPoints: clampedPoints,
+          description: description.trim(),
+          tags: parsedTags,
+          subtasks: templateSubtasks,
+        });
+      }
+      await onCreate({
+        title: title.trim(),
         description: description.trim(),
+        columnId,
+        issueType,
+        epicId: epicId || undefined,
+        sprintId: sprintId || undefined,
+        priority,
+        assigneeId,
+        startDate,
+        dueDate,
+        storyPoints: clampedPoints,
         tags: parsedTags,
-        subtasks: templateSubtasks,
+        recurrence: recurrence ? { frequency: recurrence } : undefined,
+        subtasks:
+          templateSubtasks.length > 0
+            ? templateSubtasks.map((text, idx) => ({ id: `sub-tpl-${Date.now()}-${idx}`, text, done: false }))
+            : undefined,
       });
+    } finally {
+      setSubmitting(false);
     }
-    onCreate({
-      title: title.trim(),
-      description: description.trim(),
-      columnId,
-      issueType,
-      epicId: epicId || undefined,
-      sprintId: sprintId || undefined,
-      priority,
-      assigneeId,
-      startDate,
-      dueDate,
-      storyPoints: clampedPoints,
-      tags: parsedTags,
-      recurrence: recurrence ? { frequency: recurrence } : undefined,
-      subtasks:
-        templateSubtasks.length > 0
-          ? templateSubtasks.map((text, idx) => ({ id: `sub-tpl-${Date.now()}-${idx}`, text, done: false }))
-          : undefined,
-    });
   };
 
   return (
@@ -364,8 +371,8 @@ export function NewTaskModal({ project, users, defaultCol, onClose, onCreate, on
           <button type="button" onClick={onClose} className="fb-btn-glass">
             Cancel
           </button>
-          <button type="submit" className="fb-btn-primary">
-            Create Task
+          <button type="submit" disabled={submitting} className="fb-btn-primary disabled:opacity-50">
+            {submitting ? 'Creating…' : 'Create Task'}
           </button>
         </div>
       </form>
@@ -939,7 +946,11 @@ export function NewRuleModal({ users, onClose, onCreate }: NewRuleModalProps) {
           <select
             id={ids.act}
             value={actionType}
-            onChange={(e) => setActionType(e.target.value as AutomationActionType)}
+            onChange={(e) => {
+              const nextType = e.target.value as AutomationActionType;
+              setActionType(nextType);
+              setActionValue(nextType === 'set_project_health' ? 'at-risk' : nextType === 'set_priority' ? 'urgent' : '');
+            }}
             className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs"
           >
             <option value="complete_subtasks">Auto-complete all open subtasks</option>

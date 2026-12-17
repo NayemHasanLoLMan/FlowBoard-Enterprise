@@ -11,7 +11,7 @@ interface ProjectReleasesTabProps {
   project: Project;
   users: User[];
   perms: Permissions;
-  onCreateRelease: (payload: { name: string; description?: string; releaseDate: string }) => Promise<void>;
+  onCreateRelease: (payload: { name: string; description?: string; releaseDate: string }) => Promise<boolean | void>;
   onUpdateRelease: (
     releaseId: string,
     patch: { status?: ReleaseStatus; name?: string; releaseDate?: string; force?: boolean }
@@ -54,10 +54,12 @@ export function ProjectReleasesTab({
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!name.trim() || !releaseDate) return;
-    await onCreateRelease({ name: name.trim(), description: desc.trim(), releaseDate });
-    setName('');
-    setDesc('');
-    setShowCreate(false);
+    const ok = await onCreateRelease({ name: name.trim(), description: desc.trim(), releaseDate });
+    if (ok !== false) {
+      setName('');
+      setDesc('');
+      setShowCreate(false);
+    }
   };
 
   const copyReleaseNotes = async (rel: Release) => {

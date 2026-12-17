@@ -29,6 +29,11 @@ export interface AutomationOutcome {
 }
 
 const VALID_PRIORITIES = new Set<PriorityId>(['urgent', 'high', 'medium', 'low']);
+const VALID_HEALTH = new Set<Project['health']>(['on-track', 'at-risk', 'off-track']);
+
+function isEligibleProjectMember(u: User, projectId: string): boolean {
+  return u.status === 'active' && u.role !== 'viewer' && (u.role === 'admin' || (u.projectIds || []).includes(projectId));
+}
 
 function evaluateCondition(
   cond: AutomationCondition,
@@ -57,13 +62,25 @@ function evaluateCondition(
     case 'issue_type':
       actual = event.issue?.type ?? task?.issueType ?? '';
       break;
-    case 'has_tag':
-      actual = (task?.tags || []).join(',').toLowerCase();
-      break;
+    case 'has_tag': {
+      const target = (cond.value || '').trim().toLowerCase();
+      if (!target) return false;
+      const tags = (task?.tags || []).map((t) => t.toLowerCase());
+      if (cond.operator === 'eq') return tags.includes(target);
+      if (cond.operator === 'neq') return !tags.includes(target);
+      if (cond.operator === 'contains') return tags.some((t) => t.includes(target));
+      return false;
+    }
     case 'burn_rate_gt': {
+      const raw = (cond.value || '').trim();
+      if (!raw) return false;
+      const threshold = Number(raw);
+      if (!Number.isFinite(threshold)) return false;
       const fin = getProjectFinancials(project, users);
-      const threshold = Number(cond.value);
-      return Number.isFinite(threshold) ? fin.burnRate > threshold : false;
+      if (cond.operator === 'eq') return fin.burnRate === threshold;
+      if (cond.operator === 'neq') return fin.burnRate !== threshold;
+      if (cond.operator === 'gt') return fin.burnRate > threshold;
+      return false;
     }
   }
 
@@ -150,7 +167,8 @@ export function evaluateAutomations(
           break;
         }
         case 'assign_user': {
-          const targetUser = users.find((u) => u.id === action.value || u.role === action.value);
+          const eligible = users.filter((u) => isEligibleProjectMember(u, nextProject.id));
+          const targetUser = eligible.find((u) => u.id === action.value || u.role === action.value);
           if (targetUser && event.taskId) {
             nextProject = {
               ...nextProject,
@@ -174,7 +192,7 @@ export function evaluateAutomations(
         }
         case 'set_project_health': {
           const desired = (action.value || 'at-risk') as Project['health'];
-          if (nextProject.health !== desired && nextProject.health !== 'off-track') {
+          if (VALID_HEALTH.has(desired) && nextProject.health !== desired) {
             nextProject = { ...nextProject, health: desired };
             didAct = true;
             actionSummaries.push(`Marked project health as ${desired}`);
@@ -228,7 +246,8 @@ export function evaluateAutomations(
         }
         case 'create_followup_task': {
           const todoCol = nextProject.columns.find((c) => c.category === 'todo') ?? nextProject.columns[0];
-          const assignee = users.find((u) => u.role === 'admin' || u.role === 'pm') ?? users[0];
+          const eligible = users.filter((u) => isEligibleProjectMember(u, nextProject.id));
+          const assignee = eligible.find((u) => u.role === 'admin' || u.role === 'pm') ?? eligible[0];
           if (todoCol && assignee) {
             const newKey = `${nextProject.key}-${nextProject.nextSeq}`;
             const title =
@@ -301,7 +320,7 @@ export function evaluateAutomations(
           break;
         }
         case 'webhook': {
-          if (action.value && /^https?:\/\//i.test(action.value)) {
+          if (action.value && /^https:\/\//i.test(action.value)) {
             webhooks.push({
               url: action.value,
               payload: {
@@ -357,7 +376,8 @@ export function applyTaskMoveAutomations(
   project: Project,
   taskId: string,
   targetColId: string,
-  users: User[] = []
+  users: User[] = [],
+  actorId?: string
 ): AutomationOutcome {
   const movedProject: Project = {
     ...project,
@@ -365,7 +385,7 @@ export function applyTaskMoveAutomations(
   };
   return evaluateAutomations(
     movedProject,
-    { trigger: 'task_moved', taskId, targetColumnId: targetColId },
+    { trigger: 'task_moved', taskId, targetColumnId: targetColId, actorId },
     users
   );
 }
@@ -373,23 +393,26 @@ export function applyTaskMoveAutomations(
 export function applyIssueAutomations(
   project: Project,
   issue: Issue,
-  users: User[] = []
+  users: User[] = [],
+  actorId?: string
 ): AutomationOutcome {
-  return evaluateAutomations(project, { trigger: 'issue_created', issue }, users);
+  return evaluateAutomations(project, { trigger: 'issue_created', issue, actorId }, users);
 }
 
 export function applyBudgetAutomations(
   project: Project,
   users: User[],
-  trigger: 'expense_approved' | 'time_logged' = 'expense_approved'
+  trigger: 'expense_approved' | 'time_logged' = 'expense_approved',
+  actorId?: string
 ): AutomationOutcome {
-  return evaluateAutomations(project, { trigger }, users);
+  return evaluateAutomations(project, { trigger, actorId }, users);
 }
 
 export function applyPRMergeAutomations(
   project: Project,
   pr: PullRequest,
-  users: User[] = []
+  users: User[] = [],
+  actorId?: string
 ): AutomationOutcome {
-  return evaluateAutomations(project, { trigger: 'pr_merged', pr }, users);
+  return evaluateAutomations(project, { trigger: 'pr_merged', pr, actorId }, users);
 }

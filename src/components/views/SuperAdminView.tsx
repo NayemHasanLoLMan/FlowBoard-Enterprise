@@ -142,9 +142,13 @@ export function SuperAdminView({ currentUserId, onToast, onConfirm }: SuperAdmin
     try {
       const res = await api.superAdminResetUserPassword(user.id);
       setOverview(res.overview);
-      setIssuedReset({ email: user.email, token: res.resetToken });
-      setCopiedReset(false);
-      onToast(`Generated reset link for ${user.email}`, 'success');
+      if (res.resetToken) {
+        setIssuedReset({ email: user.email, token: res.resetToken });
+        setCopiedReset(false);
+        onToast(`Generated reset link for ${user.email}`, 'success');
+      } else {
+        onToast(`Password reset instructions emailed to ${user.email}`, 'success');
+      }
     } catch (err) {
       onToast(err instanceof Error ? err.message : 'Failed to issue password reset', 'error');
     } finally {

@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
   ArrowRight,
@@ -18,6 +18,7 @@ import type { Permissions, Project, ProjectTabId, User, WorkspaceNotification } 
 import { diffCalendarDays, formatCurrency, formatDateShort, formatRelativeTime, isOverdue, relDate } from '../../utils/dates';
 import { isDoneColumnId } from '../../utils/financials';
 import { isTaskActivelyBlocked } from '../../utils/scheduling';
+import { readSnoozedMap, SNOOZE_CHANGED_EVENT } from '../layout/Topbar';
 import { PageHeader } from '../common/UIPrimitives';
 
 interface TodayHomeViewProps {
@@ -29,6 +30,7 @@ interface TodayHomeViewProps {
   onNavigateProjectTab: (projectId: string, tab: ProjectTabId, entityId?: string) => void;
   onOpenCalendar: () => void;
   onRunReminders: () => Promise<void>;
+  onMarkNotificationRead?: (notifId: string) => void;
   onCreateTask?: () => void;
   onOpenTeam?: () => void;
   canCreateTask?: boolean;
@@ -44,12 +46,23 @@ export function TodayHomeView({
   onNavigateProjectTab,
   onOpenCalendar,
   onRunReminders,
+  onMarkNotificationRead,
   onCreateTask,
   onOpenTeam,
   canCreateTask,
   canManageUsers,
 }: TodayHomeViewProps) {
   const today = useMemo(() => relDate(0), []);
+  const [nowMs, setNowMs] = useState(() => Date.now());
+  useEffect(() => {
+    const bump = () => setNowMs(Date.now());
+    window.addEventListener(SNOOZE_CHANGED_EVENT, bump);
+    window.addEventListener('storage', bump);
+    return () => {
+      window.removeEventListener(SNOOZE_CHANGED_EVENT, bump);
+      window.removeEventListener('storage', bump);
+    };
+  }, []);
   const [checklistDismissed, setChecklistDismissed] = useState<boolean>(() => {
     try {
       return localStorage.getItem(`flowboard_onboarding_dismissed_${currentUser.id}`) === '1';
@@ -122,7 +135,9 @@ export function TodayHomeView({
         })
     );
 
-    const unread = notifications.filter((n) => !n.read).slice(0, 6);
+    const snoozed = readSnoozedMap(currentUser.id);
+    const allUnread = notifications.filter((n) => !n.read && (snoozed[n.id] || 0) <= nowMs);
+    const unread = allUnread.slice(0, 6);
     const totalWorkspaceOpenTasks = projects.reduce(
       (sum, p) => sum + p.tasks.filter((t) => !isDoneColumnId(p, t.columnId)).length,
       0
@@ -136,9 +151,10 @@ export function TodayHomeView({
       pendingReqs,
       activeSprints,
       unread,
+      unreadCount: allUnread.length,
       totalWorkspaceOpenTasks,
     };
-  }, [projects, currentUser.id, perms, notifications, today]);
+  }, [projects, currentUser.id, perms, notifications, today, nowMs]);
 
   const primaryProject = projects[0];
   const onboardingItems = useMemo(() => {
@@ -182,10 +198,12 @@ export function TodayHomeView({
         subtitle={`Focused priorities, active sprints, and upcoming meetings across ${projects.length} project(s)`}
         actions={
           <>
-            <button type="button" onClick={() => void onRunReminders()} className="fb-btn-glass">
-              <RefreshCw className="w-4 h-4 text-slate-400" strokeWidth={1.6} aria-hidden="true" />
-              Check reminders
-            </button>
+            {canManageUsers && (
+              <button type="button" onClick={() => void onRunReminders()} className="fb-btn-glass">
+                <RefreshCw className="w-4 h-4 text-slate-400" strokeWidth={1.6} aria-hidden="true" />
+                Check reminders
+              </button>
+            )}
             <button type="button" onClick={onOpenCalendar} className="fb-btn-primary">
               <Calendar className="w-4 h-4" strokeWidth={1.6} aria-hidden="true" />
               Workspace calendar
@@ -351,7 +369,7 @@ export function TodayHomeView({
         <div className="fb-glass fb-spotlight fb-card-interactive border border-slate-200/80 dark:border-white/10 rounded-2xl p-5">
           <div className="text-xs text-slate-500 dark:text-slate-400">Unread alerts</div>
           <div className="text-[30px] leading-none font-medium tabular-nums mt-2.5 text-slate-900 dark:text-slate-100">
-            {summary.unread.length}
+            {summary.unreadCount}
           </div>
           <div className="text-xs text-slate-400 mt-2">{summary.upcomingMeetings.length} upcoming meetings</div>
         </div>
@@ -585,7 +603,7 @@ export function TodayHomeView({
                 <Bell className="w-4 h-4 text-slate-400" strokeWidth={1.5} aria-hidden="true" />
                 Unread alerts
               </h3>
-              <span className="font-mono text-xs tabular-nums text-slate-400">{summary.unread.length}</span>
+              <span className="font-mono text-xs tabular-nums text-slate-400">{summary.unreadCount}</span>
             </div>
             {summary.unread.length === 0 ? (
               <div className="text-xs text-slate-400 py-3">No unread alerts</div>
@@ -596,6 +614,7 @@ export function TodayHomeView({
                     key={n.id}
                     type="button"
                     onClick={() => {
+                      if (!n.read) onMarkNotificationRead?.(n.id);
                       if (n.projectId && n.taskId) onOpenTask(n.projectId, n.taskId);
                       else if (n.projectId) onNavigateProjectTab(n.projectId, n.targetTab || 'overview', n.targetEntityId);
                     }}

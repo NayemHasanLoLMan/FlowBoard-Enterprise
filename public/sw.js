@@ -1,7 +1,7 @@
 // FlowBoard Enterprise Offline-Safe PWA Service Worker
 // Caches immutable static shell assets only; NEVER caches /api/* responses (strict tenant privacy).
-const CACHE_NAME = 'flowboard-shell-v1';
-const SHELL_URLS = ['/', '/manifest.webmanifest', '/theme-init.js'];
+const CACHE_NAME = 'flowboard-shell-v2';
+const SHELL_URLS = ['/', '/manifest.webmanifest', '/theme-init.js', '/icon.svg'];
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
@@ -34,8 +34,8 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Cache-first for hashed Vite static assets
-  if (url.pathname.startsWith('/assets/')) {
+  // Cache-first only for content-hashed Vite static assets (e.g. /assets/index-Ab12Cd34.js)
+  if (/^\/assets\/[^/]+-[A-Za-z0-9_-]{6,}\.[a-z0-9]+$/i.test(url.pathname)) {
     event.respondWith(
       caches.match(req).then(
         (cached) =>
@@ -55,7 +55,19 @@ self.addEventListener('fetch', (event) => {
   // Network-first with cached shell fallback for page navigation
   if (req.mode === 'navigate') {
     event.respondWith(
-      fetch(req).catch(() => caches.match('/'))
+      fetch(req)
+        .then((res) => {
+          if (res.ok && url.pathname === '/' && !url.search) {
+            const copy = res.clone();
+            caches.open(CACHE_NAME).then((cache) => cache.put('/', copy));
+          }
+          return res;
+        })
+        .catch(() =>
+          caches
+            .match('/')
+            .then((cached) => cached || new Response('Offline', { status: 503, headers: { 'Content-Type': 'text/plain' } }))
+        )
     );
   }
 });

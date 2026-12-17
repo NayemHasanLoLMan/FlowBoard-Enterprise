@@ -297,6 +297,8 @@ export interface TimeLog {
   note: string;
   billable: boolean;
   status: TimeLogStatus;
+  /** Snapshotted billing rate at log creation so future user rate edits don't alter history */
+  hourlyRate?: number;
 }
 
 export interface Comment {
@@ -690,6 +692,8 @@ export interface Project {
   nextSeq: number;
   nextIssueSeq: number;
   nextReqSeq: number;
+  nextCrSeq?: number;
+  nextIntakeSeq?: number;
   columns: BoardColumn[];
   savedViews: SavedBoardView[];
   epics: Epic[];

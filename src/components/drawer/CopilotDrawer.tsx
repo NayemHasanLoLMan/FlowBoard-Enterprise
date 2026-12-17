@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
   Check,
@@ -52,6 +52,21 @@ export function CopilotDrawer({
   const [applying, setApplying] = useState(false);
   const [result, setResult] = useState<CopilotResponse | null>(null);
   const [copied, setCopied] = useState(false);
+  const onCloseRef = useRef(onClose);
+  useEffect(() => {
+    onCloseRef.current = onClose;
+  }, [onClose]);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.stopPropagation();
+        onCloseRef.current();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
 
   const activeSprint = project.sprints.find((s) => s.status === 'active');
 
@@ -74,7 +89,15 @@ export function CopilotDrawer({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex justify-end bg-slate-950/50 backdrop-blur-[2px] fb-modal-backdrop" role="dialog" aria-modal="true" aria-label="AI Delivery Copilot">
+    <div
+      className="fixed inset-0 z-50 flex justify-end bg-slate-950/50 backdrop-blur-[2px] fb-modal-backdrop"
+      role="dialog"
+      aria-modal="true"
+      aria-label="AI Delivery Copilot"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+    >
       <div className="w-full max-w-xl bg-white dark:bg-slate-900 border-l border-slate-200 dark:border-slate-800 h-full flex flex-col shadow-2xl">
         {/* Header */}
         <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-3">
@@ -229,10 +252,14 @@ export function CopilotDrawer({
                     <button
                       type="button"
                       onClick={() => {
-                        void navigator.clipboard?.writeText(result.markdownBrief!);
-                        setCopied(true);
-                        setTimeout(() => setCopied(false), 1800);
-                        onToast('Executive brief copied as Markdown', 'success');
+                        navigator.clipboard
+                          ?.writeText(result.markdownBrief!)
+                          .then(() => {
+                            setCopied(true);
+                            setTimeout(() => setCopied(false), 1800);
+                            onToast('Executive brief copied as Markdown', 'success');
+                          })
+                          .catch(() => onToast('Clipboard copy failed', 'error'));
                       }}
                       className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 font-semibold"
                     >

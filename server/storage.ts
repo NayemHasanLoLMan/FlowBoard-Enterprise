@@ -15,26 +15,24 @@ const SAFE_INLINE_MIMES = new Set([
   'text/plain',
 ]);
 
-const BLOCKED_EXTENSIONS = new Set([
-  '.html',
-  '.htm',
-  '.xhtml',
-  '.svg',
-  '.xml',
-  '.js',
-  '.mjs',
-  '.cjs',
-  '.jsx',
-  '.ts',
-  '.php',
-  '.exe',
-  '.dll',
-  '.bat',
-  '.cmd',
-  '.sh',
-  '.ps1',
-  '.vbs',
-]);
+const ALLOWED_EXTENSIONS_BY_MIME: Record<string, Set<string>> = {
+  'application/pdf': new Set(['.pdf']),
+  'image/png': new Set(['.png']),
+  'image/jpeg': new Set(['.jpg', '.jpeg']),
+  'image/gif': new Set(['.gif']),
+  'image/webp': new Set(['.webp']),
+  'audio/wav': new Set(['.wav']),
+  'audio/ogg': new Set(['.ogg', '.oga']),
+  'audio/mpeg': new Set(['.mp3']),
+  'audio/webm': new Set(['.weba', '.webm']),
+  'video/webm': new Set(['.webm']),
+  'audio/mp4': new Set(['.m4a', '.mp4']),
+  'video/mp4': new Set(['.mp4', '.m4v']),
+  'application/vnd.openxmlformats-officedocument.wordprocessingml.document': new Set(['.docx']),
+  'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet': new Set(['.xlsx']),
+  'application/vnd.openxmlformats-officedocument.presentationml.presentation': new Set(['.pptx']),
+  'application/zip': new Set(['.zip']),
+};
 
 const TEXT_EXTENSIONS = new Set(['.txt', '.md', '.csv', '.json', '.log']);
 const OFFICE_ZIP_EXTENSIONS: Record<string, string> = {
@@ -68,10 +66,11 @@ export function validateUploadedBuffer(
     return { ok: false, error: 'Empty files are not allowed' };
   }
 
-  const ext = path.extname(filename || '').toLowerCase();
-  if (BLOCKED_EXTENSIONS.has(ext)) {
-    return { ok: false, error: 'Active web, script, and executable file extensions are blocked for security' };
+  const rawName = (filename || '').trim();
+  if (!rawName || /[.\s]+$/.test(filename || '')) {
+    return { ok: false, error: 'Invalid filename: trailing dots or whitespace are not allowed' };
   }
+  const ext = path.extname(rawName).toLowerCase();
 
   // Reject executable binaries (PE/MZ, ELF, Mach-O, shell shebang)
   if (
@@ -129,10 +128,18 @@ export function validateUploadedBuffer(
         error: 'Invalid media content. Only verified audio/video recordings (MP3, WAV, OGG, WebM, MP4) are accepted.',
       };
     }
+    const allowedExts = ALLOWED_EXTENSIONS_BY_MIME[detected];
+    if (!allowedExts || !allowedExts.has(ext)) {
+      return { ok: false, error: `File extension "${ext || '(none)'}" does not match detected media type ${detected}` };
+    }
     return { ok: true, detectedMime: detected };
   }
 
   if (detected) {
+    const allowedExts = ALLOWED_EXTENSIONS_BY_MIME[detected];
+    if (!allowedExts || !allowedExts.has(ext)) {
+      return { ok: false, error: `File extension "${ext || '(none)'}" is not permitted for detected file type ${detected}` };
+    }
     return { ok: true, detectedMime: detected };
   }
 
@@ -164,8 +171,8 @@ export function validateUploadedFile(
   try {
     const fd = fs.openSync(filePath, 'r');
     try {
-      const slice = Buffer.alloc(512);
-      const bytesRead = fs.readSync(fd, slice, 0, 512, 0);
+      const slice = Buffer.alloc(4096);
+      const bytesRead = fs.readSync(fd, slice, 0, 4096, 0);
       buf = slice.subarray(0, bytesRead);
     } finally {
       fs.closeSync(fd);
@@ -181,7 +188,7 @@ export function validateUploadedFile(
  * Untrusted HTML/SVG/XML/JS files are ALWAYS forced to `attachment` to prevent stored XSS.
  */
 export function buildSafeContentDisposition(filename: string, mimeType: string, forceDownload = false): string {
-  const cleaned = filename.replace(/[\r\n]/g, '').replace(/[\\/]/g, '_').trim() || 'download';
+  const cleaned = filename.replace(/[\r\n]/g, '').replace(/[\\/]/g, '_').trim().slice(0, 180) || 'download';
   const asciiFallback = cleaned.replace(/[^\x20-\x7E]/g, '_').replace(/["\\;]/g, '_');
   const encoded = encodeURIComponent(cleaned).replace(/['()*]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`);
 
@@ -255,6 +262,7 @@ export class LocalDiskStorage implements StorageProvider {
       res.status(404).json({ error: 'File not found in storage' });
       return;
     }
+    res.setHeader('Content-Security-Policy', "sandbox; default-src 'none'");
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Content-Disposition', buildSafeContentDisposition(filename, mimeType, forceDownload));
     res.type(mimeType || 'application/octet-stream');
@@ -296,6 +304,7 @@ export class VercelBlobStorage implements StorageProvider {
       res.status(404).json({ error: 'File not found in storage' });
       return;
     }
+    res.setHeader('Content-Security-Policy', "sandbox; default-src 'none'");
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Content-Disposition', buildSafeContentDisposition(filename, mimeType, forceDownload));
     res.type(mimeType || result.blob.contentType || 'application/octet-stream');

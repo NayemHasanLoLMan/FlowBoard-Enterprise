@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useId, useState } from 'react';
 import {
   CheckCircle2,
   Clock,
@@ -34,6 +34,14 @@ export function ClientPortalView({ token }: ClientPortalViewProps) {
   const [submitting, setSubmitting] = useState(false);
   const [submittedRef, setSubmittedRef] = useState<string | null>(null);
   const [submitError, setSubmitError] = useState<string | null>(null);
+  const ids = {
+    name: useId(),
+    email: useId(),
+    category: useId(),
+    urgency: useId(),
+    title: useId(),
+    details: useId(),
+  };
 
   useEffect(() => {
     let active = true;
@@ -79,21 +87,21 @@ export function ClientPortalView({ token }: ClientPortalViewProps) {
 
   if (loading) {
     return (
-      <div className="min-h-screen bg-slate-950 text-slate-200 flex items-center justify-center p-6">
-        <div className="text-sm text-slate-400">Loading stakeholder portal...</div>
+      <div className="min-h-screen bg-slate-50 dark:bg-slate-950 text-slate-700 dark:text-slate-200 flex items-center justify-center p-6">
+        <div className="text-sm text-slate-500 dark:text-slate-400">Loading stakeholder portal...</div>
       </div>
     );
   }
 
   if (error || !portalData) {
     return (
-      <div className="min-h-screen bg-slate-950 text-slate-100 flex items-center justify-center p-6">
-        <div className="max-w-md w-full bg-slate-900 border border-slate-800 rounded-2xl p-6 text-center space-y-3">
-          <ShieldCheck className="w-8 h-8 text-amber-400 mx-auto" />
+      <div className="min-h-screen bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 flex items-center justify-center p-6">
+        <div className="max-w-md w-full bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-6 text-center space-y-3">
+          <ShieldCheck className="w-8 h-8 text-amber-500 dark:text-amber-400 mx-auto" />
           <h1 className="text-base font-bold">Portal Link Unavailable</h1>
-          <p className="text-xs text-slate-400">{error || 'This link may have expired or been rotated by the project team.'}</p>
+          <p className="text-xs text-slate-500 dark:text-slate-400">{error || 'This link may have expired or been rotated by the project team.'}</p>
           <a
-            href="/"
+            href="/?auth=login"
             className="inline-flex items-center justify-center px-4 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold"
           >
             Go to FlowBoard Sign In
@@ -131,6 +139,11 @@ export function ClientPortalView({ token }: ClientPortalViewProps) {
               {healthMeta.label}
             </span>
             <span className="text-slate-400 hidden sm:inline">Updated {formatRelativeTime(portalData.updatedAt)}</span>
+            {portalData.portal.expiresAt && (
+              <span className="text-slate-400 hidden md:inline font-mono">
+                • Expires {formatDateShort(portalData.portal.expiresAt.slice(0, 10), true)}
+              </span>
+            )}
           </div>
         </div>
       </header>
@@ -310,8 +323,9 @@ export function ClientPortalView({ token }: ClientPortalViewProps) {
               <form onSubmit={(e) => void handleSubmitIntake(e)} className="space-y-3 text-xs">
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div>
-                    <label className="block font-semibold text-slate-500 mb-1">Your Name</label>
+                    <label htmlFor={ids.name} className="block font-semibold text-slate-500 mb-1">Your Name</label>
                     <input
+                      id={ids.name}
                       required
                       value={requesterName}
                       onChange={(e) => setRequesterName(e.target.value)}
@@ -320,8 +334,9 @@ export function ClientPortalView({ token }: ClientPortalViewProps) {
                     />
                   </div>
                   <div>
-                    <label className="block font-semibold text-slate-500 mb-1">Work Email</label>
+                    <label htmlFor={ids.email} className="block font-semibold text-slate-500 mb-1">Work Email</label>
                     <input
+                      id={ids.email}
                       required
                       type="email"
                       value={requesterEmail}
@@ -334,8 +349,9 @@ export function ClientPortalView({ token }: ClientPortalViewProps) {
 
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                   <div className="sm:col-span-1">
-                    <label className="block font-semibold text-slate-500 mb-1">Category</label>
+                    <label htmlFor={ids.category} className="block font-semibold text-slate-500 mb-1">Category</label>
                     <select
+                      id={ids.category}
                       value={category}
                       onChange={(e) => setCategory(e.target.value as IntakeCategory)}
                       className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800"
@@ -346,8 +362,9 @@ export function ClientPortalView({ token }: ClientPortalViewProps) {
                     </select>
                   </div>
                   <div className="sm:col-span-1">
-                    <label className="block font-semibold text-slate-500 mb-1">Urgency</label>
+                    <label htmlFor={ids.urgency} className="block font-semibold text-slate-500 mb-1">Urgency</label>
                     <select
+                      id={ids.urgency}
                       value={urgency}
                       onChange={(e) => setUrgency(e.target.value as 'low' | 'medium' | 'high')}
                       className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800"
@@ -358,8 +375,9 @@ export function ClientPortalView({ token }: ClientPortalViewProps) {
                     </select>
                   </div>
                   <div className="sm:col-span-1">
-                    <label className="block font-semibold text-slate-500 mb-1">Summary</label>
+                    <label htmlFor={ids.title} className="block font-semibold text-slate-500 mb-1">Summary</label>
                     <input
+                      id={ids.title}
                       required
                       value={title}
                       onChange={(e) => setTitle(e.target.value)}
@@ -370,8 +388,9 @@ export function ClientPortalView({ token }: ClientPortalViewProps) {
                 </div>
 
                 <div>
-                  <label className="block font-semibold text-slate-500 mb-1">Details</label>
+                  <label htmlFor={ids.details} className="block font-semibold text-slate-500 mb-1">Details</label>
                   <textarea
+                    id={ids.details}
                     required
                     rows={3}
                     value={description}

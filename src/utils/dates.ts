@@ -89,13 +89,6 @@ export function formatTimer(totalSeconds: number): string {
   return [h, m, s].map((v) => String(v).padStart(2, '0')).join(':');
 }
 
-export function formatDurationMMSS(totalSeconds: number): string {
-  const safe = Number.isFinite(totalSeconds) ? Math.max(0, Math.floor(totalSeconds)) : 0;
-  const m = Math.floor(safe / 60);
-  const s = safe % 60;
-  return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
-}
-
 export function isOverdue(dueDate?: string, isDone = false): boolean {
   if (!dueDate || isDone) return false;
   const parsed = parseLocalDate(dueDate);

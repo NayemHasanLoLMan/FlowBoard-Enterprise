@@ -1,10 +1,12 @@
 import { getPermissions } from '../src/constants/rbac.js';
 import type { Permissions, PriorityId, Project, Task, TaskIssueType, User } from '../src/types/index.js';
-import { relDate } from '../src/utils/dates.js';
-import { evaluateReleaseReadiness } from '../src/utils/delivery.js';
+import type { AutomationOutcome } from '../src/utils/automations.js';
+import { diffCalendarDays, parseLocalDate, relDate } from '../src/utils/dates.js';
+import { evaluateReleaseReadiness, evaluateTaskTransition } from '../src/utils/delivery.js';
 import { getProjectFinancials, isDoneColumnId } from '../src/utils/financials.js';
-import { userCanAccessProject } from './auth.js';
-import type { FlowBoardStore } from './store.js';
+import { redactRepoForProject, userCanAccessProject } from './auth.js';
+import { type FlowBoardStore, OptimisticLockError } from './store.js';
+import { applyTaskTransitionInProject, saveProjectWithRetry } from './transitions.js';
 
 interface McpJsonRpcRequest {
   jsonrpc?: string;
@@ -145,17 +147,23 @@ function toolText(id: McpJsonRpcRequest['id'], payload: unknown, isError = false
 
 async function resolveProject(db: FlowBoardStore, user: User, projectIdOrKey: string): Promise<Project | null> {
   const orgId = user.orgId || db.orgId;
+  const raw = projectIdOrKey.trim();
+  const byId = await db.getProjectById(raw, orgId);
+  if (byId) {
+    return userCanAccessProject(user, byId.id, orgId) ? byId : null;
+  }
   const projects = await db.getProjects(orgId);
-  const needle = projectIdOrKey.trim().toLowerCase();
+  const needle = raw.toLowerCase();
   const found = projects.find((p) => p.id.toLowerCase() === needle || p.key.toLowerCase() === needle);
-  if (!found || !userCanAccessProject(user, found.id)) return null;
+  if (!found || !userCanAccessProject(user, found.id, orgId)) return null;
   return found;
 }
 
 export async function handleMcpRequest(
   body: McpJsonRpcRequest,
   user: User,
-  db: FlowBoardStore
+  db: FlowBoardStore,
+  onMutated?: (info: { project: Project; event: string; outcome?: AutomationOutcome }) => Promise<void> | void
 ): Promise<{ status: number; payload?: Record<string, unknown> }> {
   const method = body?.method;
   const id = body?.id;
@@ -244,9 +252,9 @@ export async function handleMcpRequest(
       activeSprint: activeSprint ? { name: activeSprint.name, goal: activeSprint.goal, endDate: activeSprint.endDate } : null,
       requirements: {
         total: (project.requirements || []).length,
-        approved: (project.requirements || []).filter((r) => r.status === 'approved' || r.status === 'done').length,
+        approved: (project.requirements || []).filter((r) => r.status === 'approved' || r.status === 'in_sprint' || r.status === 'done').length,
       },
-      openRisks: project.issues.filter((i) => i.status !== 'Resolved').length,
+      openRisks: project.issues.filter((i) => i.status !== 'Resolved' && i.status !== 'Mitigated').length,
     };
     if (perms.canViewBudget) {
       summary.financials = getProjectFinancials(project, users);
@@ -288,82 +296,182 @@ export async function handleMcpRequest(
   if (toolName === 'create_task') {
     const title = String(args.title || '').trim().slice(0, 200);
     if (!title) return { status: 200, payload: toolText(id, 'Task title is required', true) };
-    const todoCol = project.columns.find((c) => c.category === 'todo') ?? project.columns[0];
-    const activeSprint = project.sprints.find((s) => s.status === 'active');
-    const key = `${project.key}-${project.nextSeq}`;
+    if (typeof args.dueDate === 'string' && args.dueDate && !parseLocalDate(args.dueDate)) {
+      return { status: 200, payload: toolText(id, 'dueDate must be a valid YYYY-MM-DD calendar date', true) };
+    }
     const today = relDate(0);
-    const dueDate = typeof args.dueDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(args.dueDate) ? args.dueDate : relDate(7);
+    const dueDate = typeof args.dueDate === 'string' && parseLocalDate(args.dueDate) ? args.dueDate : relDate(7);
+    if (diffCalendarDays(today, dueDate) < 0) {
+      return { status: 200, payload: toolText(id, 'dueDate cannot be earlier than today', true) };
+    }
     const priority = (['urgent', 'high', 'medium', 'low'].includes(String(args.priority)) ? args.priority : 'medium') as PriorityId;
     const issueType = (['task', 'story', 'bug', 'epic'].includes(String(args.issueType)) ? args.issueType : 'task') as TaskIssueType;
-    const pts = typeof args.storyPoints === 'number' && args.storyPoints >= 0 && args.storyPoints <= 100 ? Math.round(args.storyPoints) : 3;
+    const pts = typeof args.storyPoints === 'number' && Number.isFinite(args.storyPoints) && args.storyPoints >= 0 && args.storyPoints <= 100 ? Math.round(args.storyPoints) : 3;
     const tags = Array.isArray(args.tags) ? args.tags.filter((x): x is string => typeof x === 'string').slice(0, 8) : [];
-    const nowIso = new Date().toISOString();
-    const newTask: Task = {
-      id: `t-mcp-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
-      key,
-      columnId: todoCol.id,
-      position: 0,
-      issueType,
-      sprintId: activeSprint?.id,
-      title,
-      description: typeof args.description === 'string' ? args.description.slice(0, 10_000) : '',
-      priority,
-      assigneeId: user.id,
-      reporterId: user.id,
-      startDate: today,
-      dueDate,
-      storyPoints: pts,
-      tags,
-      blockedBy: [],
-      linkedIssues: [],
-      watchers: [user.id],
-      customFields: {},
-      subtasks: [],
-      timeLogs: [],
-      comments: [],
-      attachments: [],
-      activity: [{ id: `act-${Date.now()}`, userId: user.id, text: `Created ${key} via MCP`, createdAt: nowIso }],
-    };
-    await db.saveProject({ ...project, nextSeq: project.nextSeq + 1, tasks: [newTask, ...project.tasks] }, undefined, orgId);
-    await db.appendAudit(
-      { userId: user.id, action: 'created task (MCP)', target: `${key}: ${title}`, project: project.name, projectId: project.id, category: 'task' },
-      orgId
-    );
-    return { status: 200, payload: toolText(id, { id: newTask.id, key: newTask.key, title: newTask.title, status: todoCol.name }) };
+
+    let validationError: string | null = null;
+    try {
+      const result = await saveProjectWithRetry(db, orgId, project.id, (latest) => {
+        const todoCol = latest.columns.find((c) => c.category === 'todo') ?? latest.columns[0];
+        if (!todoCol) {
+          validationError = 'Project has no board columns';
+          return null;
+        }
+        if (todoCol.wipLimit > 0 && todoCol.wipStrict) {
+          const count = latest.tasks.filter((t) => t.columnId === todoCol.id).length;
+          if (count >= todoCol.wipLimit) {
+            validationError = `Strict WIP limit (${todoCol.wipLimit}) reached in "${todoCol.name}"`;
+            return null;
+          }
+        }
+        const activeSprint = latest.sprints.find((s) => s.status === 'active');
+        const key = `${latest.key}-${latest.nextSeq}`;
+        const nowIso = new Date().toISOString();
+        const newTask: Task = {
+          id: `t-mcp-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+          key,
+          columnId: todoCol.id,
+          position: 0,
+          issueType,
+          sprintId: activeSprint?.id,
+          title,
+          description: typeof args.description === 'string' ? args.description.slice(0, 10_000) : '',
+          priority,
+          assigneeId: user.id,
+          reporterId: user.id,
+          startDate: today,
+          dueDate,
+          completedAt: isDoneColumnId(latest, todoCol.id) ? today : undefined,
+          statusChangedAt: nowIso,
+          statusDurationsMs: {},
+          storyPoints: pts,
+          tags,
+          blockedBy: [],
+          linkedIssues: [],
+          watchers: [user.id],
+          customFields: {},
+          subtasks: [],
+          timeLogs: [],
+          comments: [],
+          attachments: [],
+          activity: [{ id: `act-${Date.now()}`, userId: user.id, text: `Created ${key} via MCP`, createdAt: nowIso }],
+        };
+        const gate = evaluateTaskTransition(latest, { ...newTask, columnId: '' }, todoCol, user.role, false);
+        if (!gate.allowed) {
+          validationError = gate.violations[0] || 'Workflow guardrail blocked task creation';
+          return null;
+        }
+        return {
+          next: { ...latest, nextSeq: latest.nextSeq + 1, tasks: [newTask, ...latest.tasks] },
+          meta: { newTask, statusName: todoCol.name },
+        };
+      });
+      if (validationError) return { status: 200, payload: toolText(id, validationError, true) };
+      if (!result) return { status: 200, payload: toolText(id, 'Project not found', true) };
+      await db.appendAudit(
+        { userId: user.id, action: 'created task (MCP)', target: `${result.meta.newTask.key}: ${title}`, project: project.name, projectId: project.id, category: 'task' },
+        orgId
+      );
+      await onMutated?.({ project: result.saved, event: 'task_created' });
+      return {
+        status: 200,
+        payload: toolText(id, {
+          id: result.meta.newTask.id,
+          key: result.meta.newTask.key,
+          title: result.meta.newTask.title,
+          status: result.meta.statusName,
+        }),
+      };
+    } catch (err) {
+      if (err instanceof OptimisticLockError) {
+        return { status: 200, payload: toolText(id, 'Concurrent modification conflict; please retry.', true) };
+      }
+      throw err;
+    }
   }
 
   if (toolName === 'update_task') {
     const ref = String(args.taskKeyOrId || '').trim().toLowerCase();
-    const target = project.tasks.find((t) => t.id.toLowerCase() === ref || t.key.toLowerCase() === ref);
-    if (!target) return { status: 200, payload: toolText(id, `Task not found: ${ref}`, true) };
-    let nextColId = target.columnId;
-    if (typeof args.status === 'string' && args.status.trim()) {
-      const sNorm = args.status.trim().toLowerCase();
-      const matchedCol = project.columns.find((c) => c.name.toLowerCase() === sNorm || c.category === sNorm);
-      if (matchedCol) nextColId = matchedCol.id;
+    if (!ref) return { status: 200, payload: toolText(id, 'taskKeyOrId is required', true) };
+    if (typeof args.dueDate === 'string' && args.dueDate && !parseLocalDate(args.dueDate)) {
+      return { status: 200, payload: toolText(id, 'dueDate must be a valid YYYY-MM-DD calendar date', true) };
     }
-    const updatedTask: Task = {
-      ...target,
-      title: typeof args.title === 'string' && args.title.trim() ? args.title.trim().slice(0, 200) : target.title,
-      priority: (['urgent', 'high', 'medium', 'low'].includes(String(args.priority)) ? args.priority : target.priority) as PriorityId,
-      columnId: nextColId,
-      completedAt: isDoneColumnId(project, nextColId) ? (target.completedAt || relDate(0)) : undefined,
-      storyPoints:
-        typeof args.storyPoints === 'number' && args.storyPoints >= 0 && args.storyPoints <= 100
-          ? Math.round(args.storyPoints)
-          : target.storyPoints,
-      dueDate: typeof args.dueDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(args.dueDate) ? args.dueDate : target.dueDate,
-    };
-    await db.saveProject(
-      { ...project, tasks: project.tasks.map((t) => (t.id === target.id ? updatedTask : t)) },
-      undefined,
-      orgId
-    );
-    await db.appendAudit(
-      { userId: user.id, action: 'updated task (MCP)', target: `${target.key}: ${updatedTask.title}`, project: project.name, projectId: project.id, category: 'task' },
-      orgId
-    );
-    return { status: 200, payload: toolText(id, { key: updatedTask.key, title: updatedTask.title, priority: updatedTask.priority }) };
+    const users = await db.getUsers(orgId);
+    let validationError: string | null = null;
+    try {
+      const result = await saveProjectWithRetry(db, orgId, project.id, (latest) => {
+        const target = latest.tasks.find((t) => t.id.toLowerCase() === ref || t.key.toLowerCase() === ref);
+        if (!target) {
+          validationError = `Task not found: ${ref}`;
+          return null;
+        }
+        let nextColId = target.columnId;
+        if (typeof args.status === 'string' && args.status.trim()) {
+          const sNorm = args.status.trim().toLowerCase();
+          const matchedCol = latest.columns.find((c) => c.id.toLowerCase() === sNorm || c.name.toLowerCase() === sNorm || c.category === sNorm);
+          if (!matchedCol) {
+            validationError = `Unknown status column: "${args.status}"`;
+            return null;
+          }
+          nextColId = matchedCol.id;
+        }
+        const nextDue = typeof args.dueDate === 'string' && parseLocalDate(args.dueDate) ? args.dueDate : target.dueDate;
+        if (target.startDate && nextDue && diffCalendarDays(target.startDate, nextDue) < 0) {
+          validationError = 'dueDate cannot be earlier than startDate';
+          return null;
+        }
+        const candidate: Task = {
+          ...target,
+          title: typeof args.title === 'string' && args.title.trim() ? args.title.trim().slice(0, 200) : target.title,
+          priority: (['urgent', 'high', 'medium', 'low'].includes(String(args.priority)) ? args.priority : target.priority) as PriorityId,
+          storyPoints:
+            typeof args.storyPoints === 'number' && Number.isFinite(args.storyPoints) && args.storyPoints >= 0 && args.storyPoints <= 100
+              ? Math.round(args.storyPoints)
+              : target.storyPoints,
+          dueDate: nextDue,
+        };
+        const transitioned = applyTaskTransitionInProject({
+          project: latest,
+          prevTask: target,
+          candidateTask: candidate,
+          targetColId: nextColId,
+          actorId: user.id,
+          actorRole: user.role,
+          users,
+          overrideGuardrails: false,
+          recordActivity: true,
+        });
+        if (!transitioned.ok) {
+          validationError = transitioned.error;
+          return null;
+        }
+        return {
+          next: transitioned.project,
+          meta: { updatedTask: transitioned.task, statusName: transitioned.targetCol.name, outcome: transitioned.outcome },
+        };
+      });
+      if (validationError) return { status: 200, payload: toolText(id, validationError, true) };
+      if (!result) return { status: 200, payload: toolText(id, 'Project not found', true) };
+      await db.appendAudit(
+        { userId: user.id, action: 'updated task (MCP)', target: `${result.meta.updatedTask.key}: ${result.meta.updatedTask.title}`, project: project.name, projectId: project.id, category: 'task' },
+        orgId
+      );
+      await onMutated?.({ project: result.saved, event: 'task_updated', outcome: result.meta.outcome });
+      return {
+        status: 200,
+        payload: toolText(id, {
+          key: result.meta.updatedTask.key,
+          title: result.meta.updatedTask.title,
+          priority: result.meta.updatedTask.priority,
+          status: result.meta.statusName,
+        }),
+      };
+    } catch (err) {
+      if (err instanceof OptimisticLockError) {
+        return { status: 200, payload: toolText(id, 'Concurrent modification conflict; please retry.', true) };
+      }
+      throw err;
+    }
   }
 
   if (toolName === 'list_requirements') {
@@ -410,7 +518,7 @@ export async function handleMcpRequest(
         currency: project.currency || 'USD',
         totalBudget: project.totalBudget,
         ...fin,
-        pendingExpenses: project.expenses.filter((e) => e.status === 'Pending').length,
+        pendingExpenseCount: project.expenses.filter((e) => e.status === 'Pending').length,
       }),
     };
   }
@@ -421,11 +529,12 @@ export async function handleMcpRequest(
     const targetReleases = relArg
       ? releases.filter((r) => r.id.toLowerCase() === relArg || r.name.toLowerCase() === relArg)
       : releases;
+    const scopedProject = perms.canViewRepo ? project : redactRepoForProject(project);
     const reports = targetReleases.map((r) => ({
       name: r.name,
       status: r.status,
       releaseDate: r.releaseDate,
-      ...evaluateReleaseReadiness(project, r.id),
+      ...evaluateReleaseReadiness(scopedProject, r.id),
     }));
     return { status: 200, payload: toolText(id, reports) };
   }

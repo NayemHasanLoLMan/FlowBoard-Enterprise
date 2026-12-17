@@ -161,6 +161,8 @@ export function Sidebar({
     setActiveProjectId,
     projectTab,
     setProjectTab,
+    setActiveTaskId,
+    setFocusedEntityId,
     addToast,
     toggleTheme,
     logout,
@@ -395,6 +397,8 @@ export function Sidebar({
                     setActiveProjectId(p.id);
                     setNavMode('project');
                     setProjectTab('overview');
+                    setActiveTaskId(null);
+                    setFocusedEntityId(null);
                     setMobileOpen(false);
                   }}
                   className={`w-full h-8.5 flex items-center gap-2.5 px-2.5 rounded-lg text-[13px] transition-colors ${
@@ -476,6 +480,8 @@ export function Sidebar({
                               }
                               setNavMode('project');
                               setProjectTab(item.id);
+                              setActiveTaskId(null);
+                              setFocusedEntityId(null);
                               setMobileOpen(false);
                             }}
                           />
@@ -600,9 +606,7 @@ export function Sidebar({
             >
               {locale === 'en' ? 'বাং' : 'EN'}
             </button>
-            {data.allowDemoLogin &&
-              perms.canResetWorkspace &&
-              (currentUser.isSuperAdmin || !currentUser.orgId || currentUser.orgId === 'org_default') && (
+            {data.allowDemoLogin && perms.canResetWorkspace && currentUser.isSuperAdmin && (
               <button
                 type="button"
                 onClick={resetDemoData}

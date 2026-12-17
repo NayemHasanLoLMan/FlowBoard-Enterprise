@@ -17,7 +17,7 @@ export interface ParsedCsvTask {
 interface ImportCsvModalProps {
   project: Project;
   onClose: () => void;
-  onImport: (tasks: ParsedCsvTask[]) => Promise<void>;
+  onImport: (tasks: ParsedCsvTask[]) => Promise<boolean | void>;
 }
 
 function parseCsvRows(raw: string): string[][] {
@@ -242,8 +242,8 @@ export function ImportCsvModal({ project, onClose, onImport }: ImportCsvModalPro
     if (parsed.length === 0 || importing) return;
     setImporting(true);
     try {
-      await onImport(parsed);
-      onClose();
+      const ok = await onImport(parsed);
+      if (ok !== false) onClose();
     } finally {
       setImporting(false);
     }

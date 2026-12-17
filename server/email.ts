@@ -35,6 +35,7 @@ export function createEmailTransport(): EmailTransport {
               subject: message.subject,
               text: message.text,
             }),
+            signal: AbortSignal.timeout(5000),
           });
           return { delivered: res.ok, provider: 'resend' };
         } catch {
@@ -47,10 +48,11 @@ export function createEmailTransport(): EmailTransport {
   return {
     providerName: 'console',
     async send(message: EmailMessage) {
-      if (process.env.NODE_ENV !== 'test') {
-        console.log(`[Email:${message.to}] ${message.subject} — ${message.text.slice(0, 120)}`);
+      // Never log email bodies or recipient tokens to stdout/log aggregators
+      if (process.env.NODE_ENV !== 'test' && process.env.NODE_ENV !== 'production') {
+        console.warn(`[Email] suppressed console transport: ${message.subject}`);
       }
-      return { delivered: true, provider: 'console' };
+      return { delivered: false, provider: 'console' };
     },
   };
 }

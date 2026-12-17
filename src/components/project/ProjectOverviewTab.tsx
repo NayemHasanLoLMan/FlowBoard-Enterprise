@@ -72,13 +72,15 @@ interface ProjectOverviewTabProps {
   }) => Promise<void>;
   onUpdateDeliverable?: (delId: string, patch: { status?: DeliverableStatus; evidence?: string }) => Promise<void>;
   onDeleteDeliverable?: (delId: string) => void;
-  onUpdatePortal?: (patch: Partial<Omit<ClientPortalConfig, 'token'>> & { rotateToken?: boolean }) => Promise<void>;
+  onUpdatePortal?: (
+    patch: Partial<Omit<ClientPortalConfig, 'token' | 'expiresAt'>> & { expiresAt?: string | null; rotateToken?: boolean }
+  ) => Promise<void>;
   onTriageIntake?: (intakeId: string, decision: 'accept' | 'decline') => Promise<void>;
   onCreateObjective?: (payload: {
     title: string;
     quarter: string;
     keyResults: Array<{ title: string; current: number; target: number; unit: string }>;
-  }) => Promise<void>;
+  }) => Promise<boolean | void>;
   onUpdateObjective?: (objId: string, patch: Partial<Pick<Objective, 'status' | 'keyResults'>>) => Promise<void>;
   onDeleteObjective?: (objId: string) => void;
   onNavigateTab?: (tab: ProjectTabId, entityId?: string) => void;
@@ -1146,14 +1148,16 @@ export function ProjectOverviewTab({
             onSubmit={async (e) => {
               e.preventDefault();
               if (!okrTitle.trim() || !okrKrTitle.trim()) return;
-              await onCreateObjective({
+              const ok = await onCreateObjective({
                 title: okrTitle.trim(),
                 quarter: okrQuarter.trim() || 'Q4 2026',
                 keyResults: [{ title: okrKrTitle.trim(), current: 0, target: Math.max(1, okrKrTarget), unit: okrKrUnit.trim() || '%' }],
               });
-              setOkrTitle('');
-              setOkrKrTitle('');
-              setShowOkrForm(false);
+              if (ok !== false) {
+                setOkrTitle('');
+                setOkrKrTitle('');
+                setShowOkrForm(false);
+              }
             }}
             className="grid grid-cols-1 sm:grid-cols-12 gap-2 p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200/80 dark:border-slate-800"
           >
@@ -1313,9 +1317,13 @@ export function ProjectOverviewTab({
                       <button
                         type="button"
                         onClick={() => {
-                          void navigator.clipboard?.writeText(portalUrl);
-                          setPortalCopied(true);
-                          setTimeout(() => setPortalCopied(false), 1800);
+                          navigator.clipboard
+                            ?.writeText(portalUrl)
+                            .then(() => {
+                              setPortalCopied(true);
+                              setTimeout(() => setPortalCopied(false), 1800);
+                            })
+                            .catch(() => undefined);
                         }}
                         className="px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 font-semibold inline-flex items-center gap-1"
                       >
@@ -1362,6 +1370,61 @@ export function ProjectOverviewTab({
                           {label}
                         </label>
                       ))}
+                    </div>
+
+                    <div key={`${project.id}-${project.revision ?? 0}`} className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-2 border-t border-slate-100 dark:border-slate-800">
+                      <input
+                        aria-label="Portal brand title"
+                        defaultValue={project.portal.brandTitle || ''}
+                        placeholder="Custom portal title"
+                        maxLength={100}
+                        onBlur={(e) => {
+                          const val = e.target.value.trim();
+                          if (val !== (project.portal?.brandTitle || '')) {
+                            void onUpdatePortal({ brandTitle: val });
+                          }
+                        }}
+                        className="px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-xs"
+                      />
+                      <div className="flex items-center gap-2">
+                        <label className="inline-flex items-center gap-1.5 text-slate-500 shrink-0">
+                          <span>Accent</span>
+                          <input
+                            type="color"
+                            aria-label="Portal accent color"
+                            defaultValue={project.portal.accentColor || '#4f46e5'}
+                            onBlur={(e) => {
+                              if (e.target.value !== (project.portal?.accentColor || '#4f46e5')) {
+                                void onUpdatePortal({ accentColor: e.target.value });
+                              }
+                            }}
+                            className="w-7 h-7 rounded border border-slate-200 dark:border-slate-700 bg-transparent cursor-pointer"
+                          />
+                        </label>
+                        <input
+                          type="date"
+                          aria-label="Portal expiry date"
+                          defaultValue={project.portal.expiresAt ? project.portal.expiresAt.slice(0, 10) : ''}
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            void onUpdatePortal({ expiresAt: val ? `${val}T23:59:59.000Z` : null });
+                          }}
+                          className="flex-1 min-w-0 px-2 py-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-xs"
+                        />
+                      </div>
+                      <input
+                        aria-label="Portal welcome message"
+                        defaultValue={project.portal.welcomeMessage || ''}
+                        placeholder="Short welcome message for stakeholders..."
+                        maxLength={600}
+                        onBlur={(e) => {
+                          const val = e.target.value.trim();
+                          if (val !== (project.portal?.welcomeMessage || '')) {
+                            void onUpdatePortal({ welcomeMessage: val });
+                          }
+                        }}
+                        className="sm:col-span-2 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-xs"
+                      />
                     </div>
                   </div>
                 );

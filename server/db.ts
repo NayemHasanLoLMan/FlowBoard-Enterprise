@@ -6,92 +6,56 @@ import { DEFAULT_NOTIFICATION_PREFS, SCHEMA_VERSION } from '../src/constants/rba
 import { getInitialData } from '../src/data/seed.js';
 import type {
   AuditEntry,
-  NotificationPreferences,
   PersonalApiToken,
   Project,
-  ProjectTabId,
   RoleId,
   SuperAdminOverview,
   ThemeMode,
   User,
   WorkspaceNotification,
 } from '../src/types/index.js';
-import { generateSessionToken, hashPassword, hashSessionToken, SESSION_TTL_MS } from './auth.js';
+import {
+  decryptSecret,
+  encryptSecret,
+  generateSessionToken,
+  hashPassword,
+  hashSessionToken,
+  safeEqual,
+  SESSION_TTL_MS,
+} from './auth.js';
 import {
   type AdminBootstrapConfig,
+  assembleSuperAdminOverview,
   buildCleanProductionSeed,
   buildStarterProject,
+  DDL_VERSION,
   DEFAULT_SEED_PASSWORD,
+  extractPortalColumns,
   type FlowBoardStore,
+  isExpiredIso,
+  mapAuditRow,
+  mapFileRow,
+  mapNotificationRow,
+  mapProjectRow,
+  mapUserRow,
   OptimisticLockError,
   type SeedMode,
+  type SharedAuditRow,
+  type SharedFileRow,
+  type SharedNotificationRow,
+  type SharedProjectRow,
+  type SharedUserRow,
   type StoredFileRecord,
   type StoredSession,
+  SUPER_ADMIN_USER_COLS,
+  type TotpChallengeRecord,
 } from './store.js';
 
 export { DEFAULT_SEED_PASSWORD, OptimisticLockError };
 export type { StoredFileRecord, StoredSession };
 
-interface UserRow {
-  id: string;
-  org_id: string;
-  is_super_admin?: number;
-  name: string;
-  email: string;
-  password_hash: string;
-  role: RoleId;
-  title: string;
-  department: string;
-  status: User['status'];
-  initials: string;
-  color: string;
-  hourly_rate: number;
-  weekly_capacity: number;
-  pto_dates_json: string;
-  project_ids_json: string;
-  notification_prefs_json?: string;
-  created_at?: string;
-  last_login_at?: string | null;
-  login_count?: number;
-  totp_enabled?: number;
-  totp_secret?: string | null;
-  totp_recovery_json?: string | null;
-}
-
-interface ProjectRow {
-  id: string;
-  org_id: string;
-  revision: number;
-  updated_at: string;
-  webhook_secret: string;
-  data_json: string;
-}
-
-interface AuditRow {
-  id: string;
-  user_id: string;
-  action: string;
-  target: string;
-  project: string;
-  project_id: string | null;
-  category: AuditEntry['category'];
-  timestamp: string;
-  details: string | null;
-}
-
-interface NotificationRow {
-  id: string;
-  user_id: string;
-  type: WorkspaceNotification['type'];
-  title: string;
-  body: string;
-  project_id: string | null;
-  task_id: string | null;
-  target_tab: string | null;
-  target_entity_id: string | null;
-  read: number;
-  created_at: string;
-}
+const USER_COLS_U =
+  'u.id, u.org_id, u.is_super_admin, u.name, u.email, u.role, u.title, u.department, u.status, u.initials, u.color, u.hourly_rate, u.weekly_capacity, u.pto_dates_json, u.project_ids_json, u.notification_prefs_json, u.created_at, u.last_login_at, u.login_count, u.totp_enabled';
 
 export class FlowBoardDB implements FlowBoardStore {
   private db: DatabaseSync;
@@ -130,6 +94,7 @@ export class FlowBoardDB implements FlowBoardStore {
     this.db.exec(`
       PRAGMA journal_mode = WAL;
       PRAGMA foreign_keys = ON;
+      PRAGMA busy_timeout = 5000;
 
       CREATE TABLE IF NOT EXISTS organizations (
         id TEXT PRIMARY KEY,
@@ -174,7 +139,6 @@ export class FlowBoardDB implements FlowBoardStore {
         user_agent TEXT NOT NULL DEFAULT '',
         created_at TEXT NOT NULL
       );
-      CREATE INDEX IF NOT EXISTS idx_sessions_token_hash ON sessions(token_hash);
       CREATE INDEX IF NOT EXISTS idx_sessions_user_id ON sessions(user_id);
 
       CREATE TABLE IF NOT EXISTS projects (
@@ -260,6 +224,17 @@ export class FlowBoardDB implements FlowBoardStore {
         last_used_at TEXT,
         expires_at TEXT
       );
+
+      CREATE TABLE IF NOT EXISTS totp_challenges (
+        token_hash TEXT PRIMARY KEY,
+        user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        kind TEXT NOT NULL,
+        password_hash_prefix TEXT NOT NULL,
+        payload_json TEXT,
+        attempts INTEGER NOT NULL DEFAULT 0,
+        expires_at TEXT NOT NULL,
+        created_at TEXT NOT NULL
+      );
     `);
 
     this.ensureColumn('users', 'is_super_admin', 'INTEGER NOT NULL DEFAULT 0');
@@ -269,75 +244,130 @@ export class FlowBoardDB implements FlowBoardStore {
     this.ensureColumn('users', 'totp_enabled', 'INTEGER NOT NULL DEFAULT 0');
     this.ensureColumn('users', 'totp_secret', 'TEXT');
     this.ensureColumn('users', 'totp_recovery_json', 'TEXT');
+    this.ensureColumn('users', 'totp_last_step', 'INTEGER NOT NULL DEFAULT 0');
     this.ensureColumn('users', 'notification_prefs_json', "TEXT NOT NULL DEFAULT '{}'");
     this.ensureColumn('projects', 'revision', 'INTEGER NOT NULL DEFAULT 1');
     this.ensureColumn('projects', 'webhook_secret', "TEXT NOT NULL DEFAULT ''");
+    this.ensureColumn('projects', 'portal_token_hash', 'TEXT');
+    this.ensureColumn('projects', 'portal_enabled', 'INTEGER NOT NULL DEFAULT 0');
+    this.ensureColumn('projects', 'portal_expires_at', 'TEXT');
     this.ensureColumn('notifications', 'target_tab', 'TEXT');
     this.ensureColumn('notifications', 'target_entity_id', 'TEXT');
     this.ensureColumn('attachments', 'scope', "TEXT NOT NULL DEFAULT 'task'");
+
+    this.db.exec(`
+      DROP INDEX IF EXISTS idx_sessions_token_hash;
+      CREATE INDEX IF NOT EXISTS idx_users_org_id ON users(org_id);
+      CREATE INDEX IF NOT EXISTS idx_users_lower_email ON users(LOWER(email));
+      CREATE INDEX IF NOT EXISTS idx_projects_org_pos ON projects(org_id, position, id);
+      CREATE UNIQUE INDEX IF NOT EXISTS idx_projects_portal_token_hash ON projects(portal_token_hash) WHERE portal_token_hash IS NOT NULL;
+      CREATE INDEX IF NOT EXISTS idx_audit_org_timestamp ON audit_logs(org_id, timestamp DESC);
+      CREATE INDEX IF NOT EXISTS idx_sessions_expires_at ON sessions(expires_at);
+      CREATE INDEX IF NOT EXISTS idx_user_invites_user_id ON user_invites(user_id);
+      CREATE INDEX IF NOT EXISTS idx_api_tokens_user_id ON api_tokens(user_id);
+      CREATE INDEX IF NOT EXISTS idx_totp_challenges_expires_at ON totp_challenges(expires_at);
+      CREATE INDEX IF NOT EXISTS idx_attachments_org_id ON attachments(org_id);
+      CREATE INDEX IF NOT EXISTS idx_attachments_project_id ON attachments(project_id);
+      CREATE INDEX IF NOT EXISTS idx_rate_limits_window_start ON rate_limits(window_start);
+      CREATE INDEX IF NOT EXISTS idx_reminder_log_sent_at ON reminder_log(sent_at);
+    `);
   }
 
   private ensureSeededSync(): void {
-    const row = this.db
-      .prepare('SELECT id, schema_version, theme FROM organizations WHERE id = ?')
-      .get(this.orgId) as { id: string; schema_version: number; theme: ThemeMode } | undefined;
-    if (!row) {
-      this.seedFreshSync();
-    } else if (row.schema_version < SCHEMA_VERSION) {
-      const projects = this.getProjectsSync();
-      for (const p of projects) {
-        const normalized: Project = {
-          ...p,
-          revision: p.revision || 1,
-          updatedAt: p.updatedAt || new Date().toISOString(),
-          nextReqSeq: p.nextReqSeq || (p.requirements?.length || 0) + 1,
-          savedViews: p.savedViews || [],
-          requirements: p.requirements || [],
-          files: p.files || [],
-          sprints: (p.sprints || []).map((s) => ({ ...s, capacityPoints: s.capacityPoints ?? 20 })),
-          meetings: (p.meetings || []).map((m) => ({
-            ...m,
-            startTime: m.startTime || '14:00',
-            timezone: m.timezone || 'UTC',
-            chapters: (m.chapters || []).map((ch) => ({
-              time: ch.time,
-              seconds: typeof ch.seconds === 'number' ? ch.seconds : 0,
-              label: ch.label,
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      const row = this.db
+        .prepare('SELECT id, schema_version, theme FROM organizations WHERE id = ?')
+        .get(this.orgId) as { id: string; schema_version: number; theme: ThemeMode } | undefined;
+      const wasFresh = !row;
+      if (!row) {
+        this.seedFreshBodySync();
+      } else if (row.schema_version < SCHEMA_VERSION) {
+        const projects = this.getProjectsSync();
+        for (const p of projects) {
+          const normalized: Project = {
+            ...p,
+            revision: p.revision || 1,
+            updatedAt: p.updatedAt || new Date().toISOString(),
+            nextReqSeq: p.nextReqSeq || (p.requirements?.length || 0) + 1,
+            savedViews: p.savedViews || [],
+            requirements: p.requirements || [],
+            files: p.files || [],
+            sprints: (p.sprints || []).map((s) => ({ ...s, capacityPoints: s.capacityPoints ?? 20 })),
+            meetings: (p.meetings || []).map((m) => ({
+              ...m,
+              startTime: m.startTime || '14:00',
+              timezone: m.timezone || 'UTC',
+              chapters: (m.chapters || []).map((ch) => ({
+                time: ch.time,
+                seconds: typeof ch.seconds === 'number' ? ch.seconds : 0,
+                label: ch.label,
+              })),
             })),
-          })),
-          repo: {
-            ...p.repo,
-            connected: Boolean(p.repo?.connected),
-            provider: p.repo?.provider || 'github',
-            hasWebhookSecret: Boolean(p.repo?.hasWebhookSecret),
-            dora: p.repo?.deployments?.length ? p.repo.dora : null,
-          },
-        };
-        this.saveProjectSync(normalized);
+            repo: {
+              ...p.repo,
+              connected: Boolean(p.repo?.connected),
+              provider: p.repo?.provider || 'github',
+              hasWebhookSecret: Boolean(p.repo?.hasWebhookSecret),
+              dora: p.repo?.deployments?.length ? p.repo.dora : null,
+            },
+          };
+          this.saveProjectSync(normalized);
+        }
+        this.db.prepare('UPDATE organizations SET schema_version = ? WHERE id = ?').run(SCHEMA_VERSION, this.orgId);
       }
-      this.db.prepare('UPDATE organizations SET schema_version = ? WHERE id = ?').run(SCHEMA_VERSION, this.orgId);
-    }
 
-    const now = new Date().toISOString();
-    this.db.prepare("UPDATE users SET created_at = ? WHERE created_at = '' OR created_at IS NULL").run(now);
-    const ownerEmail = (this.adminConfig.email || process.env.ADMIN_EMAIL || '').trim().toLowerCase();
-    if (ownerEmail) {
-      this.db.prepare('UPDATE users SET is_super_admin = 1 WHERE LOWER(email) = ?').run(ownerEmail);
-    }
-    const superCnt = this.db
-      .prepare('SELECT COUNT(*) as cnt FROM users WHERE is_super_admin = 1')
-      .get() as { cnt: number };
-    if (superCnt.cnt === 0) {
+      // Backfill portal_token_hash for any existing rows created before indexed portal columns
+      const portalRows = this.db
+        .prepare("SELECT id, data_json FROM projects WHERE portal_token_hash IS NULL AND data_json LIKE '%\"portal\"%'")
+        .all() as Array<{ id: string; data_json: string }>;
+      for (const pr of portalRows) {
+        try {
+          const parsed = JSON.parse(pr.data_json) as Project;
+          const cols = extractPortalColumns(parsed);
+          if (cols.portalTokenHash) {
+            this.db
+              .prepare('UPDATE projects SET portal_token_hash = ?, portal_enabled = ?, portal_expires_at = ? WHERE id = ?')
+              .run(cols.portalTokenHash, cols.portalEnabled ? 1 : 0, cols.portalExpiresAt, pr.id);
+          }
+        } catch {
+          // ignore malformed legacy row
+        }
+      }
+
+      const now = new Date().toISOString();
+      this.db.prepare("UPDATE users SET created_at = ? WHERE created_at = '' OR created_at IS NULL").run(now);
+      if (wasFresh) {
+        const ownerEmail = (this.adminConfig.email || process.env.ADMIN_EMAIL || '').trim().toLowerCase();
+        if (ownerEmail) {
+          this.db.prepare('UPDATE users SET is_super_admin = 1 WHERE LOWER(email) = ? AND org_id = ?').run(ownerEmail, this.orgId);
+        }
+      }
+      const superCnt = this.db
+        .prepare('SELECT COUNT(*) as cnt FROM users WHERE is_super_admin = 1')
+        .get() as { cnt: number };
+      if (superCnt.cnt === 0) {
+        this.db
+          .prepare(
+            `UPDATE users SET is_super_admin = 1
+             WHERE id = (SELECT id FROM users WHERE org_id = ? AND role = 'admin' ORDER BY id ASC LIMIT 1)`
+          )
+          .run(this.orgId);
+      }
       this.db
         .prepare(
-          `UPDATE users SET is_super_admin = 1
-           WHERE id = (SELECT id FROM users WHERE org_id = ? AND role = 'admin' ORDER BY id ASC LIMIT 1)`
+          `INSERT INTO platform_settings (key, value, updated_at) VALUES ('ddl_version', ?, ?)
+           ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`
         )
-        .run(this.orgId);
+        .run(DDL_VERSION, now);
+      this.db.exec('COMMIT');
+    } catch (err) {
+      this.db.exec('ROLLBACK');
+      throw err;
     }
   }
 
-  private seedFreshSync(preserveTheme?: ThemeMode): void {
+  private seedFreshBodySync(preserveTheme?: ThemeMode): void {
     const initial =
       this.seedMode === 'clean'
         ? buildCleanProductionSeed(this.adminConfig)
@@ -346,104 +376,110 @@ export class FlowBoardDB implements FlowBoardStore {
     const now = new Date().toISOString();
     const defaultHash = hashPassword(initial.adminPassword);
 
+    this.db.exec('DELETE FROM totp_challenges');
+    this.db.exec('DELETE FROM api_tokens');
+    this.db.exec('DELETE FROM reminder_log');
+    this.db.exec('DELETE FROM user_invites');
+    this.db.exec('DELETE FROM attachments');
+    this.db.exec('DELETE FROM notifications');
+    this.db.exec('DELETE FROM audit_logs');
+    this.db.exec('DELETE FROM projects');
+    this.db.exec('DELETE FROM sessions');
+    this.db.exec('DELETE FROM users');
+    this.db.exec('DELETE FROM organizations');
+
+    this.db
+      .prepare(
+        'INSERT INTO organizations (id, name, theme, schema_version, created_at) VALUES (?, ?, ?, ?, ?)'
+      )
+      .run(this.orgId, initial.organizationName, theme, SCHEMA_VERSION, now);
+
+    const insertUser = this.db.prepare(`
+      INSERT INTO users (
+        id, org_id, is_super_admin, name, email, password_hash, role, title, department, status,
+        initials, color, hourly_rate, weekly_capacity, pto_dates_json, project_ids_json, notification_prefs_json,
+        created_at, last_login_at, login_count
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, 0)
+    `);
+
+    for (const u of initial.users) {
+      const isSuper = Boolean(u.isSuperAdmin) || (u.role === 'admin' && (u.id === 'u-admin' || u.id === 'u1'));
+      insertUser.run(
+        u.id,
+        this.orgId,
+        isSuper ? 1 : 0,
+        u.name,
+        u.email.toLowerCase(),
+        defaultHash,
+        u.role,
+        u.title,
+        u.department,
+        u.status,
+        u.initials,
+        u.color,
+        u.hourlyRate ?? 0,
+        u.weeklyCapacity,
+        JSON.stringify(u.ptoDates || []),
+        JSON.stringify(u.projectIds || []),
+        JSON.stringify(u.notificationPrefs || DEFAULT_NOTIFICATION_PREFS),
+        now
+      );
+    }
+
+    const insertProj = this.db.prepare(`
+      INSERT INTO projects (id, org_id, key, name, position, revision, webhook_secret, portal_token_hash, portal_enabled, portal_expires_at, data_json, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, '', ?, ?, ?, ?, ?)
+    `);
+    initial.projects.forEach((p, idx) => {
+      const portal = extractPortalColumns(p);
+      insertProj.run(p.id, this.orgId, p.key, p.name, idx, p.revision || 1, portal.portalTokenHash, portal.portalEnabled ? 1 : 0, portal.portalExpiresAt, JSON.stringify(p), now);
+    });
+
+    const insertAudit = this.db.prepare(`
+      INSERT INTO audit_logs (id, org_id, user_id, action, target, project, project_id, category, timestamp, details)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `);
+    for (const a of initial.auditLog) {
+      insertAudit.run(
+        a.id,
+        this.orgId,
+        a.userId,
+        a.action,
+        a.target,
+        a.project,
+        a.projectId,
+        a.category,
+        a.timestamp,
+        a.details ?? null
+      );
+    }
+
+    const insertNotif = this.db.prepare(`
+      INSERT INTO notifications (id, org_id, user_id, type, title, body, project_id, task_id, target_tab, target_entity_id, read, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `);
+    for (const n of initial.notifications) {
+      insertNotif.run(
+        n.id,
+        this.orgId,
+        n.userId,
+        n.type,
+        n.title,
+        n.body,
+        n.projectId ?? null,
+        n.taskId ?? null,
+        n.targetTab ?? null,
+        n.targetEntityId ?? null,
+        n.read ? 1 : 0,
+        n.createdAt
+      );
+    }
+  }
+
+  private seedFreshSync(preserveTheme?: ThemeMode): void {
     this.db.exec('BEGIN IMMEDIATE');
     try {
-      this.db.exec('DELETE FROM reminder_log');
-      this.db.exec('DELETE FROM user_invites');
-      this.db.exec('DELETE FROM attachments');
-      this.db.exec('DELETE FROM notifications');
-      this.db.exec('DELETE FROM audit_logs');
-      this.db.exec('DELETE FROM projects');
-      this.db.exec('DELETE FROM sessions');
-      this.db.exec('DELETE FROM users');
-      this.db.exec('DELETE FROM organizations');
-
-      this.db
-        .prepare(
-          'INSERT INTO organizations (id, name, theme, schema_version, created_at) VALUES (?, ?, ?, ?, ?)'
-        )
-        .run(this.orgId, initial.organizationName, theme, SCHEMA_VERSION, now);
-
-      const insertUser = this.db.prepare(`
-        INSERT INTO users (
-          id, org_id, is_super_admin, name, email, password_hash, role, title, department, status,
-          initials, color, hourly_rate, weekly_capacity, pto_dates_json, project_ids_json, notification_prefs_json,
-          created_at, last_login_at, login_count
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, 0)
-      `);
-
-      for (const u of initial.users) {
-        const isSuper = Boolean(u.isSuperAdmin) || (u.role === 'admin' && (u.id === 'u-admin' || u.id === 'u1'));
-        insertUser.run(
-          u.id,
-          this.orgId,
-          isSuper ? 1 : 0,
-          u.name,
-          u.email.toLowerCase(),
-          defaultHash,
-          u.role,
-          u.title,
-          u.department,
-          u.status,
-          u.initials,
-          u.color,
-          u.hourlyRate ?? 0,
-          u.weeklyCapacity,
-          JSON.stringify(u.ptoDates || []),
-          JSON.stringify(u.projectIds || []),
-          JSON.stringify(u.notificationPrefs || DEFAULT_NOTIFICATION_PREFS),
-          now
-        );
-      }
-
-      const insertProj = this.db.prepare(`
-        INSERT INTO projects (id, org_id, key, name, position, revision, webhook_secret, data_json, updated_at)
-        VALUES (?, ?, ?, ?, ?, ?, '', ?, ?)
-      `);
-      initial.projects.forEach((p, idx) => {
-        insertProj.run(p.id, this.orgId, p.key, p.name, idx, p.revision || 1, JSON.stringify(p), now);
-      });
-
-      const insertAudit = this.db.prepare(`
-        INSERT INTO audit_logs (id, org_id, user_id, action, target, project, project_id, category, timestamp, details)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-      `);
-      for (const a of initial.auditLog) {
-        insertAudit.run(
-          a.id,
-          this.orgId,
-          a.userId,
-          a.action,
-          a.target,
-          a.project,
-          a.projectId,
-          a.category,
-          a.timestamp,
-          a.details ?? null
-        );
-      }
-
-      const insertNotif = this.db.prepare(`
-        INSERT INTO notifications (id, org_id, user_id, type, title, body, project_id, task_id, target_tab, target_entity_id, read, created_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-      `);
-      for (const n of initial.notifications) {
-        insertNotif.run(
-          n.id,
-          this.orgId,
-          n.userId,
-          n.type,
-          n.title,
-          n.body,
-          n.projectId ?? null,
-          n.taskId ?? null,
-          n.targetTab ?? null,
-          n.targetEntityId ?? null,
-          n.read ? 1 : 0,
-          n.createdAt
-        );
-      }
-
+      this.seedFreshBodySync(preserveTheme);
       this.db.exec('COMMIT');
     } catch (err) {
       this.db.exec('ROLLBACK');
@@ -453,44 +489,6 @@ export class FlowBoardDB implements FlowBoardStore {
 
   public async seedFresh(preserveTheme?: ThemeMode): Promise<void> {
     this.seedFreshSync(preserveTheme);
-  }
-
-  private parseNotificationPrefs(raw?: string): NotificationPreferences {
-    try {
-      const parsed = raw ? (JSON.parse(raw) as Partial<NotificationPreferences>) : {};
-      return {
-        ...DEFAULT_NOTIFICATION_PREFS,
-        ...parsed,
-        events: { ...DEFAULT_NOTIFICATION_PREFS.events, ...(parsed.events || {}) },
-      };
-    } catch {
-      return { ...DEFAULT_NOTIFICATION_PREFS };
-    }
-  }
-
-  private mapUser(row: UserRow): User {
-    return {
-      id: row.id,
-      orgId: row.org_id,
-      isSuperAdmin: row.is_super_admin === 1,
-      name: row.name,
-      email: row.email,
-      role: row.role,
-      title: row.title,
-      department: row.department,
-      status: row.status,
-      initials: row.initials,
-      color: row.color,
-      hourlyRate: row.hourly_rate,
-      weeklyCapacity: row.weekly_capacity,
-      ptoDates: JSON.parse(row.pto_dates_json || '[]'),
-      projectIds: JSON.parse(row.project_ids_json || '[]'),
-      notificationPrefs: this.parseNotificationPrefs(row.notification_prefs_json),
-      createdAt: row.created_at || undefined,
-      lastLoginAt: row.last_login_at ?? null,
-      loginCount: Number(row.login_count ?? 0),
-      totpEnabled: row.totp_enabled === 1,
-    };
   }
 
   public async getOrgMeta(orgId = this.orgId): Promise<{ name: string; theme: ThemeMode; schemaVersion: number }> {
@@ -511,18 +509,17 @@ export class FlowBoardDB implements FlowBoardStore {
 
   public async consumeRateLimit(key: string, maxRequests: number, windowMs: number): Promise<boolean> {
     const now = Date.now();
-    const existing = this.db
-      .prepare('SELECT window_start, count FROM rate_limits WHERE key = ?')
-      .get(key) as { window_start: number; count: number } | undefined;
-    if (!existing || now - existing.window_start >= windowMs) {
-      this.db
-        .prepare('INSERT OR REPLACE INTO rate_limits (key, window_start, count) VALUES (?, ?, 1)')
-        .run(key, now);
-      return true;
-    }
-    const nextCount = existing.count + 1;
-    this.db.prepare('UPDATE rate_limits SET count = ? WHERE key = ?').run(nextCount, key);
-    return nextCount <= maxRequests;
+    const row = this.db
+      .prepare(
+        `INSERT INTO rate_limits (key, window_start, count)
+         VALUES (?, ?, 1)
+         ON CONFLICT(key) DO UPDATE SET
+           window_start = CASE WHEN ? - rate_limits.window_start >= ? THEN ? ELSE rate_limits.window_start END,
+           count = CASE WHEN ? - rate_limits.window_start >= ? THEN 1 ELSE rate_limits.count + 1 END
+         RETURNING count`
+      )
+      .get(key, now, now, windowMs, now, now, windowMs) as { count: number } | undefined;
+    return Number(row?.count ?? 1) <= maxRequests;
   }
 
   public async setTheme(theme: ThemeMode, orgId = this.orgId): Promise<void> {
@@ -607,16 +604,16 @@ export class FlowBoardDB implements FlowBoardStore {
 
   public async getUsers(orgId = this.orgId): Promise<User[]> {
     const rows = this.db
-      .prepare('SELECT * FROM users WHERE org_id = ? ORDER BY id ASC')
-      .all(orgId) as unknown as UserRow[];
-    return rows.map((r) => this.mapUser(r));
+      .prepare(`SELECT ${USER_COLS_U} FROM users u WHERE u.org_id = ? ORDER BY u.id ASC`)
+      .all(orgId) as unknown as SharedUserRow[];
+    return rows.map((r) => mapUserRow(r));
   }
 
   private getUserByIdSync(id: string): User | null {
     const row = this.db
-      .prepare('SELECT * FROM users WHERE id = ?')
-      .get(id) as unknown as UserRow | undefined;
-    return row ? this.mapUser(row) : null;
+      .prepare(`SELECT ${USER_COLS_U} FROM users u WHERE u.id = ?`)
+      .get(id) as unknown as SharedUserRow | undefined;
+    return row ? mapUserRow(row) : null;
   }
 
   public async getUserById(id: string): Promise<User | null> {
@@ -625,10 +622,10 @@ export class FlowBoardDB implements FlowBoardStore {
 
   public async getUserAuthByEmail(email: string): Promise<{ user: User; passwordHash: string } | null> {
     const row = this.db
-      .prepare('SELECT * FROM users WHERE LOWER(email) = ?')
-      .get(email.trim().toLowerCase()) as unknown as UserRow | undefined;
+      .prepare(`SELECT ${USER_COLS_U}, u.password_hash FROM users u WHERE LOWER(u.email) = ?`)
+      .get(email.trim().toLowerCase()) as unknown as (SharedUserRow & { password_hash: string }) | undefined;
     if (!row) return null;
-    return { user: this.mapUser(row), passwordHash: row.password_hash };
+    return { user: mapUserRow(row), passwordHash: row.password_hash };
   }
 
   public async createUser(input: {
@@ -702,23 +699,32 @@ export class FlowBoardDB implements FlowBoardStore {
 
   public async acceptInvite(inviteToken: string, newPassword: string): Promise<User | null> {
     const tokenHash = hashSessionToken(inviteToken);
-    const row = this.db
-      .prepare('SELECT user_id, expires_at FROM user_invites WHERE token_hash = ?')
-      .get(tokenHash) as { user_id: string; expires_at: string } | undefined;
-    if (!row) return null;
-    if (Date.parse(row.expires_at) <= Date.now()) {
-      this.db.prepare('DELETE FROM user_invites WHERE token_hash = ?').run(tokenHash);
-      return null;
-    }
-    const targetUser = this.getUserByIdSync(row.user_id);
-    if (!targetUser || targetUser.status === 'disabled') {
-      this.db.prepare('DELETE FROM user_invites WHERE token_hash = ?').run(tokenHash);
-      return null;
-    }
     const newHash = hashPassword(newPassword);
-    this.db.prepare("UPDATE users SET password_hash = ?, status = 'active' WHERE id = ?").run(newHash, row.user_id);
-    this.db.prepare('DELETE FROM user_invites WHERE token_hash = ?').run(tokenHash);
-    return this.getUserByIdSync(row.user_id);
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      const row = this.db
+        .prepare('DELETE FROM user_invites WHERE token_hash = ? RETURNING user_id, expires_at')
+        .get(tokenHash) as { user_id: string; expires_at: string } | undefined;
+      if (!row || isExpiredIso(row.expires_at, true)) {
+        this.db.exec('COMMIT');
+        return null;
+      }
+      const updated = this.db
+        .prepare(`UPDATE users SET password_hash = ?, status = 'active' WHERE id = ? AND status <> 'disabled' RETURNING *`)
+        .get(newHash, row.user_id) as unknown as SharedUserRow | undefined;
+      if (!updated) {
+        this.db.exec('COMMIT');
+        return null;
+      }
+      this.db.prepare('DELETE FROM sessions WHERE user_id = ?').run(row.user_id);
+      this.db.prepare('DELETE FROM api_tokens WHERE user_id = ?').run(row.user_id);
+      this.db.prepare('DELETE FROM totp_challenges WHERE user_id = ?').run(row.user_id);
+      this.db.exec('COMMIT');
+      return mapUserRow(updated);
+    } catch (err) {
+      this.db.exec('ROLLBACK');
+      throw err;
+    }
   }
 
   public async setUserPassword(userId: string, newPassword: string): Promise<boolean> {
@@ -749,45 +755,31 @@ export class FlowBoardDB implements FlowBoardStore {
       >
     >
   ): Promise<User | null> {
-    const existing = this.getUserByIdSync(id);
-    if (!existing) return null;
+    const sets: string[] = [];
+    const values: Array<string | number | null> = [];
+    if (patch.name !== undefined) { sets.push('name = ?'); values.push(patch.name); }
+    if (patch.role !== undefined) { sets.push('role = ?'); values.push(patch.role); }
+    if (patch.isSuperAdmin !== undefined) { sets.push('is_super_admin = ?'); values.push(patch.isSuperAdmin ? 1 : 0); }
+    if (patch.title !== undefined) { sets.push('title = ?'); values.push(patch.title); }
+    if (patch.department !== undefined) { sets.push('department = ?'); values.push(patch.department); }
+    if (patch.status !== undefined) { sets.push('status = ?'); values.push(patch.status); }
+    if (patch.hourlyRate !== undefined) { sets.push('hourly_rate = ?'); values.push(patch.hourlyRate ?? 0); }
+    if (patch.weeklyCapacity !== undefined) { sets.push('weekly_capacity = ?'); values.push(patch.weeklyCapacity); }
+    if (patch.ptoDates !== undefined) { sets.push('pto_dates_json = ?'); values.push(JSON.stringify(patch.ptoDates)); }
+    if (patch.projectIds !== undefined) { sets.push('project_ids_json = ?'); values.push(JSON.stringify(patch.projectIds)); }
+    if (patch.notificationPrefs !== undefined) { sets.push('notification_prefs_json = ?'); values.push(JSON.stringify(patch.notificationPrefs)); }
 
-    const merged: User = {
-      ...existing,
-      ...patch,
-      isSuperAdmin: patch.isSuperAdmin !== undefined ? patch.isSuperAdmin : Boolean(existing.isSuperAdmin),
-      hourlyRate: patch.hourlyRate !== undefined ? (patch.hourlyRate ?? 0) : existing.hourlyRate,
-      ptoDates: patch.ptoDates ?? existing.ptoDates,
-      projectIds: patch.projectIds ?? existing.projectIds,
-      notificationPrefs: patch.notificationPrefs ?? existing.notificationPrefs,
-    };
+    if (sets.length > 0) {
+      values.push(id);
+      const info = this.db.prepare(`UPDATE users SET ${sets.join(', ')} WHERE id = ?`).run(...values);
+      if (Number(info.changes) === 0) return null;
+    }
 
-    this.db
-      .prepare(`
-        UPDATE users
-        SET name = ?, role = ?, is_super_admin = ?, title = ?, department = ?, status = ?,
-            hourly_rate = ?, weekly_capacity = ?, pto_dates_json = ?, project_ids_json = ?, notification_prefs_json = ?
-        WHERE id = ?
-      `)
-      .run(
-        merged.name,
-        merged.role,
-        merged.isSuperAdmin ? 1 : 0,
-        merged.title,
-        merged.department,
-        merged.status,
-        merged.hourlyRate ?? 0,
-        merged.weeklyCapacity,
-        JSON.stringify(merged.ptoDates),
-        JSON.stringify(merged.projectIds),
-        JSON.stringify(merged.notificationPrefs),
-        id
-      );
-
-    if (merged.status === 'disabled') {
+    if (patch.status === 'disabled') {
       this.db.prepare('DELETE FROM sessions WHERE user_id = ?').run(id);
       this.db.prepare('DELETE FROM user_invites WHERE user_id = ?').run(id);
       this.db.prepare('DELETE FROM api_tokens WHERE user_id = ?').run(id);
+      this.db.prepare('DELETE FROM totp_challenges WHERE user_id = ?').run(id);
     }
 
     return this.getUserByIdSync(id);
@@ -842,23 +834,29 @@ export class FlowBoardDB implements FlowBoardStore {
   public async getUserBySessionToken(token: string): Promise<{ user: User; sessionId: string } | null> {
     const tokenHash = hashSessionToken(token);
     const row = this.db
-      .prepare('SELECT id, user_id, expires_at FROM sessions WHERE token_hash = ?')
-      .get(tokenHash) as { id: string; user_id: string; expires_at: string } | undefined;
+      .prepare(
+        `SELECT s.id AS _sess_id, s.expires_at AS _sess_expires_at, ${USER_COLS_U}
+         FROM sessions s
+         JOIN users u ON u.id = s.user_id
+         WHERE s.token_hash = ?`
+      )
+      .get(tokenHash) as unknown as (SharedUserRow & { _sess_id: string; _sess_expires_at: string }) | undefined;
 
     if (!row) return null;
-    if (Date.parse(row.expires_at) <= Date.now()) {
-      this.db.prepare('DELETE FROM sessions WHERE id = ?').run(row.id);
+    if (isExpiredIso(row._sess_expires_at, true)) {
+      this.db.prepare('DELETE FROM sessions WHERE id = ?').run(row._sess_id);
       return null;
     }
-    const user = this.getUserByIdSync(row.user_id);
-    if (!user || user.status !== 'active') return null;
-    return { user, sessionId: row.id };
+    const user = mapUserRow(row);
+    if (user.status !== 'active') return null;
+    return { user, sessionId: row._sess_id };
   }
 
   public async listSessionsForUser(userId: string): Promise<StoredSession[]> {
+    const nowIso = new Date().toISOString();
     const rows = this.db
-      .prepare('SELECT id, user_id, expires_at, ip_address, user_agent, created_at FROM sessions WHERE user_id = ? ORDER BY created_at DESC')
-      .all(userId) as Array<{
+      .prepare('SELECT id, user_id, expires_at, ip_address, user_agent, created_at FROM sessions WHERE user_id = ? AND expires_at > ? ORDER BY created_at DESC')
+      .all(userId, nowIso) as Array<{
       id: string;
       user_id: string;
       expires_at: string;
@@ -926,9 +924,10 @@ export class FlowBoardDB implements FlowBoardStore {
   }
 
   public async listApiTokens(userId: string): Promise<PersonalApiToken[]> {
+    const nowIso = new Date().toISOString();
     const rows = this.db
-      .prepare('SELECT id, name, prefix, created_at, last_used_at, expires_at FROM api_tokens WHERE user_id = ? ORDER BY created_at DESC')
-      .all(userId) as Array<{
+      .prepare('SELECT id, name, prefix, created_at, last_used_at, expires_at FROM api_tokens WHERE user_id = ? AND (expires_at IS NULL OR expires_at > ?) ORDER BY created_at DESC')
+      .all(userId, nowIso) as Array<{
       id: string;
       name: string;
       prefix: string;
@@ -951,21 +950,35 @@ export class FlowBoardDB implements FlowBoardStore {
     return Number(info.changes) > 0;
   }
 
+  public async revokeAllApiTokensForUser(userId: string): Promise<void> {
+    this.db.prepare('DELETE FROM api_tokens WHERE user_id = ?').run(userId);
+  }
+
   public async getUserByApiToken(rawToken: string): Promise<{ user: User; tokenId: string } | null> {
     if (!rawToken.startsWith('fb_pat_')) return null;
     const tokenHash = hashSessionToken(rawToken);
     const row = this.db
-      .prepare('SELECT id, user_id, expires_at FROM api_tokens WHERE token_hash = ?')
-      .get(tokenHash) as { id: string; user_id: string; expires_at: string | null } | undefined;
+      .prepare(
+        `SELECT t.id AS _tok_id, t.expires_at AS _tok_expires_at, t.last_used_at AS _tok_last_used_at, ${USER_COLS_U}
+         FROM api_tokens t
+         JOIN users u ON u.id = t.user_id
+         WHERE t.token_hash = ?`
+      )
+      .get(tokenHash) as unknown as
+      | (SharedUserRow & { _tok_id: string; _tok_expires_at: string | null; _tok_last_used_at: string | null })
+      | undefined;
     if (!row) return null;
-    if (row.expires_at && Date.parse(row.expires_at) <= Date.now()) {
-      this.db.prepare('DELETE FROM api_tokens WHERE id = ?').run(row.id);
+    if (isExpiredIso(row._tok_expires_at, false)) {
+      this.db.prepare('DELETE FROM api_tokens WHERE id = ?').run(row._tok_id);
       return null;
     }
-    const user = this.getUserByIdSync(row.user_id);
-    if (!user || user.status !== 'active') return null;
-    this.db.prepare('UPDATE api_tokens SET last_used_at = ? WHERE id = ?').run(new Date().toISOString(), row.id);
-    return { user, tokenId: row.id };
+    const user = mapUserRow(row);
+    if (user.status !== 'active') return null;
+    const lastMs = row._tok_last_used_at ? Date.parse(row._tok_last_used_at) : 0;
+    if (!lastMs || Date.now() - lastMs >= 5 * 60_000) {
+      this.db.prepare('UPDATE api_tokens SET last_used_at = ? WHERE id = ?').run(new Date().toISOString(), row._tok_id);
+    }
+    return { user, tokenId: row._tok_id };
   }
 
   public async getUserTotpAuth(
@@ -984,44 +997,123 @@ export class FlowBoardDB implements FlowBoardStore {
     } catch {
       recoveryHashes = [];
     }
-    return { enabled: row.totp_enabled === 1, secret: row.totp_secret || '', recoveryHashes };
+    return { enabled: row.totp_enabled === 1, secret: decryptSecret(row.totp_secret), recoveryHashes };
   }
 
   public async setUserTotp(
     userId: string,
-    config: { enabled: boolean; secret: string; recoveryHashes: string[] }
+    config: { enabled: boolean; secret: string; recoveryHashes: string[]; lastStep?: number }
   ): Promise<void> {
     this.db
-      .prepare('UPDATE users SET totp_enabled = ?, totp_secret = ?, totp_recovery_json = ? WHERE id = ?')
-      .run(config.enabled ? 1 : 0, config.enabled ? config.secret : null, JSON.stringify(config.enabled ? config.recoveryHashes : []), userId);
+      .prepare('UPDATE users SET totp_enabled = ?, totp_secret = ?, totp_recovery_json = ?, totp_last_step = ? WHERE id = ?')
+      .run(
+        config.enabled ? 1 : 0,
+        config.enabled ? encryptSecret(config.secret) : null,
+        JSON.stringify(config.enabled ? config.recoveryHashes : []),
+        config.enabled ? (config.lastStep ?? 0) : 0,
+        userId
+      );
+  }
+
+  public async setUserTotpLastStep(userId: string, step: number): Promise<boolean> {
+    const info = this.db
+      .prepare('UPDATE users SET totp_last_step = ? WHERE id = ? AND totp_enabled = 1 AND COALESCE(totp_last_step, 0) < ?')
+      .run(step, userId, step);
+    return Number(info.changes) > 0;
   }
 
   public async consumeRecoveryCodeHash(userId: string, codeHash: string): Promise<boolean> {
-    const auth = await this.getUserTotpAuth(userId);
-    if (!auth || !auth.enabled || !auth.recoveryHashes.includes(codeHash)) return false;
-    const remaining = auth.recoveryHashes.filter((h) => h !== codeHash);
-    this.db.prepare('UPDATE users SET totp_recovery_json = ? WHERE id = ?').run(JSON.stringify(remaining), userId);
-    return true;
+    const row = this.db
+      .prepare('SELECT totp_enabled, totp_recovery_json FROM users WHERE id = ?')
+      .get(userId) as { totp_enabled: number | null; totp_recovery_json: string | null } | undefined;
+    if (!row || row.totp_enabled !== 1 || !row.totp_recovery_json) return false;
+    let hashes: string[] = [];
+    try {
+      const parsed = JSON.parse(row.totp_recovery_json);
+      if (Array.isArray(parsed)) hashes = parsed.filter((x): x is string => typeof x === 'string');
+    } catch {
+      return false;
+    }
+    if (!hashes.includes(codeHash)) return false;
+    const remaining = hashes.filter((h) => h !== codeHash);
+    const info = this.db
+      .prepare('UPDATE users SET totp_recovery_json = ? WHERE id = ? AND totp_enabled = 1 AND totp_recovery_json = ?')
+      .run(JSON.stringify(remaining), userId, row.totp_recovery_json);
+    return Number(info.changes) > 0;
   }
 
-  private mapProject(row: ProjectRow): Project {
-    const parsed = JSON.parse(row.data_json) as Project;
+  public async createTotpChallenge(input: {
+    tokenHash: string;
+    userId: string;
+    kind: 'login' | 'setup';
+    passwordHashPrefix: string;
+    payloadJson?: string;
+    ttlMs: number;
+  }): Promise<void> {
+    const now = new Date();
+    const expires = new Date(now.getTime() + input.ttlMs);
+    if (input.kind === 'setup') {
+      this.db.prepare("DELETE FROM totp_challenges WHERE user_id = ? AND kind = 'setup'").run(input.userId);
+    }
+    this.db
+      .prepare(
+        `INSERT INTO totp_challenges (token_hash, user_id, kind, password_hash_prefix, payload_json, attempts, expires_at, created_at)
+         VALUES (?, ?, ?, ?, ?, 0, ?, ?)`
+      )
+      .run(input.tokenHash, input.userId, input.kind, input.passwordHashPrefix, input.payloadJson ?? null, expires.toISOString(), now.toISOString());
+  }
+
+  public async getTotpChallenge(tokenHash: string): Promise<TotpChallengeRecord | null> {
+    const row = this.db
+      .prepare('SELECT token_hash, user_id, kind, password_hash_prefix, payload_json, attempts, expires_at FROM totp_challenges WHERE token_hash = ?')
+      .get(tokenHash) as
+      | {
+          token_hash: string;
+          user_id: string;
+          kind: 'login' | 'setup';
+          password_hash_prefix: string;
+          payload_json: string | null;
+          attempts: number;
+          expires_at: string;
+        }
+      | undefined;
+    if (!row) return null;
+    if (isExpiredIso(row.expires_at, true) || row.attempts >= 5) {
+      this.db.prepare('DELETE FROM totp_challenges WHERE token_hash = ?').run(tokenHash);
+      return null;
+    }
     return {
-      ...parsed,
-      revision: row.revision,
-      updatedAt: row.updated_at,
-      repo: {
-        ...parsed.repo,
-        hasWebhookSecret: Boolean(row.webhook_secret),
-      },
+      tokenHash: row.token_hash,
+      userId: row.user_id,
+      kind: row.kind,
+      passwordHashPrefix: row.password_hash_prefix,
+      payloadJson: row.payload_json,
+      attempts: Number(row.attempts),
+      expiresAt: row.expires_at,
     };
+  }
+
+  public async incrementTotpChallengeAttempts(tokenHash: string): Promise<number> {
+    const row = this.db
+      .prepare('UPDATE totp_challenges SET attempts = attempts + 1 WHERE token_hash = ? RETURNING attempts')
+      .get(tokenHash) as { attempts: number } | undefined;
+    const attempts = Number(row?.attempts ?? 5);
+    if (attempts >= 5) {
+      this.db.prepare('DELETE FROM totp_challenges WHERE token_hash = ?').run(tokenHash);
+    }
+    return attempts;
+  }
+
+  public async deleteTotpChallenge(tokenHash: string): Promise<boolean> {
+    const info = this.db.prepare('DELETE FROM totp_challenges WHERE token_hash = ?').run(tokenHash);
+    return Number(info.changes) > 0;
   }
 
   private getProjectsSync(orgId = this.orgId): Project[] {
     const rows = this.db
       .prepare('SELECT id, org_id, revision, updated_at, webhook_secret, data_json FROM projects WHERE org_id = ? ORDER BY position ASC, id ASC')
-      .all(orgId) as unknown as ProjectRow[];
-    return rows.map((r) => this.mapProject(r));
+      .all(orgId) as unknown as SharedProjectRow[];
+    return rows.map((r) => mapProjectRow(r));
   }
 
   public async getProjects(orgId = this.orgId): Promise<Project[]> {
@@ -1035,44 +1127,47 @@ export class FlowBoardDB implements FlowBoardStore {
           .get(projectId, orgId)
       : this.db
           .prepare('SELECT id, org_id, revision, updated_at, webhook_secret, data_json FROM projects WHERE id = ?')
-          .get(projectId)) as unknown as ProjectRow | undefined;
-    return row ? this.mapProject(row) : null;
+          .get(projectId)) as unknown as SharedProjectRow | undefined;
+    return row ? mapProjectRow(row) : null;
+  }
+
+  public async getProjectWithOrgById(projectId: string): Promise<{ orgId: string; project: Project } | null> {
+    const row = this.db
+      .prepare('SELECT id, org_id, revision, updated_at, webhook_secret, data_json FROM projects WHERE id = ?')
+      .get(projectId) as unknown as SharedProjectRow | undefined;
+    return row ? { orgId: row.org_id, project: mapProjectRow(row) } : null;
   }
 
   public async getProjectByPortalToken(token: string): Promise<{ orgId: string; orgName: string; project: Project } | null> {
     const clean = token.trim();
     if (!clean || clean.length < 16) return null;
-    const expectedBuf = Buffer.from(clean, 'utf8');
-    // shortcut: scans projects table to avoid a schema migration; add a dedicated portal_tokens index table if org/project count exceeds ~500
-    const rows = this.db
+    const tokenHash = hashSessionToken(clean);
+    const row = this.db
       .prepare(
-        `SELECT p.id, p.org_id, p.revision, p.updated_at, p.webhook_secret, p.data_json, o.name AS org_name
+        `SELECT p.id, p.org_id, p.revision, p.updated_at, p.webhook_secret, p.data_json, p.portal_expires_at, o.name AS org_name
          FROM projects p
-         JOIN organizations o ON o.id = p.org_id`
+         JOIN organizations o ON o.id = p.org_id
+         WHERE p.portal_token_hash = ? AND p.portal_enabled = 1`
       )
-      .all() as unknown as Array<ProjectRow & { org_name: string }>;
-    for (const row of rows) {
-      const project = this.mapProject(row);
-      const portal = project.portal;
-      if (!portal?.enabled || !portal.token) continue;
-      if (portal.expiresAt && Date.parse(portal.expiresAt) <= Date.now()) continue;
-      const storedBuf = Buffer.from(portal.token, 'utf8');
-      if (storedBuf.length === expectedBuf.length && crypto.timingSafeEqual(storedBuf, expectedBuf)) {
-        return { orgId: row.org_id, orgName: row.org_name, project };
-      }
-    }
-    return null;
+      .get(tokenHash) as unknown as (SharedProjectRow & { org_name: string; portal_expires_at: string | null }) | undefined;
+    if (!row || isExpiredIso(row.portal_expires_at, false)) return null;
+    const project = mapProjectRow(row);
+    const portal = project.portal;
+    if (!portal?.enabled || !portal.token || isExpiredIso(portal.expiresAt, false)) return null;
+    if (!safeEqual(portal.token, clean)) return null;
+    return { orgId: row.org_id, orgName: row.org_name, project };
   }
 
   public async getProjectWebhookSecret(projectId: string): Promise<string> {
     const row = this.db
       .prepare('SELECT webhook_secret FROM projects WHERE id = ?')
       .get(projectId) as { webhook_secret: string } | undefined;
-    return row?.webhook_secret || '';
+    return decryptSecret(row?.webhook_secret);
   }
 
   public async setProjectWebhookSecret(projectId: string, secret: string): Promise<void> {
-    this.db.prepare('UPDATE projects SET webhook_secret = ? WHERE id = ?').run(secret.trim(), projectId);
+    const trimmed = secret.trim();
+    this.db.prepare('UPDATE projects SET webhook_secret = ? WHERE id = ?').run(trimmed ? encryptSecret(trimmed) : '', projectId);
   }
 
   private saveProjectSync(project: Project, expectedRevision?: number, orgId?: string): Project {
@@ -1100,14 +1195,20 @@ export class FlowBoardDB implements FlowBoardStore {
           hasWebhookSecret: Boolean(existing.webhook_secret),
         },
       };
+      const portal = extractPortalColumns(toStore);
       const info = this.db
         .prepare(
-          'UPDATE projects SET key = ?, name = ?, revision = ?, data_json = ?, updated_at = ? WHERE id = ? AND org_id = ? AND revision = ?'
+          `UPDATE projects
+           SET key = ?, name = ?, revision = ?, portal_token_hash = ?, portal_enabled = ?, portal_expires_at = ?, data_json = ?, updated_at = ?
+           WHERE id = ? AND org_id = ? AND revision = ?`
         )
         .run(
           toStore.key,
           toStore.name,
           nextRevision,
+          portal.portalTokenHash,
+          portal.portalEnabled ? 1 : 0,
+          portal.portalExpiresAt,
           JSON.stringify(toStore),
           now,
           toStore.id,
@@ -1115,20 +1216,30 @@ export class FlowBoardDB implements FlowBoardStore {
           existing.revision
         );
       if (Number(info.changes) === 0) {
-        throw new OptimisticLockError(existing.revision + 1);
+        const fresh = this.db
+          .prepare('SELECT revision FROM projects WHERE id = ? AND org_id = ?')
+          .get(toStore.id, targetOrgId) as { revision: number } | undefined;
+        throw new OptimisticLockError(Number(fresh?.revision ?? 0));
       }
       return toStore;
+    }
+
+    if (expectedRevision !== undefined) {
+      // Never silently resurrect a project that was deleted concurrently
+      throw new OptimisticLockError(0);
     }
 
     const countRow = this.db
       .prepare('SELECT COUNT(*) as cnt FROM projects WHERE org_id = ?')
       .get(targetOrgId) as { cnt: number };
     const toStore: Project = { ...project, revision: 1, updatedAt: now };
+    const portal = extractPortalColumns(toStore);
     this.db
       .prepare(
-        "INSERT INTO projects (id, org_id, key, name, position, revision, webhook_secret, data_json, updated_at) VALUES (?, ?, ?, ?, ?, 1, '', ?, ?)"
+        `INSERT INTO projects (id, org_id, key, name, position, revision, webhook_secret, portal_token_hash, portal_enabled, portal_expires_at, data_json, updated_at)
+         VALUES (?, ?, ?, ?, ?, 1, '', ?, ?, ?, ?, ?)`
       )
-      .run(toStore.id, targetOrgId, toStore.key, toStore.name, countRow.cnt, JSON.stringify(toStore), now);
+      .run(toStore.id, targetOrgId, toStore.key, toStore.name, countRow.cnt, portal.portalTokenHash, portal.portalEnabled ? 1 : 0, portal.portalExpiresAt, JSON.stringify(toStore), now);
     return toStore;
   }
 
@@ -1137,8 +1248,36 @@ export class FlowBoardDB implements FlowBoardStore {
   }
 
   public async deleteProject(projectId: string, orgId = this.orgId): Promise<boolean> {
-    const info = this.db.prepare('DELETE FROM projects WHERE id = ? AND org_id = ?').run(projectId, orgId);
-    return Number(info.changes) > 0;
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      const info = this.db.prepare('DELETE FROM projects WHERE id = ? AND org_id = ?').run(projectId, orgId);
+      if (Number(info.changes) === 0) {
+        this.db.exec('COMMIT');
+        return false;
+      }
+      this.db.prepare('DELETE FROM attachments WHERE project_id = ? AND org_id = ?').run(projectId, orgId);
+      const members = this.db
+        .prepare('SELECT id, project_ids_json FROM users WHERE org_id = ?')
+        .all(orgId) as Array<{ id: string; project_ids_json: string }>;
+      for (const m of members) {
+        try {
+          const ids = JSON.parse(m.project_ids_json || '[]') as string[];
+          if (ids.includes(projectId)) {
+            this.db.prepare('UPDATE users SET project_ids_json = ? WHERE id = ?').run(
+              JSON.stringify(ids.filter((pid) => pid !== projectId)),
+              m.id
+            );
+          }
+        } catch {
+          // ignore malformed JSON
+        }
+      }
+      this.db.exec('COMMIT');
+      return true;
+    } catch (err) {
+      this.db.exec('ROLLBACK');
+      throw err;
+    }
   }
 
   public async appendAudit(entry: Omit<AuditEntry, 'id' | 'timestamp'>, orgId = this.orgId): Promise<AuditEntry> {
@@ -1169,19 +1308,9 @@ export class FlowBoardDB implements FlowBoardStore {
 
   public async getAuditLogs(limit = 200, orgId = this.orgId): Promise<AuditEntry[]> {
     const rows = this.db
-      .prepare('SELECT * FROM audit_logs WHERE org_id = ? ORDER BY timestamp DESC LIMIT ?')
-      .all(orgId, limit) as unknown as AuditRow[];
-    return rows.map((r) => ({
-      id: r.id,
-      userId: r.user_id,
-      action: r.action,
-      target: r.target,
-      project: r.project,
-      projectId: r.project_id,
-      category: r.category,
-      timestamp: r.timestamp,
-      details: r.details ?? undefined,
-    }));
+      .prepare('SELECT id, user_id, action, target, project, project_id, category, timestamp, details FROM audit_logs WHERE org_id = ? ORDER BY timestamp DESC LIMIT ?')
+      .all(orgId, limit) as unknown as SharedAuditRow[];
+    return rows.map((r) => mapAuditRow(r));
   }
 
   public async addNotification(
@@ -1215,23 +1344,15 @@ export class FlowBoardDB implements FlowBoardStore {
     return full;
   }
 
-  public async getNotifications(limit = 150, orgId = this.orgId): Promise<WorkspaceNotification[]> {
-    const rows = this.db
-      .prepare('SELECT * FROM notifications WHERE org_id = ? ORDER BY created_at DESC LIMIT ?')
-      .all(orgId, limit) as unknown as NotificationRow[];
-    return rows.map((r) => ({
-      id: r.id,
-      userId: r.user_id,
-      type: r.type,
-      title: r.title,
-      body: r.body,
-      projectId: r.project_id ?? undefined,
-      taskId: r.task_id ?? undefined,
-      targetTab: (r.target_tab as ProjectTabId | null) ?? undefined,
-      targetEntityId: r.target_entity_id ?? undefined,
-      read: r.read === 1,
-      createdAt: r.created_at,
-    }));
+  public async getNotifications(limit = 150, orgId = this.orgId, userId?: string): Promise<WorkspaceNotification[]> {
+    const rows = (userId
+      ? this.db
+          .prepare('SELECT id, user_id, type, title, body, project_id, task_id, target_tab, target_entity_id, read, created_at FROM notifications WHERE org_id = ? AND user_id = ? ORDER BY created_at DESC LIMIT ?')
+          .all(orgId, userId, limit)
+      : this.db
+          .prepare('SELECT id, user_id, type, title, body, project_id, task_id, target_tab, target_entity_id, read, created_at FROM notifications WHERE org_id = ? ORDER BY created_at DESC LIMIT ?')
+          .all(orgId, limit)) as unknown as SharedNotificationRow[];
+    return rows.map((r) => mapNotificationRow(r));
   }
 
   public async markNotificationRead(id: string, userId: string): Promise<boolean> {
@@ -1252,6 +1373,13 @@ export class FlowBoardDB implements FlowBoardStore {
     this.db
       .prepare('INSERT OR IGNORE INTO reminder_log (dedupe_key, sent_at) VALUES (?, ?)')
       .run(dedupeKey, new Date().toISOString());
+  }
+
+  public async claimReminder(dedupeKey: string): Promise<boolean> {
+    const info = this.db
+      .prepare('INSERT OR IGNORE INTO reminder_log (dedupe_key, sent_at) VALUES (?, ?)')
+      .run(dedupeKey, new Date().toISOString());
+    return Number(info.changes) > 0;
   }
 
   public async saveFileRecord(rec: StoredFileRecord, orgId = this.orgId): Promise<void> {
@@ -1278,37 +1406,69 @@ export class FlowBoardDB implements FlowBoardStore {
   public async getFileRecordById(id: string, orgId?: string): Promise<StoredFileRecord | null> {
     const row = (orgId
       ? this.db.prepare('SELECT * FROM attachments WHERE id = ? AND org_id = ?').get(id, orgId)
-      : this.db.prepare('SELECT * FROM attachments WHERE id = ?').get(id)) as
-      | {
-          id: string;
-          scope: StoredFileRecord['scope'];
-          project_id: string;
-          task_id: string;
-          filename: string;
-          stored_path: string;
-          mime_type: string;
-          size: number;
-          uploaded_by: string;
-          uploaded_at: string;
-        }
-      | undefined;
-    if (!row) return null;
-    return {
-      id: row.id,
-      scope: row.scope || 'task',
-      projectId: row.project_id,
-      entityId: row.task_id,
-      filename: row.filename,
-      storedPath: row.stored_path,
-      mimeType: row.mime_type,
-      size: row.size,
-      uploadedBy: row.uploaded_by,
-      uploadedAt: row.uploaded_at,
-    };
+      : this.db.prepare('SELECT * FROM attachments WHERE id = ?').get(id)) as unknown as SharedFileRow | undefined;
+    return row ? mapFileRow(row) : null;
+  }
+
+  public async listFileRecordsByProject(projectId: string, orgId?: string): Promise<StoredFileRecord[]> {
+    const rows = (orgId
+      ? this.db.prepare('SELECT * FROM attachments WHERE project_id = ? AND org_id = ?').all(projectId, orgId)
+      : this.db.prepare('SELECT * FROM attachments WHERE project_id = ?').all(projectId)) as unknown as SharedFileRow[];
+    return rows.map((r) => mapFileRow(r));
+  }
+
+  public async listFileRecordsByOrg(orgId: string): Promise<StoredFileRecord[]> {
+    const rows = this.db.prepare('SELECT * FROM attachments WHERE org_id = ?').all(orgId) as unknown as SharedFileRow[];
+    return rows.map((r) => mapFileRow(r));
+  }
+
+  public async listAllFileRecords(): Promise<StoredFileRecord[]> {
+    const rows = this.db.prepare('SELECT * FROM attachments').all() as unknown as SharedFileRow[];
+    return rows.map((r) => mapFileRow(r));
   }
 
   public async deleteFileRecord(id: string): Promise<void> {
     this.db.prepare('DELETE FROM attachments WHERE id = ?').run(id);
+  }
+
+  public async deleteFileRecordsByProject(projectId: string, orgId?: string): Promise<void> {
+    if (orgId) {
+      this.db.prepare('DELETE FROM attachments WHERE project_id = ? AND org_id = ?').run(projectId, orgId);
+    } else {
+      this.db.prepare('DELETE FROM attachments WHERE project_id = ?').run(projectId);
+    }
+  }
+
+  public async getWorkspaceStamp(orgId: string, userId: string): Promise<string> {
+    const org = this.db.prepare('SELECT name, theme, schema_version FROM organizations WHERE id = ?').get(orgId);
+    const proj = this.db
+      .prepare("SELECT COUNT(*) AS c, COALESCE(SUM(revision), 0) AS r, COALESCE(MAX(updated_at), '') AS u FROM projects WHERE org_id = ?")
+      .get(orgId);
+    const users = this.db
+      .prepare('SELECT id, name, role, status, title, department, hourly_rate, totp_enabled, project_ids_json, notification_prefs_json, last_login_at, login_count FROM users WHERE org_id = ? ORDER BY id ASC')
+      .all(orgId);
+    const audit = this.db
+      .prepare("SELECT COUNT(*) AS c, COALESCE(MAX(timestamp), '') AS t FROM audit_logs WHERE org_id = ?")
+      .get(orgId);
+    const notifs = this.db
+      .prepare("SELECT COUNT(*) AS c, COALESCE(SUM(CASE WHEN read = 0 THEN 1 ELSE 0 END), 0) AS u, COALESCE(MAX(created_at), '') AS t FROM notifications WHERE org_id = ? AND user_id = ?")
+      .get(orgId, userId);
+    return crypto.createHash('sha256').update(JSON.stringify({ org, proj, users, audit, notifs })).digest('base64url');
+  }
+
+  public async pruneExpired(): Promise<void> {
+    const nowMs = Date.now();
+    const nowIso = new Date(nowMs).toISOString();
+    const rateCutoff = nowMs - 24 * 3_600_000;
+    const reminderCutoff = new Date(nowMs - 30 * 86_400_000).toISOString();
+    const notifCutoff = new Date(nowMs - 90 * 86_400_000).toISOString();
+    this.db.prepare('DELETE FROM sessions WHERE expires_at <= ?').run(nowIso);
+    this.db.prepare('DELETE FROM user_invites WHERE expires_at <= ?').run(nowIso);
+    this.db.prepare('DELETE FROM totp_challenges WHERE expires_at <= ?').run(nowIso);
+    this.db.prepare('DELETE FROM api_tokens WHERE expires_at IS NOT NULL AND expires_at <= ?').run(nowIso);
+    this.db.prepare('DELETE FROM rate_limits WHERE window_start < ?').run(rateCutoff);
+    this.db.prepare('DELETE FROM reminder_log WHERE sent_at < ?').run(reminderCutoff);
+    this.db.prepare('DELETE FROM notifications WHERE read = 1 AND created_at < ?').run(notifCutoff);
   }
 
   public async getSuperAdminOverview(
@@ -1320,175 +1480,37 @@ export class FlowBoardDB implements FlowBoardStore {
       .prepare('SELECT id, name, created_at FROM organizations ORDER BY created_at DESC')
       .all() as Array<{ id: string; name: string; created_at: string }>;
     const userRows = this.db
-      .prepare('SELECT * FROM users ORDER BY created_at DESC, id ASC')
-      .all() as unknown as UserRow[];
-    const sessRows = this.db
-      .prepare('SELECT user_id FROM sessions WHERE expires_at > ?')
-      .all(nowIso) as Array<{ user_id: string }>;
-    const projRows = this.db
-      .prepare('SELECT id, org_id, data_json, updated_at FROM projects')
-      .all() as Array<{ id: string; org_id: string; data_json: string; updated_at: string }>;
-    const fileRows = this.db
-      .prepare('SELECT org_id, size FROM attachments')
-      .all() as Array<{ org_id: string; size: number }>;
+      .prepare(`SELECT ${SUPER_ADMIN_USER_COLS} FROM users ORDER BY created_at DESC, id ASC`)
+      .all() as unknown as Parameters<typeof assembleSuperAdminOverview>[0]['userRows'];
+    const sessionCounts = this.db
+      .prepare('SELECT user_id, COUNT(*) AS cnt FROM sessions WHERE expires_at > ? GROUP BY user_id')
+      .all(nowIso) as Array<{ user_id: string; cnt: number }>;
+    const projectStats = this.db
+      .prepare(
+        `SELECT org_id, COUNT(*) AS project_count,
+                COALESCE(SUM(CASE WHEN json_valid(data_json) AND json_type(data_json, '$.tasks') = 'array' THEN json_array_length(data_json, '$.tasks') ELSE 0 END), 0) AS task_count,
+                MAX(updated_at) AS last_updated
+         FROM projects GROUP BY org_id`
+      )
+      .all() as Array<{ org_id: string; project_count: number; task_count: number; last_updated: string | null }>;
+    const fileStats = this.db
+      .prepare('SELECT org_id, COUNT(*) AS file_count, COALESCE(SUM(size), 0) AS total_bytes FROM attachments GROUP BY org_id')
+      .all() as Array<{ org_id: string; file_count: number; total_bytes: number }>;
     const auditRows = this.db
-      .prepare('SELECT * FROM audit_logs ORDER BY timestamp DESC LIMIT 100')
-      .all() as unknown as Array<AuditRow & { org_id: string }>;
+      .prepare('SELECT id, org_id, user_id, action, target, project, project_id, category, timestamp, details FROM audit_logs ORDER BY timestamp DESC LIMIT 100')
+      .all() as unknown as Array<SharedAuditRow & { org_id: string }>;
     const regSetting = await this.getPlatformSetting('allow_public_registration');
 
-    const orgNameById = new Map(orgs.map((o) => [o.id, o.name]));
-    const userById = new Map(userRows.map((u) => [u.id, u]));
-    const sessionsByUser = new Map<string, number>();
-    for (const s of sessRows) {
-      sessionsByUser.set(s.user_id, (sessionsByUser.get(s.user_id) || 0) + 1);
-    }
-
-    let totalTasks = 0;
-    const projectsByOrg = new Map<string, { count: number; tasks: number; lastUpdated: string | null }>();
-    for (const p of projRows) {
-      let taskCount = 0;
-      try {
-        const parsed = JSON.parse(p.data_json) as { tasks?: unknown[] };
-        if (Array.isArray(parsed.tasks)) taskCount = parsed.tasks.length;
-      } catch {
-        // leave 0 on malformed JSON
-      }
-      totalTasks += taskCount;
-      const cur = projectsByOrg.get(p.org_id) || { count: 0, tasks: 0, lastUpdated: null };
-      cur.count += 1;
-      cur.tasks += taskCount;
-      if (!cur.lastUpdated || p.updated_at > cur.lastUpdated) cur.lastUpdated = p.updated_at;
-      projectsByOrg.set(p.org_id, cur);
-    }
-
-    let totalStorageBytes = 0;
-    const filesByOrg = new Map<string, { count: number; bytes: number }>();
-    for (const f of fileRows) {
-      const sz = Number(f.size || 0);
-      totalStorageBytes += sz;
-      const cur = filesByOrg.get(f.org_id) || { count: 0, bytes: 0 };
-      cur.count += 1;
-      cur.bytes += sz;
-      filesByOrg.set(f.org_id, cur);
-    }
-
-    const nowMs = Date.now();
-    const sevenDaysMs = 7 * 86_400_000;
-    const oneDayMs = 86_400_000;
-    let activeUsers = 0;
-    let invitedUsers = 0;
-    let disabledUsers = 0;
-    let signupsLast7d = 0;
-    let activeLogins24h = 0;
-
-    const usersByOrg = new Map<string, UserRow[]>();
-    const users = userRows.map((r) => {
-      const list = usersByOrg.get(r.org_id) || [];
-      list.push(r);
-      usersByOrg.set(r.org_id, list);
-
-      if (r.status === 'active') activeUsers += 1;
-      else if (r.status === 'invited') invitedUsers += 1;
-      else if (r.status === 'disabled') disabledUsers += 1;
-      if (r.created_at && nowMs - Date.parse(r.created_at) <= sevenDaysMs) signupsLast7d += 1;
-      if (r.last_login_at && nowMs - Date.parse(r.last_login_at) <= oneDayMs) activeLogins24h += 1;
-
-      const projectIds = JSON.parse(r.project_ids_json || '[]') as string[];
-      return {
-        id: r.id,
-        orgId: r.org_id,
-        orgName: orgNameById.get(r.org_id) || r.org_id,
-        name: r.name,
-        email: r.email,
-        role: r.role,
-        isSuperAdmin: r.is_super_admin === 1,
-        title: r.title,
-        status: r.status,
-        initials: r.initials,
-        color: r.color,
-        createdAt: r.created_at || nowIso,
-        lastLoginAt: r.last_login_at ?? null,
-        loginCount: Number(r.login_count ?? 0),
-        activeSessionCount: sessionsByUser.get(r.id) || 0,
-        projectCount: r.role === 'admin' ? (projectsByOrg.get(r.org_id)?.count ?? projectIds.length) : projectIds.length,
-      };
+    return assembleSuperAdminOverview({
+      storageEngine: this.storageEngine,
+      blobStorageMode,
+      allowPublicRegistration: regSetting !== null ? regSetting === 'true' : defaultPublicRegistration,
+      orgs,
+      userRows,
+      sessionCounts,
+      projectStats,
+      fileStats,
+      auditRows,
     });
-
-    const organizations = orgs.map((o) => {
-      const members = usersByOrg.get(o.id) || [];
-      const owner = members.find((m) => m.role === 'admin') || members[0];
-      const pStats = projectsByOrg.get(o.id) || { count: 0, tasks: 0, lastUpdated: null };
-      const fStats = filesByOrg.get(o.id) || { count: 0, bytes: 0 };
-      const lastLogin = members
-        .map((m) => m.last_login_at)
-        .filter((d): d is string => Boolean(d))
-        .sort()
-        .pop();
-      const lastActivityAt =
-        lastLogin && pStats.lastUpdated
-          ? lastLogin > pStats.lastUpdated
-            ? lastLogin
-            : pStats.lastUpdated
-          : lastLogin || pStats.lastUpdated || o.created_at;
-      return {
-        id: o.id,
-        name: o.name,
-        createdAt: o.created_at,
-        ownerName: owner?.name || 'Unassigned',
-        ownerEmail: owner?.email || '',
-        memberCount: members.length,
-        projectCount: pStats.count,
-        taskCount: pStats.tasks,
-        fileCount: fStats.count,
-        storageBytes: fStats.bytes,
-        lastActivityAt,
-      };
-    });
-
-    const recentActivity = auditRows.map((a) => {
-      const actor = userById.get(a.user_id);
-      return {
-        id: a.id,
-        orgId: a.org_id,
-        orgName: orgNameById.get(a.org_id) || a.org_id,
-        userId: a.user_id,
-        actorName: actor?.name || 'System',
-        actorEmail: actor?.email || '',
-        action: a.action,
-        target: a.target,
-        project: a.project,
-        category: a.category,
-        timestamp: a.timestamp,
-        details: a.details ?? undefined,
-      };
-    });
-
-    const allowPublicRegistration =
-      regSetting !== null ? regSetting === 'true' : defaultPublicRegistration;
-
-    return {
-      metrics: {
-        totalUsers: userRows.length,
-        activeUsers,
-        invitedUsers,
-        disabledUsers,
-        totalOrganizations: orgs.length,
-        activeSessions: sessRows.length,
-        totalProjects: projRows.length,
-        totalTasks,
-        totalFiles: fileRows.length,
-        totalStorageBytes,
-        signupsLast7d,
-        activeLogins24h,
-      },
-      settings: {
-        allowPublicRegistration,
-        storageEngine: this.storageEngine,
-        blobStorageMode,
-      },
-      organizations,
-      users,
-      recentActivity,
-    };
   }
 }

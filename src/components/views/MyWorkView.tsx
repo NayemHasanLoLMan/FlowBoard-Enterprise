@@ -50,8 +50,9 @@ export function MyWorkView({ projects, currentUser, onOpenTask }: MyWorkViewProp
     return all;
   }, [projects, currentUser.id, range, thisWeek, lastWeek]);
 
-  const totalLogged = myTimeLogs.reduce((s, l) => s + l.hours, 0);
-  const billableLogged = myTimeLogs.filter((l) => l.billable !== false).reduce((s, l) => s + l.hours, 0);
+  const activeTimeLogs = myTimeLogs.filter((l) => l.status !== 'rejected');
+  const totalLogged = activeTimeLogs.reduce((s, l) => s + l.hours, 0);
+  const billableLogged = activeTimeLogs.filter((l) => l.billable !== false).reduce((s, l) => s + l.hours, 0);
 
   return (
     <div className="p-6 lg:p-8 max-w-[1440px] mx-auto space-y-6">

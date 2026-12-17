@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
-import { fireEvent, render, screen } from '@testing-library/react';
-import { describe, expect, it, vi } from 'vitest';
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { getPermissions } from '../constants/rbac';
 import { getInitialData } from '../data/seed';
 import { ProjectDocsTab } from './project/ProjectDocsTab';
@@ -11,6 +11,8 @@ import { ProductOverviewPage } from './views/ProductOverviewPage';
 import { getProjectFinancials } from '../utils/financials';
 
 describe('UI Security & Rendering Components', () => {
+  afterEach(() => cleanup());
+
   it('masks hourly rates in ProjectResourcesTab for Viewer role', () => {
     const data = getInitialData();
     const viewerPerms = getPermissions('viewer');
@@ -148,5 +150,24 @@ describe('UI Security & Rendering Components', () => {
 
     fireEvent.click(screen.getByRole('button', { name: /Create free workspace/i }));
     expect(onOpenAuth).toHaveBeenCalledWith('register');
+    expect(screen.queryByRole('button', { name: /Toggle language/i })).not.toBeInTheDocument();
+  });
+
+  it('hides duplicate Sign in button on ProductOverviewPage when public registration is disabled', () => {
+    const view = render(
+      <ProductOverviewPage
+        theme="light"
+        onToggleTheme={vi.fn()}
+        allowDemoLogin={false}
+        allowPublicRegistration={false}
+        demoUsers={[]}
+        onDemoLogin={vi.fn()}
+        onOpenAuth={vi.fn()}
+      />
+    );
+    expect(view.getByRole('button', { name: 'Sign in to workspace' })).toBeInTheDocument();
+    // Header "Sign in" + closing CTA "Sign in" remain; the duplicate secondary hero "Sign in" is gone
+    expect(view.getAllByRole('button', { name: /^Sign in$/i })).toHaveLength(2);
+    expect(view.getByText(/Active sprint: 23 \/ 29 pts/i)).toBeInTheDocument();
   });
 });

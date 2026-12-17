@@ -7,6 +7,7 @@ import path from 'node:path';
 import type { Express } from 'express';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createServerApp } from './app';
+import { parseCookieHeader, safeEqual } from './auth';
 import { DEFAULT_SEED_PASSWORD } from './db';
 import { formatIcsDateTime } from './ics';
 import { buildSafeContentDisposition, LocalDiskStorage, validateUploadedBuffer, validateUploadedFile } from './storage';
@@ -25,7 +26,7 @@ interface InjectResponse {
  */
 function injectRequest(
   app: Express,
-  options: { method: string; url: string; headers?: Record<string, string>; body?: unknown }
+  options: { method: string; url: string; headers?: Record<string, string>; body?: unknown; omitOrigin?: boolean }
 ): Promise<InjectResponse> {
   return new Promise((resolve, reject) => {
     const socket = new Socket();
@@ -33,10 +34,22 @@ function injectRequest(
     req.method = options.method;
     req.url = options.url;
     const rawBody = options.body !== undefined ? JSON.stringify(options.body) : '';
+    const rawHeaders = Object.fromEntries(Object.entries(options.headers || {}).map(([k, v]) => [k.toLowerCase(), v]));
+    const hostHeader = rawHeaders.host || 'localhost:4000';
+    const methodUpper = options.method.toUpperCase();
+    const needsOrigin =
+      !options.omitOrigin &&
+      Boolean(rawHeaders.cookie) &&
+      !rawHeaders.origin &&
+      !rawHeaders['sec-fetch-site'] &&
+      methodUpper !== 'GET' &&
+      methodUpper !== 'HEAD' &&
+      methodUpper !== 'OPTIONS';
     req.headers = {
-      host: 'localhost:4000',
+      host: hostHeader,
+      ...(needsOrigin ? { origin: `http://${hostHeader}` } : {}),
       ...(rawBody ? { 'content-type': 'application/json', 'content-length': String(Buffer.byteLength(rawBody)) } : {}),
-      ...Object.fromEntries(Object.entries(options.headers || {}).map(([k, v]) => [k.toLowerCase(), v])),
+      ...rawHeaders,
     };
 
     const res = new http.ServerResponse(req);
@@ -268,8 +281,15 @@ describe('FlowBoard Enterprise Backend API & RBAC Integration Suite', () => {
       headers: { Cookie: dev.cookie },
     });
     expect(mergeRes.status).toBe(200);
-    const mergeBody = mergeRes.body as unknown as { triggered: string[] };
-    expect(mergeBody.triggered).toContain('Auto-Close Linked Task on PR Merge');
+    const mergeBody = mergeRes.body as unknown as {
+      triggered: string[];
+      workspace: { projects: Array<{ id: string; tasks: Array<{ key: string; columnId: string }> }> };
+    };
+    // Developers without canManageAutomations do not receive internal automation rule names,
+    // while the linked task still transitions to Done.
+    expect(mergeBody.triggered).toEqual([]);
+    const p1After = mergeBody.workspace.projects.find((p) => p.id === 'p1');
+    expect(p1After?.tasks.find((t) => t.key === 'FLW-101')?.columnId).toBe('p1-done');
   });
 
   it('enforces optimistic locking (409), strict task PATCH allowlist, and safe file headers', async () => {
@@ -1278,24 +1298,28 @@ describe('FlowBoard Enterprise Backend API & RBAC Integration Suite', () => {
     });
     expect(setup2fa.status).toBe(200);
     const secret = String(setup2fa.body.secret || '');
+    const setupToken = String(setup2fa.body.setupToken || '');
     const recoveryCodes = setup2fa.body.recoveryCodes as string[];
     expect(secret.length).toBeGreaterThanOrEqual(16);
+    expect(setupToken.length).toBeGreaterThan(10);
     expect(recoveryCodes).toHaveLength(8);
+    expect(recoveryCodes[0]).toMatch(/^[A-F0-9]{4}-[A-F0-9]{4}-[A-F0-9]{4}-[A-F0-9]{4}$/);
 
     const badEnable = await injectRequest(app, {
       method: 'POST',
       url: '/api/v1/auth/2fa/enable',
       headers: { Cookie: admin.cookie },
-      body: { secret, code: '000000', recoveryCodes },
+      body: { currentPassword: DEFAULT_SEED_PASSWORD, setupToken, code: '000000' },
     });
     expect(badEnable.status).toBe(400);
 
-    const validCode = computeTotpCode(secret);
+    const t0 = Date.now();
+    const validCode = computeTotpCode(secret, t0);
     const okEnable = await injectRequest(app, {
       method: 'POST',
       url: '/api/v1/auth/2fa/enable',
       headers: { Cookie: admin.cookie },
-      body: { secret, code: validCode, recoveryCodes },
+      body: { currentPassword: DEFAULT_SEED_PASSWORD, setupToken, code: validCode },
     });
     expect(okEnable.status).toBe(200);
     expect((okEnable.body.user as { totpEnabled?: boolean }).totpEnabled).toBe(true);
@@ -1310,36 +1334,55 @@ describe('FlowBoard Enterprise Backend API & RBAC Integration Suite', () => {
     expect(loginStep1.body.requiresTotp).toBe(true);
     const challengeToken = String(loginStep1.body.challengeToken || '');
 
-    // Verify with real TOTP code succeeds
+    // Verify with next-step TOTP code succeeds (enrollment step cannot be replayed)
+    const nextStepCode = computeTotpCode(secret, t0 + 30_000);
     const verifyOk = await injectRequest(app, {
       method: 'POST',
       url: '/api/v1/auth/verify-2fa',
-      body: { challengeToken, code: computeTotpCode(secret) },
+      body: { challengeToken, code: nextStepCode },
     });
     expect(verifyOk.status).toBe(200);
     expect(verifyOk.headers['set-cookie']).toBeTruthy();
 
-    // Recovery code works ONCE and fails on reuse
+    // Challenge token is single-use (replay must fail)
+    const replayChallenge = await injectRequest(app, {
+      method: 'POST',
+      url: '/api/v1/auth/verify-2fa',
+      body: { challengeToken, code: recoveryCodes[0] },
+    });
+    expect(replayChallenge.status).toBe(401);
+
+    // Recovery code works ONCE with a fresh challenge and fails on reuse
+    const loginStep2 = await injectRequest(app, {
+      method: 'POST',
+      url: '/api/v1/auth/login',
+      body: { email: 'alex@flowboard.io', password: DEFAULT_SEED_PASSWORD },
+    });
     const recOk = await injectRequest(app, {
       method: 'POST',
       url: '/api/v1/auth/verify-2fa',
-      body: { challengeToken, code: recoveryCodes[0] },
+      body: { challengeToken: String(loginStep2.body.challengeToken || ''), code: recoveryCodes[0] },
     });
     expect(recOk.status).toBe(200);
 
+    const loginStep3 = await injectRequest(app, {
+      method: 'POST',
+      url: '/api/v1/auth/login',
+      body: { email: 'alex@flowboard.io', password: DEFAULT_SEED_PASSWORD },
+    });
     const recReuse = await injectRequest(app, {
       method: 'POST',
       url: '/api/v1/auth/verify-2fa',
-      body: { challengeToken, code: recoveryCodes[0] },
+      body: { challengeToken: String(loginStep3.body.challengeToken || ''), code: recoveryCodes[0] },
     });
     expect(recReuse.status).toBe(401);
 
-    // Disable 2FA cleanly
+    // Disable 2FA requires current password AND valid TOTP or recovery code
     const disable2fa = await injectRequest(app, {
       method: 'POST',
       url: '/api/v1/auth/2fa/disable',
       headers: { Cookie: admin.cookie },
-      body: { currentPassword: DEFAULT_SEED_PASSWORD },
+      body: { currentPassword: DEFAULT_SEED_PASSWORD, code: recoveryCodes[1] },
     });
     expect(disable2fa.status).toBe(200);
     expect((disable2fa.body.user as { totpEnabled?: boolean }).totpEnabled).toBe(false);
@@ -1532,9 +1575,7 @@ describe('FlowBoard Enterprise Backend API & RBAC Integration Suite', () => {
         url: `/api/v1/projects/${project.id}/compliance-pack?format=json`,
         headers: { Cookie: dev.cookie },
       });
-      expect(devPackJson.status).toBe(200);
-      expect(devPackJson.body.financials).toBeNull();
-      expect(devPackJson.body.expenses).toBeNull();
+      expect(devPackJson.status).toBe(403);
 
       const adminPackHtml = await injectRequest(b2App, {
         method: 'GET',
@@ -1937,6 +1978,324 @@ describe('FlowBoard Enterprise Backend API & RBAC Integration Suite', () => {
     } finally {
       b5Inst.wss?.close();
       await b5Inst.db.close();
+    }
+  });
+
+  it('Deep audit regressions: security, guardrails, 2FA replay, ETag, ICS DST, and idempotency', async () => {
+    const regInst = createServerApp({
+      dbPath: ':memory:',
+      uploadsDir: path.join(os.tmpdir(), `flowboard-reg-${Date.now()}`),
+      allowDemoLogin: true,
+    });
+    const rApp = regInst.app;
+    const rLogin = async (email: string) => {
+      const res = await injectRequest(rApp, {
+        method: 'POST',
+        url: '/api/v1/auth/login',
+        body: { email, password: DEFAULT_SEED_PASSWORD },
+      });
+      expect(res.status).toBe(200);
+      const raw = res.headers['set-cookie'];
+      const cookie = (Array.isArray(raw) ? raw[0] : String(raw || '')).split(';')[0];
+      return { cookie, body: res.body };
+    };
+
+    try {
+      // Pure helper guards: malformed cookie, multi-byte UTF-8 safeEqual, strict file extension allowlist, ICS midnight/DST
+      expect(parseCookieHeader('flowboard_sid=abc; bad=%E0%A4%A; ok=1')).toEqual({ flowboard_sid: 'abc', ok: '1' });
+      expect(safeEqual('a', 'é')).toBe(false);
+      expect(safeEqual('héllo', 'héllo')).toBe(true);
+      expect(validateUploadedBuffer(Buffer.from('PK\x03\x04dummy'), 'evil.jar', 'any').ok).toBe(false);
+      expect(validateUploadedBuffer(Buffer.from('%PDF-1.7\n'), 'spec.pdf.', 'any').ok).toBe(false);
+      expect(formatIcsDateTime('2026-06-15', '00:30', 0, 'UTC')).toBe('20260615T003000Z');
+      expect(formatIcsDateTime('2026-03-08', '02:30', 0, 'America/New_York')).toBe('20260308T073000Z');
+
+      const admin = await rLogin('alex@flowboard.io');
+      const dev = await rLogin('marcus@flowboard.io');
+
+      // CSRF rejects cookie-authenticated mutation missing Origin / sec-fetch-site
+      const noOrigin = await injectRequest(rApp, {
+        method: 'PATCH',
+        url: '/api/v1/projects/p1',
+        headers: { Cookie: admin.cookie },
+        body: { health: 'at-risk' },
+        omitOrigin: true,
+      });
+      expect(noOrigin.status).toBe(403);
+
+      // Workspace ETag / 304 Not Modified
+      const ws1 = await injectRequest(rApp, { method: 'GET', url: '/api/v1/workspace', headers: { Cookie: admin.cookie } });
+      expect(ws1.status).toBe(200);
+      const etag = String(ws1.headers.etag || '');
+      expect(etag.length).toBeGreaterThan(0);
+      const ws304 = await injectRequest(rApp, {
+        method: 'GET',
+        url: '/api/v1/workspace',
+        headers: { Cookie: admin.cookie, 'If-None-Match': etag },
+      });
+      expect(ws304.status).toBe(304);
+
+      // Non-super-admin org_default admin cannot reset workspace (403)
+      const invRes = await injectRequest(rApp, {
+        method: 'POST',
+        url: '/api/v1/users',
+        headers: { Cookie: admin.cookie },
+        body: { name: 'Local Admin', email: 'localadmin@flowboard.io', role: 'admin', title: 'Admin' },
+      });
+      expect(invRes.status).toBe(201);
+      const actRes = await injectRequest(rApp, {
+        method: 'POST',
+        url: '/api/v1/auth/accept-invite',
+        body: { token: String(invRes.body.inviteToken), password: DEFAULT_SEED_PASSWORD },
+      });
+      const localCookie = (Array.isArray(actRes.headers['set-cookie']) ? actRes.headers['set-cookie'][0] : String(actRes.headers['set-cookie'] || '')).split(';')[0];
+      const badReset = await injectRequest(rApp, {
+        method: 'POST',
+        url: '/api/v1/workspace/reset',
+        headers: { Cookie: localCookie },
+      });
+      expect(badReset.status).toBe(403);
+
+      // PAT rejected on 2FA setup/enable; 2FA enable rejects bad password and replays
+      const patRes = await injectRequest(rApp, {
+        method: 'POST',
+        url: '/api/v1/auth/tokens',
+        headers: { Cookie: admin.cookie },
+        body: { name: 'RegTest PAT' },
+      });
+      expect(patRes.status).toBe(201);
+      const pat = String(patRes.body.token);
+      const pat2fa = await injectRequest(rApp, {
+        method: 'POST',
+        url: '/api/v1/auth/2fa/setup',
+        headers: { Authorization: `Bearer ${pat}` },
+      });
+      expect(pat2fa.status).toBe(403);
+
+      const s2 = await injectRequest(rApp, { method: 'POST', url: '/api/v1/auth/2fa/setup', headers: { Cookie: admin.cookie } });
+      const sec2 = String(s2.body.secret);
+      const tok2 = String(s2.body.setupToken);
+      const tBase = Date.now();
+      const wrongPwEnable = await injectRequest(rApp, {
+        method: 'POST',
+        url: '/api/v1/auth/2fa/enable',
+        headers: { Cookie: admin.cookie },
+        body: { currentPassword: 'WrongPassword1!', setupToken: tok2, code: computeTotpCode(sec2, tBase) },
+      });
+      expect(wrongPwEnable.status).toBe(401);
+      const okEn = await injectRequest(rApp, {
+        method: 'POST',
+        url: '/api/v1/auth/2fa/enable',
+        headers: { Cookie: admin.cookie },
+        body: { currentPassword: DEFAULT_SEED_PASSWORD, setupToken: tok2, code: computeTotpCode(sec2, tBase) },
+      });
+      expect(okEn.status).toBe(200);
+      const c1 = await injectRequest(rApp, {
+        method: 'POST',
+        url: '/api/v1/auth/login',
+        body: { email: 'alex@flowboard.io', password: DEFAULT_SEED_PASSWORD },
+      });
+      // Replaying same-step TOTP code used at enrollment must fail
+      const replayStep = await injectRequest(rApp, {
+        method: 'POST',
+        url: '/api/v1/auth/verify-2fa',
+        body: { challengeToken: String(c1.body.challengeToken), code: computeTotpCode(sec2, tBase) },
+      });
+      expect(replayStep.status).toBe(401);
+      // Disabling without code must fail
+      const disNoCode = await injectRequest(rApp, {
+        method: 'POST',
+        url: '/api/v1/auth/2fa/disable',
+        headers: { Cookie: admin.cookie },
+        body: { currentPassword: DEFAULT_SEED_PASSWORD },
+      });
+      expect(disNoCode.status).toBe(400);
+
+      // Guardrails enforced on PATCH /tasks, POST /tasks/bulk move, and MCP update_task; bogus columns -> 404; sprintId: null clears
+      const rulesRes = await injectRequest(rApp, {
+        method: 'PATCH',
+        url: '/api/v1/projects/p1',
+        headers: { Cookie: admin.cookie },
+        body: {
+          workflowRules: {
+            requireAssigneeForInProgress: false,
+            requireNoOpenBlockersForDone: false,
+            requireSubtasksDoneForDone: true,
+            requireLinkedPrMergedForDone: false,
+            requireReleaseGateToShip: false,
+            allowPmOverride: true,
+          },
+        },
+      });
+      expect(rulesRes.status).toBe(200);
+      const createdTask = await injectRequest(rApp, {
+        method: 'POST',
+        url: '/api/v1/projects/p1/tasks',
+        headers: { Cookie: dev.cookie },
+        body: {
+          title: 'Guarded task',
+          description: '',
+          columnId: 'p1-todo',
+          sprintId: 'sp1',
+          priority: 'high',
+          assigneeId: 'u2',
+          startDate: '2026-12-01',
+          dueDate: '2026-12-10',
+          storyPoints: 3,
+          tags: [],
+          subtasks: [{ id: 's1', text: 'Finish docs', done: false }],
+        },
+      });
+      expect(createdTask.status).toBe(201);
+      const tid = (createdTask.body.task as { id: string }).id;
+
+      const patchGuard = await injectRequest(rApp, {
+        method: 'PATCH',
+        url: `/api/v1/projects/p1/tasks/${tid}`,
+        headers: { Cookie: dev.cookie },
+        body: { columnId: 'p1-done' },
+      });
+      expect(patchGuard.status).toBe(422);
+
+      const patchBogusCol = await injectRequest(rApp, {
+        method: 'PATCH',
+        url: `/api/v1/projects/p1/tasks/${tid}`,
+        headers: { Cookie: dev.cookie },
+        body: { columnId: 'no-such-column' },
+      });
+      expect(patchBogusCol.status).toBe(404);
+
+      const bulkGuard = await injectRequest(rApp, {
+        method: 'POST',
+        url: '/api/v1/projects/p1/tasks/bulk',
+        headers: { Cookie: dev.cookie },
+        body: { taskIds: [tid], action: 'move', value: 'p1-done' },
+      });
+      expect(bulkGuard.status).toBe(422);
+
+      const mcpGuard = await injectRequest(rApp, {
+        method: 'POST',
+        url: '/api/v1/mcp',
+        headers: { Authorization: `Bearer ${pat}` },
+        body: { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'update_task', arguments: { projectId: 'p1', taskId: tid, columnId: 'p1-done' } } },
+      });
+      expect((mcpGuard.body.result as { isError?: boolean })?.isError).toBe(true);
+
+      const clearSprint = await injectRequest(rApp, {
+        method: 'PATCH',
+        url: `/api/v1/projects/p1/tasks/${tid}`,
+        headers: { Cookie: dev.cookie },
+        body: { sprintId: null },
+      });
+      expect(clearSprint.status).toBe(200);
+      expect((clearSprint.body.task as { sprintId?: string }).sprintId).toBeUndefined();
+
+      // Dev cannot bypass requirement approval or mitigate/downgrade critical Security issue
+      const reqCr = await injectRequest(rApp, {
+        method: 'POST',
+        url: '/api/v1/projects/p1/requirements',
+        headers: { Cookie: admin.cookie },
+        body: { title: 'Audit lock', statement: 'Must stay approved', type: 'non_functional', priority: 'high', acceptanceCriteria: ['Verified'] },
+      });
+      expect(reqCr.status).toBe(201);
+      const reqId = (reqCr.body.requirement as { id: string }).id;
+      const bypassReq = await injectRequest(rApp, {
+        method: 'PATCH',
+        url: `/api/v1/projects/p1/requirements/${reqId}`,
+        headers: { Cookie: dev.cookie },
+        body: { status: 'in_sprint' },
+      });
+      expect(bypassReq.status).toBe(403);
+
+      const secIss = await injectRequest(rApp, {
+        method: 'POST',
+        url: '/api/v1/projects/p1/issues',
+        headers: { Cookie: admin.cookie },
+        body: { title: 'Token leak', type: 'Security', severity: 'critical', assigneeId: 'u2', linkedTaskKey: '' },
+      });
+      const issId = (secIss.body.issue as { id: string }).id;
+      expect(
+        (await injectRequest(rApp, { method: 'PATCH', url: `/api/v1/projects/p1/issues/${issId}`, headers: { Cookie: dev.cookie }, body: { status: 'Mitigated' } })).status
+      ).toBe(403);
+      expect(
+        (await injectRequest(rApp, { method: 'PATCH', url: `/api/v1/projects/p1/issues/${issId}`, headers: { Cookie: dev.cookie }, body: { severity: 'low' } })).status
+      ).toBe(403);
+
+      // Second active sprint -> 409; expense & PR merge replay -> 409
+      const dupSprint = await injectRequest(rApp, {
+        method: 'POST',
+        url: '/api/v1/projects/p1/sprints',
+        headers: { Cookie: admin.cookie },
+        body: { name: 'Overlap', goal: 'Test', startDate: '2026-12-01', endDate: '2026-12-14', status: 'active' },
+      });
+      expect(dupSprint.status).toBe(409);
+
+      const expRes = await injectRequest(rApp, {
+        method: 'POST',
+        url: '/api/v1/projects/p1/expenses',
+        headers: { Cookie: localCookie },
+        body: { title: 'Test SSL', category: 'Security', amount: 50 },
+      });
+      expect(expRes.status).toBe(201);
+      const expId = (expRes.body.expense as { id: string }).id;
+      expect(
+        (await injectRequest(rApp, { method: 'PATCH', url: `/api/v1/projects/p1/expenses/${expId}`, headers: { Cookie: admin.cookie }, body: { status: 'Approved' } })).status
+      ).toBe(200);
+      expect(
+        (await injectRequest(rApp, { method: 'PATCH', url: `/api/v1/projects/p1/expenses/${expId}`, headers: { Cookie: admin.cookie }, body: { status: 'Rejected' } })).status
+      ).toBe(409);
+
+      expect((await injectRequest(rApp, { method: 'POST', url: '/api/v1/projects/p1/repo/prs/pr1/merge', headers: { Cookie: admin.cookie } })).status).toBe(200);
+      expect((await injectRequest(rApp, { method: 'POST', url: '/api/v1/projects/p1/repo/prs/pr1/merge', headers: { Cookie: admin.cookie } })).status).toBe(409);
+
+      // Compliance pack strictly scopes audit log by projectId (renaming Project A to Project B's name cannot leak logs)
+      const projB = await injectRequest(rApp, {
+        method: 'POST',
+        url: '/api/v1/projects',
+        headers: { Cookie: admin.cookie },
+        body: { name: 'SecretVault', key: 'SVT', color: '#10b981', totalBudget: 1000, template: 'blank' },
+      });
+      const projBId = (projB.body.project as { id: string }).id;
+      await injectRequest(rApp, {
+        method: 'POST',
+        url: `/api/v1/projects/${projBId}/docs`,
+        headers: { Cookie: admin.cookie },
+        body: { title: 'TOP_SECRET_DOC_999', category: 'General', content: 'x' },
+      });
+      await injectRequest(rApp, {
+        method: 'PATCH',
+        url: '/api/v1/projects/p1',
+        headers: { Cookie: admin.cookie },
+        body: { name: 'SecretVault' },
+      });
+      const packP1 = await injectRequest(rApp, {
+        method: 'GET',
+        url: '/api/v1/projects/p1/compliance-pack?format=json',
+        headers: { Cookie: admin.cookie },
+      });
+      expect(packP1.status).toBe(200);
+      expect(JSON.stringify(packP1.body)).not.toContain('TOP_SECRET_DOC_999');
+      const packB = await injectRequest(rApp, {
+        method: 'GET',
+        url: `/api/v1/projects/${projBId}/compliance-pack?format=json`,
+        headers: { Cookie: admin.cookie },
+      });
+      expect(packB.status).toBe(200);
+      expect(JSON.stringify(packB.body)).toContain('TOP_SECRET_DOC_999');
+
+      // MCP get_evm_financials exposes pendingExpenseCount alongside pendingExpenses dollar amount
+      const evmRes = await injectRequest(rApp, {
+        method: 'POST',
+        url: '/api/v1/mcp',
+        headers: { Authorization: `Bearer ${pat}` },
+        body: { jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'get_evm_financials', arguments: { projectId: 'p1' } } },
+      });
+      const evmJson = JSON.parse((evmRes.body.result as { content: Array<{ text: string }> }).content[0].text) as Record<string, unknown>;
+      expect(typeof evmJson.pendingExpenseCount).toBe('number');
+      expect(typeof evmJson.pendingExpenses).toBe('number');
+    } finally {
+      regInst.wss?.close();
+      await regInst.db.close();
     }
   });
 });

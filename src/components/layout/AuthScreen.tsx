@@ -92,7 +92,12 @@ export function AuthScreen({ initialMode, onBackToOverview }: AuthScreenProps = 
         setRecoveryNotice(res.message);
         addToast('Recovery instructions dispatched', 'success');
       } else if (mode === 'invite') {
-        await acceptInvite(inviteToken.trim(), password);
+        const res = await acceptInvite(inviteToken.trim(), password);
+        if (res.requiresTotp && res.challengeToken) {
+          setTotpChallenge(res.challengeToken);
+          setTotpCode('');
+          setMode('totp');
+        }
       } else {
         await register({
           name,
@@ -335,7 +340,7 @@ export function AuthScreen({ initialMode, onBackToOverview }: AuthScreenProps = 
               {mode === 'login'
                 ? 'Enter your workspace credentials to continue'
                 : mode === 'totp'
-                ? 'Enter the 6-digit code from your authenticator app or an 8-character recovery code'
+                ? 'Enter the 6-digit code from your authenticator app or a recovery code'
                 : mode === 'forgot'
                 ? 'Enter your work email to receive a single-use password reset link'
                 : mode === 'invite'

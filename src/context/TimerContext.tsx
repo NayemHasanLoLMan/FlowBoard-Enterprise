@@ -19,8 +19,14 @@ const TimerContext = createContext<TimerContextValue | null>(null);
 export function TimerProvider({ children }: { children: React.ReactNode }) {
   const { currentUser, perms, applyWorkspace, addToast } = useWorkspace();
   const [activeTimer, setActiveTimer] = useState<ActiveTimer | null>(null);
+  const currentUserId = currentUser?.id ?? null;
+  const [timerOwnerId, setTimerOwnerId] = useState<string | null>(currentUserId);
+  if (timerOwnerId !== currentUserId) {
+    setTimerOwnerId(currentUserId);
+    if (activeTimer) setActiveTimer(null);
+  }
 
-  const effectiveTimer = currentUser ? activeTimer : null;
+  const effectiveTimer = currentUser && timerOwnerId === currentUser.id ? activeTimer : null;
   const isRunning = Boolean(effectiveTimer);
   useEffect(() => {
     if (!isRunning) return;
@@ -49,6 +55,7 @@ export function TimerProvider({ children }: { children: React.ReactNode }) {
         addToast(`Automation ran: ${res.triggered[0]}`, 'info');
       }
     } catch (err) {
+      setActiveTimer((prev) => prev ?? snapshot);
       addToast(err instanceof Error ? err.message : 'Failed to save timer log', 'error');
     }
   }, [effectiveTimer, currentUser, applyWorkspace, addToast]);

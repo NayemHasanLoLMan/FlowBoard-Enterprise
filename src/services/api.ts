@@ -52,16 +52,28 @@ export class ApiError extends Error {
 }
 
 const projectRevisions = new Map<string, number>();
+const projectQueues = new Map<string, Promise<unknown>>();
+let workspaceEtag: string | null = null;
+let cachedWorkspace: WorkspaceData | null = null;
+
+export function clearProjectRevisions(): void {
+  projectRevisions.clear();
+  workspaceEtag = null;
+  cachedWorkspace = null;
+}
 
 export function syncProjectRevisions(workspace: WorkspaceData): void {
   for (const p of workspace.projects) {
     if (typeof p.revision === 'number') {
-      projectRevisions.set(p.id, p.revision);
+      const prev = projectRevisions.get(p.id);
+      if (prev === undefined || p.revision > prev) {
+        projectRevisions.set(p.id, p.revision);
+      }
     }
   }
 }
 
-async function request<T>(url: string, init: RequestInit = {}, projectIdForLock?: string): Promise<T> {
+async function executeRequest<T>(url: string, init: RequestInit = {}, projectIdForLock?: string): Promise<T> {
   const headers = new Headers(init.headers);
   if (!(init.body instanceof FormData) && init.body && !headers.has('Content-Type')) {
     headers.set('Content-Type', 'application/json');
@@ -92,11 +104,31 @@ async function request<T>(url: string, init: RequestInit = {}, projectIdForLock?
     );
   }
   const maybeWs = (json as { workspace?: WorkspaceData }).workspace;
-  if (maybeWs) syncProjectRevisions(maybeWs);
+  if (maybeWs) {
+    syncProjectRevisions(maybeWs);
+    workspaceEtag = null;
+    cachedWorkspace = null;
+  }
   if (Array.isArray((json as unknown as WorkspaceData).projects)) {
     syncProjectRevisions(json as unknown as WorkspaceData);
   }
   return json as T;
+}
+
+function request<T>(url: string, init: RequestInit = {}, projectIdForLock?: string): Promise<T> {
+  if (!projectIdForLock) return executeRequest<T>(url, init);
+  const prev = projectQueues.get(projectIdForLock) ?? Promise.resolve();
+  const next = prev.then(
+    () => executeRequest<T>(url, init, projectIdForLock),
+    () => executeRequest<T>(url, init, projectIdForLock)
+  );
+  const settled = next.finally(() => {
+    if (projectQueues.get(projectIdForLock) === settled) {
+      projectQueues.delete(projectIdForLock);
+    }
+  });
+  projectQueues.set(projectIdForLock, settled);
+  return next;
 }
 
 export interface DemoUserPreview {
@@ -143,18 +175,18 @@ export const api = {
       body: JSON.stringify({ challengeToken, code }),
     }),
   setup2fa: () =>
-    request<{ secret: string; otpAuthUri: string; recoveryCodes: string[] }>('/api/v1/auth/2fa/setup', {
+    request<{ secret: string; otpAuthUri: string; recoveryCodes: string[]; setupToken: string }>('/api/v1/auth/2fa/setup', {
       method: 'POST',
     }),
-  enable2fa: (payload: { secret: string; code: string; recoveryCodes: string[] }) =>
+  enable2fa: (payload: { currentPassword: string; setupToken: string; code: string }) =>
     request<{ ok: boolean; user: User; workspace: WorkspaceData }>('/api/v1/auth/2fa/enable', {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
-  disable2fa: (currentPassword: string) =>
+  disable2fa: (payload: { currentPassword: string; code: string }) =>
     request<{ ok: boolean; user: User; workspace: WorkspaceData }>('/api/v1/auth/2fa/disable', {
       method: 'POST',
-      body: JSON.stringify({ currentPassword }),
+      body: JSON.stringify(payload),
     }),
   listApiTokens: () => request<{ tokens: PersonalApiToken[] }>('/api/v1/auth/tokens'),
   createApiToken: (name: string, expiresInDays?: number | null) =>
@@ -172,7 +204,7 @@ export const api = {
       body: JSON.stringify({ email }),
     }),
   acceptInvite: (token: string, password: string) =>
-    request<AuthResponse>('/api/v1/auth/accept-invite', { method: 'POST', body: JSON.stringify({ token, password }) }),
+    request<LoginResponse>('/api/v1/auth/accept-invite', { method: 'POST', body: JSON.stringify({ token, password }) }),
   demoLogin: (userId: string) =>
     request<AuthResponse>('/api/v1/auth/demo-login', { method: 'POST', body: JSON.stringify({ userId }) }),
   logout: () => request<{ ok: boolean }>('/api/v1/auth/logout', { method: 'POST' }),
@@ -186,15 +218,48 @@ export const api = {
       body: JSON.stringify({ currentPassword, newPassword }),
     }),
   resetUserPassword: (userId: string) =>
-    request<{ ok: boolean; resetToken: string; workspace: WorkspaceData }>(
+    request<{ ok: boolean; resetToken?: string; workspace: WorkspaceData }>(
       `/api/v1/users/${encodeURIComponent(userId)}/reset-password`,
       { method: 'POST' }
     ),
 
-  getWorkspace: () => request<WorkspaceData>('/api/v1/workspace'),
+  getWorkspace: async (): Promise<WorkspaceData> => {
+    const headers = new Headers();
+    if (workspaceEtag && cachedWorkspace) {
+      headers.set('If-None-Match', workspaceEtag);
+    }
+    const res = await fetch('/api/v1/workspace', { credentials: 'include', headers });
+    if (res.status === 304 && cachedWorkspace) {
+      return cachedWorkspace;
+    }
+    const text = await res.text();
+    let json: Record<string, unknown> = {};
+    if (text) {
+      try {
+        json = JSON.parse(text) as Record<string, unknown>;
+      } catch {
+        json = {};
+      }
+    }
+    if (!res.ok) {
+      throw new ApiError(
+        typeof json.error === 'string' ? json.error : `Request failed (${res.status})`,
+        res.status,
+        typeof json.code === 'string' ? json.code : undefined,
+        undefined,
+        json
+      );
+    }
+    const ws = json as unknown as WorkspaceData;
+    syncProjectRevisions(ws);
+    workspaceEtag = res.headers.get('etag');
+    cachedWorkspace = ws;
+    return ws;
+  },
   setTheme: (theme: ThemeMode) =>
     request<{ theme: ThemeMode }>('/api/v1/workspace/theme', { method: 'PATCH', body: JSON.stringify({ theme }) }),
-  resetWorkspace: () => request<AuthResponse>('/api/v1/workspace/reset', { method: 'POST' }),
+  resetWorkspace: () =>
+    request<AuthResponse | { ok: true; requiresLogin: true }>('/api/v1/workspace/reset', { method: 'POST' }),
 
   // Users
   createUser: (payload: {
@@ -514,7 +579,7 @@ export const api = {
   // Client Portal & Intake Triage
   updateClientPortal: (
     projectId: string,
-    patch: Partial<Omit<ClientPortalConfig, 'token'>> & { rotateToken?: boolean }
+    patch: Partial<Omit<ClientPortalConfig, 'token' | 'expiresAt'>> & { expiresAt?: string | null; rotateToken?: boolean }
   ) =>
     request<{ portal: ClientPortalConfig; workspace: WorkspaceData }>(
       `/api/v1/projects/${encodeURIComponent(projectId)}/portal`,
@@ -624,13 +689,6 @@ export const api = {
     request<{ template: TaskTemplate; workspace: WorkspaceData }>(
       `/api/v1/projects/${encodeURIComponent(projectId)}/templates`,
       { method: 'POST', body: JSON.stringify(payload) },
-      projectId
-    ),
-
-  deleteTaskTemplate: (projectId: string, tplId: string) =>
-    request<{ workspace: WorkspaceData }>(
-      `/api/v1/projects/${encodeURIComponent(projectId)}/templates/${encodeURIComponent(tplId)}`,
-      { method: 'DELETE' },
       projectId
     ),
 
@@ -902,13 +960,6 @@ export const api = {
       projectId
     ),
 
-  updateMeeting: (projectId: string, meetingId: string, patch: Record<string, unknown>) =>
-    request<{ workspace: WorkspaceData }>(
-      `/api/v1/projects/${encodeURIComponent(projectId)}/meetings/${encodeURIComponent(meetingId)}`,
-      { method: 'PATCH', body: JSON.stringify(patch) },
-      projectId
-    ),
-
   deleteMeeting: (projectId: string, meetingId: string) =>
     request<{ workspace: WorkspaceData }>(
       `/api/v1/projects/${encodeURIComponent(projectId)}/meetings/${encodeURIComponent(meetingId)}`,
@@ -1067,7 +1118,7 @@ export const api = {
     ),
 
   superAdminResetUserPassword: (userId: string) =>
-    request<{ ok: boolean; resetToken: string; overview: SuperAdminOverview }>(
+    request<{ ok: boolean; resetToken?: string; overview: SuperAdminOverview }>(
       `/api/v1/super-admin/users/${encodeURIComponent(userId)}/reset-password`,
       { method: 'POST' }
     ),

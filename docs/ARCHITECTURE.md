@@ -51,7 +51,7 @@ flowchart LR
   - Tracks `project.revision` per project in memory and attaches `X-Expected-Revision` on every project mutation.
   - On HTTP `409 OPTIMISTIC_LOCK_CONFLICT`, the server returns a fresh sanitized workspace payload so the client refreshes cleanly without silent overwrites.
 - **Pure Domain Utilities (`src/utils/`)**:
-  - `jql.ts` — JQL-style filter parser (`status`, `priority`, `assignee`, `reporter`, `type`, `sprint`, `epic`, `version`, `label`, `key`, `points` with `=`, `!=`, `~`, `AND`).
+  - `jql.ts` — JQL-style filter parser (`status`, `priority`, `assignee`, `reporter`, `type`, `sprint`, `epic`, `version`, `label`, `key`, `points` with `=`, `!=`, `~`, `>=`, `<=`, `>`, `<`, `AND`, and `sprint = active`).
   - `scheduling.ts` — Dependency cycle detection (`hasDependencyCycle`) and Critical Path Method (`computeCriticalPath`).
   - `financials.ts` — Earned Value Management (`PV`, `EV`, `AC`, `CPI`, `SPI`, `EAC`) and labor/expense aggregation.
   - `automations.ts` — Structured `WHEN → IF → THEN` rule evaluator with run logs.
@@ -62,16 +62,17 @@ flowchart LR
 
 ## Backend Architecture (`server/`)
 
-- **Database (`server/db.ts`)**:
-  - Built on Node.js native `node:sqlite` (`DatabaseSync`) with WAL mode enabled.
-  - Real relational tables for `organizations`, `users`, `sessions`, `invite_tokens`, `projects`, `audit_logs`, `notifications`, `file_records`, and `sent_reminders`.
-  - Project aggregate entities (columns, sprints, epics, releases, requirements, milestones, deliverables, tasks, issues, docs, files, expenses, meetings, repo, automations) are stored in `projects.data_json` guarded by an integer `revision` column for optimistic concurrency control (`OptimisticLockError` → HTTP `409`).
+- **Database (`server/store.ts`, `server/db.ts`, `server/postgres-db.ts`)**:
+  - Uses `PostgresStore` (`pg` against Neon Serverless PostgreSQL) whenever `DATABASE_URL` or `DATABASE_URL_POOLED` is set, and falls back to Node.js native `node:sqlite` (`DatabaseSync`, WAL mode) for local development and tests.
+  - Real relational tables for `meta`, `organizations`, `users`, `sessions`, `invite_tokens`, `api_tokens`, `totp_challenges`, `projects`, `project_secrets`, `audit_log`, `notifications`, `files`, `sent_reminders`, and `rate_limits`.
+  - Project aggregate entities (columns, sprints, epics, releases, requirements, milestones, deliverables, tasks, issues, docs, files, expenses, meetings, repo, automations) are stored in `projects.data_json` guarded by an integer `revision` column for optimistic concurrency control (`OptimisticLockError` → HTTP `409`), plus indexed `portal_token_hash` / `portal_enabled` / `portal_expires_at` columns for zero-leak client portal lookups.
+  - Sensitive credentials (`users.totp_secret`, `project_secrets.webhook_secret`) are encrypted at rest with HKDF-SHA256 + AES-256-GCM using `AUTH_SECRET`.
 - **RBAC Sanitization (`server/auth.ts`)**:
   - Every workspace response passes through `sanitizeWorkspaceForUser` before serialization.
   - Unauthorized projects, budgets, expenses, repo details, automations, restricted audit categories, and non-collaborator user records are stripped on the server.
 - **Uploads & Media (`server/storage.ts`)**:
-  - `multer` writes to `UPLOADS_DIR`, followed immediately by `validateUploadedFile()` magic-byte inspection. Invalid or dangerous files are deleted before any DB record is created.
-  - Downloads enforce `path.relative` directory containment, `X-Content-Type-Options: nosniff`, and RFC 5987 `Content-Disposition`.
+  - `multer` buffers uploads in memory (after pre-multer auth & rate-limit checks), followed immediately by `validateUploadedBuffer()` extension-allowlist + magic-byte inspection. Files persist to Vercel Private Blob (`BLOB_READ_WRITE_TOKEN`) in production or `UPLOADS_DIR` locally.
+  - Downloads enforce `path.relative` directory containment, `X-Content-Type-Options: nosniff`, `Content-Security-Policy: sandbox; default-src 'none'`, and RFC 5987 `Content-Disposition`.
 - **Calendar & Reminders (`server/ics.ts`, `server/reminders.ts`)**:
   - `formatIcsDateTime()` uses 2-pass `Intl.DateTimeFormat` to convert local IANA meeting times accurately to UTC.
   - `runReminderSweep()` runs every 5 minutes (and on-demand via `POST /api/v1/reminders/run`) with DB-backed deduplication (`sent_reminders`) and strict project-access checks.
@@ -81,6 +82,6 @@ flowchart LR
 ## Scaling Path (Future Infrastructure)
 
 When outgrowing single-node SQLite + local disk:
-1. Introduce a repository interface over `server/db.ts` and migrate module-by-module onto PostgreSQL (reconciling `server/postgres-schema.sql` with normalized tables for tasks, requirements, deliverables, releases, and meetings).
-2. Implement `StorageProvider` (`server/storage.ts`) for S3 / Cloudflare R2 with signed URLs.
-3. Move background reminders, digest emails, and outbound webhooks to a durable queue (Redis + BullMQ).
+1. Normalize high-churn project aggregate arrays (tasks, requirements, deliverables, releases, meetings) into dedicated PostgreSQL tables keyed by `project_id` and `org_id`.
+2. Move background reminders, digest emails, and outbound webhooks to a durable queue (Redis + BullMQ or Vercel Queues).
+3. Add an ephemeral PostgreSQL service to CI alongside the fast SQLite unit/integration suite.

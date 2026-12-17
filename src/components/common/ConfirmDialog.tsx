@@ -10,6 +10,10 @@ export function ConfirmDialog({ dialog, onClose }: ConfirmDialogProps) {
   const titleId = useId();
   const descId = useId();
   const cancelBtnRef = useRef<HTMLButtonElement>(null);
+  const onCloseRef = useRef(onClose);
+  useEffect(() => {
+    onCloseRef.current = onClose;
+  }, [onClose]);
 
   useEffect(() => {
     if (!dialog) return;
@@ -18,16 +22,17 @@ export function ConfirmDialog({ dialog, onClose }: ConfirmDialogProps) {
 
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
+        e.stopImmediatePropagation();
         e.stopPropagation();
-        onClose();
+        onCloseRef.current();
       }
     };
-    window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('keydown', onKeyDown, true);
     return () => {
-      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('keydown', onKeyDown, true);
       prevFocus?.focus?.();
     };
-  }, [dialog, onClose]);
+  }, [dialog]);
 
   if (!dialog) return null;
 

@@ -457,19 +457,6 @@
     }
   }
 
-  @keyframes fb-drawer-in {
-    from {
-      opacity: 0;
-      filter: blur(4px);
-      transform: translateX(36px);
-    }
-    to {
-      opacity: 1;
-      filter: blur(0);
-      transform: translateX(0);
-    }
-  }
-
   @keyframes fb-slide-over {
     from {
       opacity: 0.35;
@@ -568,10 +555,6 @@
 
   .fb-modal-enter {
     animation: fb-modal-in 320ms var(--fb-ease-out) both;
-  }
-
-  .fb-drawer-enter {
-    animation: fb-drawer-in 320ms var(--fb-ease-out) both;
   }
 
   .fb-slide-over {

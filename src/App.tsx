@@ -198,10 +198,51 @@ function WorkspaceApp() {
     return 'login';
   });
   const [pendingOps, setPendingOps] = useState(0);
+  const [wasAuthed, setWasAuthed] = useState(Boolean(currentUser));
+  const isAuthed = Boolean(currentUser);
+  if (wasAuthed !== isAuthed) {
+    setWasAuthed(isAuthed);
+    if (!isAuthed) {
+      setUnauthView('overview');
+      setAuthInitialMode('login');
+      setShowCopilot(false);
+      setShowNewTaskModal(false);
+      setShowNewProjectModal(false);
+      setShowNewIssueModal(false);
+      setShowNewExpenseModal(false);
+      setShowNewRuleModal(false);
+      setShowImportCsvModal(false);
+      setShowShortcutsModal(false);
+      setCmdOpen(false);
+      setMobileMenuOpen(false);
+    }
+  }
+
+  useEffect(() => {
+    if (isAuthed) return;
+    const onPopState = () => {
+      const params = new URLSearchParams(window.location.search);
+      if (params.get('invite')) {
+        setAuthInitialMode('invite');
+        setUnauthView('auth');
+      } else if (params.get('auth') === 'register') {
+        setAuthInitialMode('register');
+        setUnauthView('auth');
+      } else if (params.get('auth')) {
+        setAuthInitialMode('login');
+        setUnauthView('auth');
+      } else {
+        setUnauthView('overview');
+      }
+    };
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, [isAuthed]);
 
   const anyModalOpen =
     cmdOpen ||
     Boolean(activeTaskId) ||
+    showCopilot ||
     showNewTaskModal ||
     showNewProjectModal ||
     showNewIssueModal ||
@@ -212,6 +253,7 @@ function WorkspaceApp() {
     Boolean(confirmDialog);
 
   useEffect(() => {
+    if (!isAuthed) return;
     let gPrefix = false;
     let gTimer: ReturnType<typeof setTimeout> | null = null;
     const clearG = () => {
@@ -282,27 +324,62 @@ function WorkspaceApp() {
       clearG();
       window.removeEventListener('keydown', onKeyDown);
     };
-  }, [anyModalOpen, activeProject, perms.canEditTasks, setNavMode, setProjectTab]);
+  }, [isAuthed, anyModalOpen, activeProject, perms.canEditTasks, setNavMode, setProjectTab]);
 
   const activeFinancials = useMemo(
     () => (activeProject ? getProjectFinancials(activeProject, data.users) : null),
     [activeProject, data.users]
   );
 
-  const runAction = async (fn: () => Promise<void>) => {
+  const runAction = async (fn: () => Promise<void>): Promise<boolean> => {
     setPendingOps((n) => n + 1);
     try {
       await fn();
+      return true;
     } catch (err) {
       if (err instanceof ApiError && err.code === 'OPTIMISTIC_LOCK_CONFLICT' && err.workspace) {
         applyWorkspace(err.workspace);
         addToast('Project was updated by someone else — refreshed to latest version. Please retry.', 'error');
-        return;
+        return false;
       }
       addToast(err instanceof Error ? err.message : 'Operation failed', 'error');
+      return false;
     } finally {
       setPendingOps((n) => Math.max(0, n - 1));
     }
+  };
+
+  const updateTaskWithGuardrails = async (
+    projectId: string,
+    taskId: string,
+    patch: Record<string, unknown>,
+    showTriggeredToast = false
+  ): Promise<boolean> => {
+    const execUpdate = async (overrideGuardrails = false) => {
+      try {
+        const res = await api.updateTask(projectId, taskId, overrideGuardrails ? { ...patch, overrideGuardrails: true } : patch);
+        applyWorkspace(res.workspace);
+        if (showTriggeredToast && res.triggered.length > 0) {
+          addToast(`Automation ran: ${res.triggered[0]}`, 'info');
+        }
+      } catch (err) {
+        if (err instanceof ApiError && err.code === 'WORKFLOW_GUARDRAIL' && err.data?.canOverride) {
+          const violations = Array.isArray(err.data.violations) ? (err.data.violations as string[]) : [err.message];
+          setConfirmDialog({
+            title: 'Workflow Guardrail Blocked Transition',
+            message: `${violations.join(' ')} Override this guardrail and log an audit entry?`,
+            confirmLabel: 'Override & Update',
+            variant: 'danger',
+            onConfirm: () => {
+              void runAction(() => execUpdate(true));
+            },
+          });
+          return;
+        }
+        throw err;
+      }
+    };
+    return runAction(() => execUpdate(Boolean(patch.overrideGuardrails)));
   };
 
   const prefetchTab = useCallback((tab: ProjectTabId) => {
@@ -328,13 +405,23 @@ function WorkspaceApp() {
               onOpenAuth={(mode) => {
                 setAuthInitialMode(mode);
                 setUnauthView('auth');
+                const nextUrl = `/?auth=${mode}`;
+                if (window.location.pathname + window.location.search !== nextUrl) {
+                  window.history.pushState(null, '', nextUrl);
+                }
               }}
             />
           </Suspense>
         ) : (
           <AuthScreen
+            key={authInitialMode}
             initialMode={authInitialMode}
-            onBackToOverview={() => setUnauthView('overview')}
+            onBackToOverview={() => {
+              setUnauthView('overview');
+              if (window.location.pathname !== '/' || window.location.search) {
+                window.history.pushState(null, '', '/');
+              }
+            }}
           />
         )}
         <ToastStack toasts={toasts} onDismiss={dismissToast} />
@@ -535,9 +622,15 @@ function WorkspaceApp() {
               onNavigateProjectTab={navigateToProjectTab}
               onOpenCalendar={() => setNavMode('calendar')}
               onCreateTask={activeProject && perms.canEditTasks ? () => handleQuickAction('task') : undefined}
-              onOpenTeam={perms.canViewUsers ? () => setNavMode('team') : undefined}
+              onOpenTeam={() => setNavMode('team')}
               canCreateTask={Boolean(activeProject && perms.canEditTasks)}
               canManageUsers={perms.canManageUsers}
+              onMarkNotificationRead={(notifId) => {
+                void runAction(async () => {
+                  const res = await api.markNotificationRead(notifId);
+                  applyWorkspace(res.workspace);
+                });
+              }}
               onRunReminders={async () => {
                 await runAction(async () => {
                   const res = await api.runReminders();
@@ -639,14 +732,6 @@ function WorkspaceApp() {
             />
           )}
 
-          {navMode === 'superadmin' && currentUser.isSuperAdmin && (
-            <SuperAdminView
-              currentUserId={currentUser.id}
-              onToast={addToast}
-              onConfirm={setConfirmDialog}
-            />
-          )}
-
           {navMode === 'project' && !activeProject && (
             <div className="p-12 text-center text-sm text-slate-500">
               No projects are currently assigned to your account.
@@ -727,7 +812,9 @@ function WorkspaceApp() {
                       addToast(
                         patch.rotateToken
                           ? 'Client Portal link rotated (old link revoked)'
-                          : `Client Portal ${res.portal.enabled ? 'enabled' : 'disabled'}`,
+                          : patch.enabled !== undefined
+                          ? `Client Portal ${res.portal.enabled ? 'enabled' : 'disabled'}`
+                          : 'Client Portal settings saved',
                         'success'
                       );
                     });
@@ -744,13 +831,13 @@ function WorkspaceApp() {
                       );
                     });
                   }}
-                  onCreateObjective={async (payload) => {
-                    await runAction(async () => {
+                  onCreateObjective={async (payload) =>
+                    runAction(async () => {
                       const res = await api.createObjective(activeProject.id, payload);
                       applyWorkspace(res.workspace);
                       addToast(`Added OKR "${res.objective.title}"`, 'success');
-                    });
-                  }}
+                    })
+                  }
                   onUpdateObjective={async (objId, patch) => {
                     await runAction(async () => {
                       const res = await api.updateObjective(activeProject.id, objId, patch);
@@ -971,10 +1058,7 @@ function WorkspaceApp() {
                     });
                   }}
                   onUpdateTask={async (taskId, patch) => {
-                    await runAction(async () => {
-                      const res = await api.updateTask(activeProject.id, taskId, patch);
-                      applyWorkspace(res.workspace);
-                    });
+                    await updateTaskWithGuardrails(activeProject.id, taskId, patch, false);
                   }}
                   onCreateColumn={async (payload) => {
                     await runAction(async () => {
@@ -1027,13 +1111,13 @@ function WorkspaceApp() {
                   project={activeProject}
                   users={data.users}
                   perms={perms}
-                  onCreateRelease={async (payload) => {
-                    await runAction(async () => {
+                  onCreateRelease={async (payload) =>
+                    runAction(async () => {
                       const res = await api.createRelease(activeProject.id, payload);
                       applyWorkspace(res.workspace);
                       addToast(`Created release ${res.release.name}`, 'success');
-                    });
-                  }}
+                    })
+                  }
                   onUpdateRelease={async (releaseId, patch) => {
                     const execUpdate = async (force = false) => {
                       try {
@@ -1082,6 +1166,7 @@ function WorkspaceApp() {
                 <ProjectReportsTab
                   project={activeProject}
                   users={data.users}
+                  perms={perms}
                   onOpenTask={(tId) => setActiveTaskId(tId)}
                 />
               )}
@@ -1386,13 +1471,7 @@ function WorkspaceApp() {
           perms={perms}
           onClose={() => setActiveTaskId(null)}
           onUpdateTask={async (taskId, patch) => {
-            await runAction(async () => {
-              const res = await api.updateTask(activeProject.id, taskId, patch);
-              applyWorkspace(res.workspace);
-              if (res.triggered.length > 0) {
-                addToast(`Automation ran: ${res.triggered[0]}`, 'info');
-              }
-            });
+            await updateTaskWithGuardrails(activeProject.id, taskId, patch, true);
           }}
           onDeleteTask={(taskId) => {
             const snapshot = activeProject.tasks.find((t) => t.id === taskId);
@@ -1499,8 +1578,8 @@ function WorkspaceApp() {
               addToast(`Saved template "${res.template.name}"`, 'success');
             });
           }}
-          onCreate={(taskData) => {
-            void runAction(async () => {
+          onCreate={(taskData) =>
+            runAction(async () => {
               const res = await api.createTask(activeProject.id, taskData);
               applyWorkspace(res.workspace);
               setShowNewTaskModal(false);
@@ -1508,8 +1587,8 @@ function WorkspaceApp() {
               if (res.triggered.length > 0) {
                 addToast(`Automation ran: ${res.triggered[0]}`, 'info');
               }
-            });
-          }}
+            })
+          }
         />
       )}
 
@@ -1584,13 +1663,13 @@ function WorkspaceApp() {
         <ImportCsvModal
           project={activeProject}
           onClose={() => setShowImportCsvModal(false)}
-          onImport={async (tasks) => {
-            await runAction(async () => {
+          onImport={async (tasks) =>
+            runAction(async () => {
               const res = await api.importTasks(activeProject.id, tasks);
               applyWorkspace(res.workspace);
               addToast(`Imported ${res.importedCount} task(s) into ${activeProject.name}`, 'success');
-            });
-          }}
+            })
+          }
         />
       )}
 
@@ -1599,6 +1678,7 @@ function WorkspaceApp() {
       {showCopilot && activeProject && (
         <Suspense fallback={null}>
           <CopilotDrawer
+            key={activeProject.id}
             project={activeProject}
             perms={perms}
             onClose={() => setShowCopilot(false)}
@@ -1661,7 +1741,7 @@ export default function App() {
     return (
       <ErrorBoundary>
         <Suspense fallback={<WorkspaceSkeleton />}>
-          <ClientPortalView token={portalToken} />
+          <ClientPortalView key={portalToken} token={portalToken} />
         </Suspense>
       </ErrorBoundary>
     );

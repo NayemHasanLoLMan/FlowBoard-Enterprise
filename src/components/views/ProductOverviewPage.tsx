@@ -21,7 +21,6 @@ import {
 } from 'lucide-react';
 import type { DemoUserPreview } from '../../services/api';
 import type { ThemeMode } from '../../types';
-import { useLocale } from '../../utils/i18n';
 import { FlowBoardMark } from '../common/FlowBoardMark';
 
 type ShowcaseTab = 'board' | 'gate' | 'portal' | 'copilot';
@@ -115,7 +114,7 @@ const ROLE_TABS: Array<{
       'Every permission boundary is enforced server-side in Express and Neon PostgreSQL, never just hidden in the UI. Protect every account with TOTP 2FA and inspect organization telemetry from one console.',
     bullets: [
       'RFC 6238 TOTP two-factor authentication with 8 single-use hashed recovery codes',
-      'Strict script-src CSP, CSRF/CSWSH origin guards, DB-backed rate limits, and scrypt sessions',
+      'Strict script-src CSP, CSRF/CSWSH origin guards, DB-backed rate limits, and scrypt passwords & HTTP-only sessions',
       'Platform Super Admin console for multi-tenant accounts, active sessions, and storage audits',
     ],
     stamp: 'ROLE · ADMIN',
@@ -136,7 +135,6 @@ export function ProductOverviewPage({
   onDemoLogin,
   onOpenAuth,
 }: ProductOverviewPageProps) {
-  const { locale, setLocale } = useLocale();
   const [showcase, setShowcase] = useState<ShowcaseTab>('board');
   const [roleTab, setRoleTab] = useState<RoleShowcaseTab>('engineering');
   const [demoLoading, setDemoLoading] = useState(false);
@@ -180,14 +178,6 @@ export function ProductOverviewPage({
           </nav>
 
           <div className="flex items-center gap-2 sm:gap-3">
-            <button
-              type="button"
-              onClick={() => setLocale(locale === 'en' ? 'bn' : 'en')}
-              aria-label="Toggle language"
-              className="h-9 px-2.5 rounded-lg text-xs font-mono text-[#59554e] dark:text-[#b5b0a6] hover:bg-[#191817]/[0.05] dark:hover:bg-[#efebe4]/[0.06] transition-colors"
-            >
-              {locale === 'en' ? 'বাং' : 'EN'}
-            </button>
             <button
               type="button"
               onClick={() => void onToggleTheme()}
@@ -242,13 +232,15 @@ export function ProductOverviewPage({
                 {allowPublicRegistration ? 'Create free workspace' : 'Sign in to workspace'}
                 <ArrowRight className="w-4 h-4" strokeWidth={1.6} aria-hidden="true" />
               </button>
-              <button
-                type="button"
-                onClick={() => onOpenAuth('login')}
-                className="h-11 px-5 rounded-xl border border-[#191817]/[0.14] dark:border-[#efebe4]/[0.16] bg-white dark:bg-[#191817] hover:bg-[#f2f0ec] dark:hover:bg-[#22211f] text-sm font-medium transition-colors"
-              >
-                Sign in
-              </button>
+              {allowPublicRegistration && (
+                <button
+                  type="button"
+                  onClick={() => onOpenAuth('login')}
+                  className="h-11 px-5 rounded-xl border border-[#191817]/[0.14] dark:border-[#efebe4]/[0.16] bg-white dark:bg-[#191817] hover:bg-[#f2f0ec] dark:hover:bg-[#22211f] text-sm font-medium transition-colors"
+                >
+                  Sign in
+                </button>
+              )}
               {allowDemoLogin && demoUsers.length > 0 && (
                 <button
                   type="button"
@@ -303,12 +295,12 @@ export function ProductOverviewPage({
                 <div className="space-y-5">
                   <div className="flex flex-wrap items-center justify-between gap-3 text-xs">
                     <div className="flex items-center gap-3 flex-wrap">
-                      <span className="font-medium text-[#191817] dark:text-[#efebe4]">Active sprint: 24 / 29 pts</span>
+                      <span className="font-medium text-[#191817] dark:text-[#efebe4]">Active sprint: 23 / 29 pts</span>
                       <span className="font-mono text-[#69645c] dark:text-[#989389]">Avg cycle time 2.8d</span>
                       <span className="font-mono text-[#1f7a4d] dark:text-emerald-400">Strict WIP enabled</span>
                     </div>
                     <span className="font-mono text-[#69645c] dark:text-[#989389]">
-                      JQL: sprint = active AND priority &gt;= high
+                      JQL: sprint = &quot;Sprint 14&quot; AND priority &gt;= high
                     </span>
                   </div>
                   <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
@@ -317,7 +309,7 @@ export function ProductOverviewPage({
                         col: 'To do',
                         count: 2,
                         items: [
-                          { key: 'FLW-118', title: 'Export SOC-2 evidence bundle as signed HTML', pts: 5, tag: 'Compliance', prio: 'High' },
+                          { key: 'FLW-118', title: 'Export SOC-2 evidence bundle as HTML', pts: 5, tag: 'Compliance', prio: 'High' },
                           { key: 'FLW-121', title: 'Weekly Neon PITR restore drill (recurring)', pts: 2, tag: 'Recurring', prio: 'Medium' },
                         ],
                       },

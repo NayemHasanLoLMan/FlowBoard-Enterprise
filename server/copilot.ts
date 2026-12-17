@@ -7,6 +7,7 @@ import {
 } from '../src/utils/delivery.js';
 import { getProjectFinancials, isDoneColumnId } from '../src/utils/financials.js';
 import { isTaskActivelyBlocked } from '../src/utils/scheduling.js';
+import { redactRepoForProject, userCanAccessProject } from './auth.js';
 
 export type CopilotMode = 'exec_brief' | 'sprint_plan' | 'meeting_actions' | 'req_criteria';
 
@@ -75,10 +76,11 @@ function buildDeterministicCopilot(
 
   if (input.mode === 'exec_brief') {
     const pct = project.tasks.length ? Math.round((doneTasks.length / project.tasks.length) * 100) : 0;
-    const traceability = buildTraceabilityMatrix(project);
+    const scopedProject = perms.canViewRepo ? project : redactRepoForProject(project);
+    const traceability = buildTraceabilityMatrix(scopedProject);
     const reqGaps = traceability.filter((r) => r.coverage === 'gap').length;
     const unreleased = (project.releases || []).filter((r) => r.status === 'unreleased');
-    const releaseGates = unreleased.map((r) => ({ name: r.name, gate: evaluateReleaseReadiness(project, r.id) }));
+    const releaseGates = unreleased.map((r) => ({ name: r.name, gate: evaluateReleaseReadiness(scopedProject, r.id) }));
 
     const highlights: string[] = [
       `Delivery progress: ${doneTasks.length}/${project.tasks.length} issues complete (${pct}%), average cycle time ${cycle.avgCycleDays}d.`,
@@ -317,7 +319,7 @@ async function tryGeminiCopilot(
     },
     userInstruction: sanitizeUserText(input.prompt, 2000),
     budgetAccessAllowed: perms.canViewBudget,
-    teamCount: users.filter((u) => u.status === 'active').length,
+    teamCount: users.filter((u) => u.status === 'active' && userCanAccessProject(u, project.id)).length,
   };
 
   const systemPrompt = [
@@ -334,10 +336,10 @@ async function tryGeminiCopilot(
   const timer = setTimeout(() => controller.abort(), 12_000);
   try {
     const res = await fetch(
-      `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`,
+      `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`,
       {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey },
         signal: controller.signal,
         body: JSON.stringify({
           systemInstruction: { parts: [{ text: systemPrompt }] },

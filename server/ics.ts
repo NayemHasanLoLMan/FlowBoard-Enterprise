@@ -5,7 +5,39 @@ function escapeIcsText(text: string): string {
     .replace(/\\/g, '\\\\')
     .replace(/;/g, '\\;')
     .replace(/,/g, '\\,')
-    .replace(/\r?\n/g, '\\n');
+    .replace(/\r\n|\r|\n/g, '\\n');
+}
+
+/** RFC 5545 §3.1: fold content lines at 75 UTF-8 octets using CRLF + single space. */
+function foldIcsLine(line: string): string {
+  if (Buffer.byteLength(line, 'utf8') <= 75) return line;
+  const out: string[] = [];
+  let cur = '';
+  let curBytes = 0;
+  let limit = 75;
+  for (const ch of line) {
+    const chBytes = Buffer.byteLength(ch, 'utf8');
+    if (curBytes + chBytes > limit && cur.length > 0) {
+      out.push(cur);
+      cur = ` ${ch}`;
+      curBytes = 1 + chBytes;
+      limit = 75;
+    } else {
+      cur += ch;
+      curBytes += chBytes;
+    }
+  }
+  if (cur) out.push(cur);
+  return out.join('\r\n');
+}
+
+function serializeIcs(lines: string[]): string {
+  return `${lines.map(foldIcsLine).join('\r\n')}\r\n`;
+}
+
+function formatUtcStamp(dt: Date = new Date()): string {
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${dt.getUTCFullYear()}${pad(dt.getUTCMonth() + 1)}${pad(dt.getUTCDate())}T${pad(dt.getUTCHours())}${pad(dt.getUTCMinutes())}${pad(dt.getUTCSeconds())}Z`;
 }
 
 function getTimeZoneOffsetMs(utcMs: number, timeZone: string): number {
@@ -34,9 +66,14 @@ export function formatIcsDateTime(
   addSeconds = 0,
   timeZone = 'UTC'
 ): string {
-  const [y, m, d] = dateStr.split('-').map(Number);
-  const [hh, mm] = (timeStr || '09:00').split(':').map(Number);
-  const wallUtcMs = Date.UTC(y || 2026, (m || 1) - 1, d || 1, hh || 9, mm || 0, 0);
+  const [yRaw, mRaw, dRaw] = (dateStr || '').split('-').map(Number);
+  const [hhRaw, mmRaw] = (timeStr || '09:00').split(':').map(Number);
+  const y = Number.isFinite(yRaw) ? yRaw : 2026;
+  const m = Number.isFinite(mRaw) ? mRaw : 1;
+  const d = Number.isFinite(dRaw) ? dRaw : 1;
+  const hh = Number.isFinite(hhRaw) ? hhRaw : 9;
+  const mm = Number.isFinite(mmRaw) ? mmRaw : 0;
+  const wallUtcMs = Date.UTC(y, m - 1, d, hh, mm, 0);
 
   let resolvedUtcMs = wallUtcMs;
   const tz = (timeZone || 'UTC').trim();
@@ -45,15 +82,16 @@ export function formatIcsDateTime(
       const off1 = getTimeZoneOffsetMs(wallUtcMs, tz);
       const pass1 = wallUtcMs - off1;
       const off2 = getTimeZoneOffsetMs(pass1, tz);
-      resolvedUtcMs = wallUtcMs - off2;
+      const pass2 = wallUtcMs - off2;
+      const off3 = getTimeZoneOffsetMs(pass2, tz);
+      // On nonexistent spring-forward gap times, shift forward instead of backward
+      resolvedUtcMs = off3 === off2 ? pass2 : off2 > off1 ? pass1 : pass2;
     } catch {
       resolvedUtcMs = wallUtcMs;
     }
   }
 
-  const dt = new Date(resolvedUtcMs + addSeconds * 1000);
-  const pad = (n: number) => String(n).padStart(2, '0');
-  return `${dt.getUTCFullYear()}${pad(dt.getUTCMonth() + 1)}${pad(dt.getUTCDate())}T${pad(dt.getUTCHours())}${pad(dt.getUTCMinutes())}${pad(dt.getUTCSeconds())}Z`;
+  return formatUtcStamp(new Date(resolvedUtcMs + addSeconds * 1000));
 }
 
 function formatIcsAllDay(dateStr: string): string {
@@ -64,14 +102,14 @@ export function buildMeetingIcs(meeting: Meeting, projectName: string): string {
   const tz = meeting.timezone || 'UTC';
   const dtStart = formatIcsDateTime(meeting.date, meeting.startTime || '14:00', 0, tz);
   const dtEnd = formatIcsDateTime(meeting.date, meeting.startTime || '14:00', meeting.durationSec || 1800, tz);
-  const dtStamp = formatIcsDateTime(new Date().toISOString().slice(0, 10), '00:00', 0, 'UTC');
+  const dtStamp = formatUtcStamp();
   const descParts = [
     `Project: ${projectName}`,
     meeting.agenda ? `Agenda: ${meeting.agenda}` : '',
     meeting.meetingUrl ? `Join link: ${meeting.meetingUrl}` : '',
   ].filter(Boolean);
 
-  return [
+  return serializeIcs([
     'BEGIN:VCALENDAR',
     'VERSION:2.0',
     'PRODID:-//FlowBoard Enterprise//Calendar//EN',
@@ -87,12 +125,11 @@ export function buildMeetingIcs(meeting: Meeting, projectName: string): string {
     ...(meeting.meetingUrl ? [`LOCATION:${escapeIcsText(meeting.meetingUrl)}`] : []),
     'END:VEVENT',
     'END:VCALENDAR',
-    '',
-  ].join('\r\n');
+  ]);
 }
 
 export function buildWorkspaceIcs(projects: Project[], users: User[]): string {
-  const dtStamp = formatIcsDateTime(new Date().toISOString().slice(0, 10), '00:00', 0, 'UTC');
+  const dtStamp = formatUtcStamp();
   const lines = [
     'BEGIN:VCALENDAR',
     'VERSION:2.0',
@@ -153,6 +190,6 @@ export function buildWorkspaceIcs(projects: Project[], users: User[]): string {
     }
   }
 
-  lines.push('END:VCALENDAR', '');
-  return lines.join('\r\n');
+  lines.push('END:VCALENDAR');
+  return serializeIcs(lines);
 }

@@ -28,16 +28,18 @@ const DOC_STATUS_BADGE: Record<DocumentApprovalStatus, string> = {
   rejected: 'bg-rose-100 text-rose-700 dark:bg-rose-500/20 dark:text-rose-300',
 };
 
+const SAFE_INLINE_PREVIEW_MIMES = new Set([
+  'application/pdf',
+  'image/png',
+  'image/jpeg',
+  'image/webp',
+  'image/gif',
+  'text/plain',
+]);
+
 function canInlinePreview(mime: string): boolean {
   const m = (mime || '').toLowerCase();
-  return (
-    m === 'application/pdf' ||
-    m.startsWith('image/') ||
-    m.startsWith('audio/') ||
-    m.startsWith('video/') ||
-    m.startsWith('text/') ||
-    m === 'application/json'
-  );
+  return SAFE_INLINE_PREVIEW_MIMES.has(m) || m.startsWith('audio/') || m.startsWith('video/');
 }
 
 function renderInlineMarkdown(text: string): React.ReactNode {
@@ -545,6 +547,7 @@ export function ProjectDocsTab({
                     <iframe
                       src={previewFile.url}
                       title={previewFile.filename}
+                      sandbox={previewFile.mimeType.toLowerCase() === 'text/plain' ? '' : undefined}
                       className="w-full h-[70vh] rounded-lg border border-slate-200 dark:border-slate-700 bg-white"
                     />
                   )}

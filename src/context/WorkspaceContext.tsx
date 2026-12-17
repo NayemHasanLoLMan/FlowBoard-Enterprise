@@ -1,6 +1,6 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { getPermissions, ROLES, SCHEMA_VERSION } from '../constants/rbac';
-import { api, syncProjectRevisions, type DemoUserPreview } from '../services/api';
+import { api, ApiError, clearProjectRevisions, syncProjectRevisions, type DemoUserPreview } from '../services/api';
 import type {
   ConfirmDialogState,
   NavMode,
@@ -120,7 +120,7 @@ interface WorkspaceContextValue {
   login: (email: string, password: string) => Promise<{ ok: boolean; requiresTotp?: boolean; challengeToken?: string }>;
   verify2fa: (challengeToken: string, code: string) => Promise<boolean>;
   register: (payload: { name: string; email: string; password: string; title?: string; orgName?: string }) => Promise<boolean>;
-  acceptInvite: (token: string, password: string) => Promise<boolean>;
+  acceptInvite: (token: string, password: string) => Promise<{ ok: boolean; requiresTotp?: boolean; challengeToken?: string }>;
   demoLogin: (userId: string) => Promise<void>;
   logout: () => Promise<void>;
   resetDemoData: () => void;
@@ -144,6 +144,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
   const [wsEnabled, setWsEnabled] = useState(false);
   const [demoUsers, setDemoUsers] = useState<DemoUserPreview[]>([]);
   const seenNotifIdsRef = useRef<Set<string>>(new Set());
+  const applySeqRef = useRef(0);
 
   const [navMode, setNavMode] = useState<NavMode>(initialRoute.navMode);
   const [activeProjectId, setActiveProjectId] = useState<string>(initialRoute.projectId || 'p1');
@@ -188,6 +189,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const applyWorkspace = useCallback((ws: WorkspaceData) => {
+    applySeqRef.current += 1;
     syncProjectRevisions(ws);
     setData({ ...ws, theme: getStoredTheme() });
     setCurrentUser((prev) => {
@@ -218,10 +220,21 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const refreshWorkspace = useCallback(async () => {
+    const seq = applySeqRef.current;
     try {
       const ws = await api.getWorkspace();
+      if (applySeqRef.current !== seq) return;
       applyWorkspace(ws);
-    } catch {
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 401) {
+        clearProjectRevisions();
+        seenNotifIdsRef.current.clear();
+        setActiveTaskId(null);
+        setFocusedEntityId(null);
+        setConfirmDialog(null);
+        setCurrentUser(null);
+        setData({ ...EMPTY_WORKSPACE, theme: getStoredTheme() });
+      }
       // Ignore transient refresh failures
     }
   }, [applyWorkspace]);
@@ -403,12 +416,13 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       // ignore storage errors
     }
     setData((prev) => ({ ...prev, theme: nextTheme }));
+    if (!currentUser) return;
     try {
       await api.setTheme(nextTheme);
     } catch {
       // ignore offline
     }
-  }, [data.theme]);
+  }, [data.theme, currentUser]);
 
   const login = useCallback(
     async (email: string, password: string): Promise<{ ok: boolean; requiresTotp?: boolean; challengeToken?: string }> => {
@@ -465,17 +479,21 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
   );
 
   const acceptInvite = useCallback(
-    async (token: string, password: string): Promise<boolean> => {
+    async (token: string, password: string): Promise<{ ok: boolean; requiresTotp?: boolean; challengeToken?: string }> => {
       try {
         const res = await api.acceptInvite(token, password);
+        if ('requiresTotp' in res) {
+          return { ok: false, requiresTotp: true, challengeToken: res.challengeToken };
+        }
+        applySeqRef.current += 1;
         setCurrentUser(res.user);
         setData({ ...res.workspace, theme: getStoredTheme() });
         setNavMode('today');
         addToast(`Invitation accepted. Welcome, ${res.user.name}`, 'success');
-        return true;
+        return { ok: true };
       } catch (err) {
         addToast(err instanceof Error ? err.message : 'Invite activation failed', 'error');
-        return false;
+        return { ok: false };
       }
     },
     [addToast]
@@ -503,7 +521,17 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
     } catch {
       // ignore
     }
+    clearProjectRevisions();
+    seenNotifIdsRef.current.clear();
+    applySeqRef.current += 1;
+    for (const t of toastTimersRef.current.values()) clearTimeout(t);
+    toastTimersRef.current.clear();
+    setToasts([]);
+    setConfirmDialog(null);
+    setFocusedEntityId(null);
     setActiveTaskId(null);
+    setNavMode('today');
+    setProjectTab('overview');
     setCurrentUser(null);
     setData({ ...EMPTY_WORKSPACE, theme: getStoredTheme() });
     window.history.replaceState(null, '', '/');
@@ -518,8 +546,8 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const resetDemoData = useCallback(() => {
-    if (!perms.canResetWorkspace) {
-      addToast('Only Workspace Admins can reset workspace data', 'error');
+    if (!perms.canResetWorkspace || !currentUser?.isSuperAdmin) {
+      addToast('Only Platform Super Admins can reset workspace data', 'error');
       return;
     }
     setConfirmDialog({
@@ -530,10 +558,22 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       onConfirm: () => {
         void (async () => {
           try {
+            clearProjectRevisions();
             const res = await api.resetWorkspace();
-            setCurrentUser(res.user);
-            setData(res.workspace);
+            applySeqRef.current += 1;
             setActiveTaskId(null);
+            setFocusedEntityId(null);
+            if ('requiresLogin' in res) {
+              seenNotifIdsRef.current.clear();
+              setCurrentUser(null);
+              setData({ ...EMPTY_WORKSPACE, theme: getStoredTheme() });
+              window.history.replaceState(null, '', '/');
+              addToast('Workspace reset to defaults. Please sign in again.', 'info');
+              return;
+            }
+            syncProjectRevisions(res.workspace);
+            setCurrentUser(res.user);
+            setData({ ...res.workspace, theme: getStoredTheme() });
             addToast('Workspace database reset to defaults', 'success');
           } catch (err) {
             addToast(err instanceof Error ? err.message : 'Failed to reset workspace', 'error');
@@ -541,7 +581,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
         })();
       },
     });
-  }, [perms.canResetWorkspace, addToast]);
+  }, [perms.canResetWorkspace, currentUser?.isSuperAdmin, addToast]);
 
   const openTaskInProject = useCallback((projectId: string, taskId: string) => {
     setActiveProjectId(projectId);

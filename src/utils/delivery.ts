@@ -12,7 +12,7 @@ import type {
   User,
   WorkflowGuardrails,
 } from '../types/index.js';
-import { diffCalendarDays, relDate } from './dates.js';
+import { diffCalendarDays, parseLocalDate, relDate } from './dates.js';
 import { getProjectFinancials, isDoneColumnId } from './financials.js';
 
 export const DEFAULT_WORKFLOW_GUARDRAILS: WorkflowGuardrails = {
@@ -159,10 +159,11 @@ export function buildTraceabilityMatrix(project: Project, releaseId?: string): T
     const allTasksDone = tasksSummary.length > 0 && tasksSummary.every((t) => t.done);
     const acDone = acTotal === 0 || acVerified === acTotal;
     const approved = req.status === 'approved' || req.status === 'in_sprint' || req.status === 'done';
+    const deliverablesDone = deliverables.length === 0 || deliverablesApproved === deliverables.length;
     const coverage: TraceabilityRow['coverage'] =
       tasksSummary.length === 0
         ? 'gap'
-        : allTasksDone && acDone && approved && openRisks.length === 0
+        : allTasksDone && acDone && approved && openRisks.length === 0 && deliverablesDone
           ? 'complete'
           : 'in_progress';
 
@@ -227,11 +228,16 @@ export function evaluateReleaseReadiness(project: Project, releaseId: string): R
       (d.requirementId && traceability.some((r) => r.requirementId === d.requirementId))
   );
   const pendingDeliverables = relDeliverables.filter((d) => d.status !== 'approved');
+  const rejectedDeliverables = relDeliverables.filter((d) => d.status === 'rejected');
 
   const openPrs = (project.repo?.prs || []).filter(
     (pr) => relTaskKeys.has(pr.linkedTask) && (pr.status === 'Open' || pr.status === 'Review Needed')
   );
-  const ciFailed = Boolean(project.repo?.connected && project.repo.ciStatus === 'Failed');
+  const repoConnected = Boolean(project.repo?.connected);
+  const ciStatus = project.repo?.ciStatus || 'Unknown';
+  const ciFailed = repoConnected && ciStatus === 'Failed';
+  const ciPending = repoConnected && ciStatus === 'Running';
+  const ciUnknown = repoConnected && ciStatus !== 'Passing' && !ciFailed && !ciPending;
 
   const checks: ReadinessCheck[] = [
     {
@@ -272,30 +278,36 @@ export function evaluateReleaseReadiness(project: Project, releaseId: string): R
       id: 'deliverables_approved',
       label: 'Deliverables formally approved',
       passed: pendingDeliverables.length === 0,
-      severity: 'warning',
+      severity: rejectedDeliverables.length > 0 ? 'blocker' : 'warning',
       detail:
         relDeliverables.length === 0
           ? 'No formal deliverables linked to this release.'
           : pendingDeliverables.length === 0
             ? `All ${relDeliverables.length} deliverables approved.`
-            : `${pendingDeliverables.length} deliverable(s) awaiting approval.`,
+            : rejectedDeliverables.length > 0
+              ? `${rejectedDeliverables.length} deliverable(s) rejected (${pendingDeliverables.length} unapproved total).`
+              : `${pendingDeliverables.length} deliverable(s) awaiting approval.`,
     },
     {
       id: 'prs_and_ci',
       label: 'Linked PRs merged & CI passing',
-      passed: openPrs.length === 0 && !ciFailed,
-      severity: 'blocker',
-      detail: ciFailed
-        ? 'Connected repository CI pipeline is currently Failed.'
-        : openPrs.length > 0
-          ? `${openPrs.length} linked PR(s) still unmerged (#${openPrs.map((p) => p.number).join(', #')}).`
-          : 'All linked PRs are merged and CI is healthy.',
+      passed: openPrs.length === 0 && !ciFailed && !ciPending && !ciUnknown,
+      severity: openPrs.length > 0 || ciFailed ? 'blocker' : 'warning',
+      detail: (() => {
+        const parts: string[] = [];
+        if (ciFailed) parts.push('Connected repository CI pipeline is currently Failed.');
+        else if (ciPending) parts.push('Connected repository CI pipeline is currently Running.');
+        else if (ciUnknown) parts.push('Connected repository CI status is Unknown (no passing check yet).');
+        if (openPrs.length > 0) parts.push(`${openPrs.length} linked PR(s) still unmerged (#${openPrs.map((p) => p.number).join(', #')}).`);
+        if (parts.length > 0) return parts.join(' ');
+        return repoConnected ? 'All linked PRs are merged and CI is passing.' : 'No open linked PRs (repository CI not connected).';
+      })(),
     },
   ];
 
   const blockerCount = checks.filter((c) => !c.passed && c.severity === 'blocker').length;
   const passedCount = checks.filter((c) => c.passed).length;
-  const score = Math.round((passedCount / checks.length) * 100);
+  const score = relTasks.length === 0 ? 0 : Math.round((passedCount / checks.length) * 100);
 
   return {
     releaseId,
@@ -372,6 +384,7 @@ export function analyzeRequirementChangeImpact(
   let estimatedCostDelta: number | null = null;
   if (includeCost) {
     const rates = users
+      .filter((u) => u.status === 'active' && u.role !== 'viewer' && (u.role === 'admin' || (u.projectIds || []).includes(project.id)))
       .map((u) => u.hourlyRate)
       .filter((r): r is number => typeof r === 'number' && Number.isFinite(r) && r > 0);
     const blendedRate = rates.length > 0 ? rates.reduce((a, b) => a + b, 0) / rates.length : 120;
@@ -524,7 +537,7 @@ export function buildComplianceExportPack(
     }));
 
   const scopedAudit = auditLog
-    .filter((a) => a.projectId === project.id || a.project === project.name)
+    .filter((a) => a.projectId === project.id)
     .slice(0, 100)
     .map((a) => ({
       timestamp: a.timestamp,
@@ -710,11 +723,22 @@ export function renderComplianceHtml(pack: ComplianceExportPack): string {
 }
 
 export function shiftDateByFrequency(dateStr: string | undefined, frequency: RecurrenceFrequency): string {
-  const base = dateStr && /^\d{4}-\d{2}-\d{2}$/.test(dateStr) ? new Date(`${dateStr}T12:00:00Z`) : new Date();
-  if (frequency === 'daily') base.setUTCDate(base.getUTCDate() + 1);
-  else if (frequency === 'weekly') base.setUTCDate(base.getUTCDate() + 7);
-  else if (frequency === 'biweekly') base.setUTCDate(base.getUTCDate() + 14);
-  else base.setUTCMonth(base.getUTCMonth() + 1);
+  const parsed = parseLocalDate(dateStr);
+  const year = parsed ? parsed.getFullYear() : new Date().getUTCFullYear();
+  const month = parsed ? parsed.getMonth() : new Date().getUTCMonth();
+  const day = parsed ? parsed.getDate() : new Date().getUTCDate();
+  const base = new Date(Date.UTC(year, month, day, 12, 0, 0));
+  if (frequency === 'daily') {
+    base.setUTCDate(base.getUTCDate() + 1);
+  } else if (frequency === 'weekly') {
+    base.setUTCDate(base.getUTCDate() + 7);
+  } else if (frequency === 'biweekly') {
+    base.setUTCDate(base.getUTCDate() + 14);
+  } else {
+    const targetMonth = month + 1;
+    const maxDay = new Date(Date.UTC(year, targetMonth + 1, 0)).getUTCDate();
+    return new Date(Date.UTC(year, targetMonth, Math.min(day, maxDay), 12, 0, 0)).toISOString().slice(0, 10);
+  }
   return base.toISOString().slice(0, 10);
 }
 

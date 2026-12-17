@@ -1,5 +1,5 @@
 import type { Project, ProjectFinancials, User } from '../types/index.js';
-import { diffCalendarDays, relDate } from './dates.js';
+import { diffCalendarDays, parseLocalDate, relDate } from './dates.js';
 
 function round2(n: number): number {
   return Math.round(n * 100) / 100;
@@ -7,8 +7,7 @@ function round2(n: number): number {
 
 export function isDoneColumnId(project: Project, columnId: string): boolean {
   const col = project.columns.find((c) => c.id === columnId);
-  if (!col) return false;
-  return col.category === 'done' || col.name.trim().toLowerCase() === 'done';
+  return col?.category === 'done';
 }
 
 export function getProjectFinancials(project: Project, users: User[]): ProjectFinancials {
@@ -22,8 +21,12 @@ export function getProjectFinancials(project: Project, users: User[]): ProjectFi
 
   for (const task of project.tasks) {
     for (const log of task.timeLogs || []) {
+      if (log.status === 'rejected') continue;
       const hours = Number.isFinite(log.hours) ? Math.max(0, log.hours) : 0;
-      const rate = rateById.get(log.userId) ?? 0;
+      const rate =
+        typeof log.hourlyRate === 'number' && Number.isFinite(log.hourlyRate)
+          ? Math.max(0, log.hourlyRate)
+          : (rateById.get(log.userId) ?? 0);
       const cost = hours * rate;
       laborSpend += cost;
       if (log.billable !== false) {
@@ -52,27 +55,43 @@ export function getProjectFinancials(project: Project, users: User[]): ProjectFi
       : 0;
 
   // Earned Value Management (EVM)
-  const totalPoints = project.tasks.reduce((sum, t) => sum + Math.max(1, t.storyPoints || 1), 0);
+  const rawTotalPoints = project.tasks.reduce((sum, t) => sum + Math.max(0, t.storyPoints || 0), 0);
+  const weight = (t: Project['tasks'][number]) => (rawTotalPoints > 0 ? Math.max(0, t.storyPoints || 0) : 1);
+  const totalPoints = project.tasks.reduce((sum, t) => sum + weight(t), 0);
   const completedPoints = project.tasks
     .filter((t) => isDoneColumnId(project, t.columnId))
-    .reduce((sum, t) => sum + Math.max(1, t.storyPoints || 1), 0);
+    .reduce((sum, t) => sum + weight(t), 0);
 
   const today = relDate(0);
   const plannedPoints = project.tasks
-    .filter((t) => t.dueDate && diffCalendarDays(t.dueDate, today) >= 0)
-    .reduce((sum, t) => sum + Math.max(1, t.storyPoints || 1), 0);
+    .filter((t) => Boolean(parseLocalDate(t.dueDate)) && diffCalendarDays(t.dueDate, today) >= 0)
+    .reduce((sum, t) => sum + weight(t), 0);
 
   const pctComplete = totalPoints > 0 ? completedPoints / totalPoints : 0;
-  const pctPlanned = totalPoints > 0 ? Math.max(0.05, plannedPoints / totalPoints) : 0;
+  const pctPlanned = totalPoints > 0 ? plannedPoints / totalPoints : 0;
 
   const earnedValue = round2(totalBudget * pctComplete);
   const plannedValue = round2(totalBudget * pctPlanned);
-  const cpi = actualSpend > 0 ? round2(earnedValue / actualSpend) : 1;
+  const rawCpi = actualSpend > 0 ? earnedValue / actualSpend : 1;
+  const cpi = actualSpend > 0 ? round2(rawCpi) : 1;
   const spi = plannedValue > 0 ? round2(earnedValue / plannedValue) : 1;
-  const eac = cpi > 0 ? round2(totalBudget / cpi) : totalBudget;
+  const eac =
+    actualSpend > 0
+      ? earnedValue > 0
+        ? round2(totalBudget / rawCpi)
+        : round2(Math.max(totalBudget, actualSpend))
+      : totalBudget;
 
   const budgetStatus: ProjectFinancials['budgetStatus'] =
-    burnRate >= 100 ? 'over' : burnRate >= 85 ? 'warning' : 'healthy';
+    totalBudget > 0
+      ? actualSpend > totalBudget
+        ? 'over'
+        : actualSpend >= totalBudget * 0.85
+        ? 'warning'
+        : 'healthy'
+      : actualSpend > 0
+      ? 'over'
+      : 'healthy';
 
   return {
     laborSpend: round2(laborSpend),

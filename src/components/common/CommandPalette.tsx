@@ -54,6 +54,10 @@ function CommandPaletteDialog({ onClose }: { onClose: () => void }) {
   const inputRef = useRef<HTMLInputElement>(null);
   const itemRefs = useRef<Array<HTMLButtonElement | null>>([]);
   const listboxId = useId();
+  const onCloseRef = useRef(onClose);
+  useEffect(() => {
+    onCloseRef.current = onClose;
+  }, [onClose]);
 
   useEffect(() => {
     const prevFocus = document.activeElement as HTMLElement | null;
@@ -62,7 +66,7 @@ function CommandPaletteDialog({ onClose }: { onClose: () => void }) {
     const onWindowKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         e.stopPropagation();
-        onClose();
+        onCloseRef.current();
       }
     };
     window.addEventListener('keydown', onWindowKey);
@@ -71,7 +75,7 @@ function CommandPaletteDialog({ onClose }: { onClose: () => void }) {
       window.removeEventListener('keydown', onWindowKey);
       prevFocus?.focus?.();
     };
-  }, [onClose]);
+  }, []);
 
   const items = useMemo<CommandItem[]>(() => {
     const q = query.trim().toLowerCase();
@@ -108,18 +112,16 @@ function CommandPaletteDialog({ onClose }: { onClose: () => void }) {
         icon: CheckSquare,
         action: () => setNavMode('mywork'),
       },
-      ...(perms.canViewUsers
-        ? [
-            {
-              id: 'nav-team',
-              group: 'Navigation',
-              label: 'Team & RBAC Permissions',
-              sub: 'Manage roles, project access, and invitations',
-              icon: Shield,
-              action: () => setNavMode('team'),
-            },
-          ]
-        : []),
+      {
+        id: 'nav-team',
+        group: 'Navigation',
+        label: perms.canViewUsers ? 'Team & RBAC Permissions' : 'Account Security & API',
+        sub: perms.canViewUsers
+          ? 'Manage roles, project access, and invitations'
+          : 'Manage password, 2FA, sessions, and API tokens',
+        icon: Shield,
+        action: () => setNavMode('team'),
+      },
       ...(currentUser?.isSuperAdmin
         ? [
             {

@@ -64,25 +64,39 @@ export function computeTotpCode(secret: string, timeMs = Date.now(), stepSec = 3
   return String(binary % 1_000_000).padStart(6, '0');
 }
 
-export function verifyTotpCode(secret: string, rawCode: string, window = 1, nowMs = Date.now()): boolean {
+export function verifyTotpCodeWithStep(
+  secret: string,
+  rawCode: string,
+  window = 1,
+  nowMs = Date.now(),
+  stepSec = 30
+): number | null {
+  if (base32Decode(secret).length < 10) return null;
   const code = rawCode.replace(/\s+/g, '');
-  if (!/^\d{6}$/.test(code)) return false;
-  const codeBuf = Buffer.from(code);
+  if (!/^\d{6}$/.test(code)) return null;
+  const codeBuf = Buffer.from(code, 'utf8');
+  const baseStep = Math.floor(nowMs / 1000 / stepSec);
   for (let delta = -window; delta <= window; delta++) {
-    const expected = computeTotpCode(secret, nowMs + delta * 30_000);
-    const expectedBuf = Buffer.from(expected);
+    const step = baseStep + delta;
+    const expected = computeTotpCode(secret, step * stepSec * 1000, stepSec);
+    const expectedBuf = Buffer.from(expected, 'utf8');
     if (expectedBuf.length === codeBuf.length && crypto.timingSafeEqual(expectedBuf, codeBuf)) {
-      return true;
+      return step;
     }
   }
-  return false;
+  return null;
+}
+
+export function verifyTotpCode(secret: string, rawCode: string, window = 1, nowMs = Date.now()): boolean {
+  return verifyTotpCodeWithStep(secret, rawCode, window, nowMs) !== null;
 }
 
 export function generateRecoveryCodes(count = 8): string[] {
   const codes: string[] = [];
   for (let i = 0; i < count; i++) {
-    const raw = crypto.randomBytes(4).toString('hex').toUpperCase();
-    codes.push(`${raw.slice(0, 4)}-${raw.slice(4, 8)}`);
+    // 64-bit entropy per single-use recovery code
+    const raw = crypto.randomBytes(8).toString('hex').toUpperCase();
+    codes.push(`${raw.slice(0, 4)}-${raw.slice(4, 8)}-${raw.slice(8, 12)}-${raw.slice(12, 16)}`);
   }
   return codes;
 }
@@ -105,7 +119,9 @@ export function verifyTotpChallengeToken(token: string, signingKey: string): str
   if (parts.length !== 2) return null;
   const [payload, sig] = parts;
   const expected = crypto.createHmac('sha256', signingKey).update(payload).digest('base64url');
-  if (sig.length !== expected.length || !crypto.timingSafeEqual(Buffer.from(sig), Buffer.from(expected))) {
+  const sigBuf = Buffer.from(sig, 'utf8');
+  const expectedBuf = Buffer.from(expected, 'utf8');
+  if (sigBuf.length !== expectedBuf.length || !crypto.timingSafeEqual(sigBuf, expectedBuf)) {
     return null;
   }
   try {

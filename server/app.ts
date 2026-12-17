@@ -1,7 +1,10 @@
 import crypto from 'node:crypto';
+import dns from 'node:dns/promises';
 import fs from 'node:fs';
 import http from 'node:http';
+import net from 'node:net';
 import path from 'node:path';
+import { waitUntil } from '@vercel/functions';
 import cookieParser from 'cookie-parser';
 import express, { type NextFunction, type Request, type Response } from 'express';
 import helmet from 'helmet';
@@ -40,25 +43,32 @@ import {
   applyBudgetAutomations,
   applyIssueAutomations,
   applyPRMergeAutomations,
-  applyTaskMoveAutomations,
   evaluateAutomations,
 } from '../src/utils/automations.js';
-import { diffCalendarDays, relDate } from '../src/utils/dates.js';
+import { diffCalendarDays, parseLocalDate, relDate } from '../src/utils/dates.js';
 import {
   analyzeRequirementChangeImpact,
   buildComplianceExportPack,
   evaluateReleaseReadiness,
   evaluateTaskTransition,
   renderComplianceHtml,
-  shiftDateByFrequency,
 } from '../src/utils/delivery.js';
 import { isDoneColumnId } from '../src/utils/financials.js';
 import { hasDependencyCycle } from '../src/utils/scheduling.js';
 import {
   clearSessionCookie,
+  decryptSecret,
+  deriveKey,
+  encryptSecret,
+  generateSessionToken,
   getClientIp,
   hashSessionToken,
   parseCookieHeader,
+  redactRepoForProject,
+  resolveMasterSecret,
+  safeEqual,
+  sanitizeProjectForActor,
+  sanitizeUserForActor,
   sanitizeWorkspaceForUser,
   SESSION_COOKIE_NAME,
   setSessionCookie,
@@ -73,16 +83,20 @@ import { handleMcpRequest } from './mcp.js';
 import { PostgresFlowBoardDB } from './postgres-db.js';
 import { runReminderSweep } from './reminders.js';
 import { LocalDiskStorage, type StorageProvider, validateUploadedBuffer, VercelBlobStorage } from './storage.js';
-import type { AdminBootstrapConfig, FlowBoardStore, SeedMode } from './store.js';
+import type { AdminBootstrapConfig, FlowBoardStore, SeedMode, StoredFileRecord } from './store.js';
 import {
   buildOtpAuthUri,
-  createTotpChallengeToken,
   generateRecoveryCodes,
   generateTotpSecret,
   normalizeRecoveryCode,
-  verifyTotpChallengeToken,
-  verifyTotpCode,
+  verifyTotpCodeWithStep,
 } from './totp.js';
+import {
+  applyTaskTransitionInProject,
+  saveProjectWithRetry,
+  scrubDeletedTasks,
+  syncRequirementTaskLink,
+} from './transitions.js';
 
 interface AuthenticatedRequest extends Request {
   user?: User;
@@ -104,42 +118,114 @@ export interface ServerOptions {
   useWebSocket?: boolean;
 }
 
-function createRateLimiter(db: FlowBoardStore, bucket: string, maxRequests: number, windowMs: number) {
+const validDateSchema = z
+  .string()
+  .regex(/^\d{4}-\d{2}-\d{2}$/, 'Date must be YYYY-MM-DD')
+  .refine((s) => parseLocalDate(s) !== null, 'Invalid calendar date');
+
+const validTimeSchema = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'Time must be HH:MM (24-hour)');
+
+function isValidIanaTimeZone(tz: string): boolean {
+  try {
+    new Intl.DateTimeFormat('en-US', { timeZone: tz });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+const VALID_HEALTH_VALUES = new Set(['on-track', 'at-risk', 'off-track']);
+const SEVERITY_RANK: Record<Issue['severity'], number> = { low: 1, medium: 2, high: 3, critical: 4 };
+
+function resolvePublicBaseUrl(): string {
+  const configured = (process.env.APP_URL || process.env.PUBLIC_BASE_URL || '').trim().replace(/\/+$/, '');
+  if (configured && /^https?:\/\//i.test(configured)) return configured;
+  const vercelProd = (process.env.VERCEL_PROJECT_PRODUCTION_URL || '').trim().replace(/^https?:\/\//i, '').replace(/\/+$/, '');
+  if (vercelProd) return `https://${vercelProd}`;
+  return 'http://localhost:5173';
+}
+
+function createRateLimiter(
+  db: FlowBoardStore,
+  bucket: string,
+  maxRequests: number,
+  windowMs: number,
+  opts: { failClosed?: boolean; message?: string; keyFn?: (req: Request) => string } = {}
+) {
   return async (req: Request, res: Response, next: NextFunction) => {
-    const key = `${bucket}:${getClientIp(req)}`;
+    const suffix = opts.keyFn ? opts.keyFn(req) : getClientIp(req);
+    const key = `${bucket}:${suffix}`;
     try {
       const allowed = await db.consumeRateLimit(key, maxRequests, windowMs);
       if (!allowed) {
-        res.status(429).json({ error: 'Too many authentication attempts. Please try again shortly.' });
+        res.status(429).json({ error: opts.message || 'Too many requests. Please try again shortly.' });
         return;
       }
       next();
     } catch {
+      if (opts.failClosed) {
+        res.status(503).json({ error: 'Rate limiter unavailable. Please try again shortly.' });
+        return;
+      }
       next();
     }
   };
 }
 
-function isSafeOutboundWebhookUrl(rawUrl: string): boolean {
+const PRIVATE_IP_BLOCKLIST = new net.BlockList();
+PRIVATE_IP_BLOCKLIST.addSubnet('0.0.0.0', 8, 'ipv4');
+PRIVATE_IP_BLOCKLIST.addSubnet('10.0.0.0', 8, 'ipv4');
+PRIVATE_IP_BLOCKLIST.addSubnet('100.64.0.0', 10, 'ipv4');
+PRIVATE_IP_BLOCKLIST.addSubnet('127.0.0.0', 8, 'ipv4');
+PRIVATE_IP_BLOCKLIST.addSubnet('169.254.0.0', 16, 'ipv4');
+PRIVATE_IP_BLOCKLIST.addSubnet('172.16.0.0', 12, 'ipv4');
+PRIVATE_IP_BLOCKLIST.addSubnet('192.0.0.0', 24, 'ipv4');
+PRIVATE_IP_BLOCKLIST.addSubnet('192.0.2.0', 24, 'ipv4');
+PRIVATE_IP_BLOCKLIST.addSubnet('192.168.0.0', 16, 'ipv4');
+PRIVATE_IP_BLOCKLIST.addSubnet('198.18.0.0', 15, 'ipv4');
+PRIVATE_IP_BLOCKLIST.addSubnet('224.0.0.0', 4, 'ipv4');
+PRIVATE_IP_BLOCKLIST.addSubnet('240.0.0.0', 4, 'ipv4');
+PRIVATE_IP_BLOCKLIST.addAddress('::', 'ipv6');
+PRIVATE_IP_BLOCKLIST.addAddress('::1', 'ipv6');
+PRIVATE_IP_BLOCKLIST.addSubnet('fc00::', 7, 'ipv6');
+PRIVATE_IP_BLOCKLIST.addSubnet('fe80::', 10, 'ipv6');
+PRIVATE_IP_BLOCKLIST.addSubnet('ff00::', 8, 'ipv6');
+PRIVATE_IP_BLOCKLIST.addSubnet('::ffff:0:0', 96, 'ipv6');
+
+function isBlockedIp(rawIp: string): boolean {
+  const ip = rawIp.trim().replace(/^\[|\]$/g, '').split('%')[0];
+  const mappedV4 = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/i.exec(ip);
+  if (mappedV4) return PRIVATE_IP_BLOCKLIST.check(mappedV4[1], 'ipv4');
+  const family = net.isIP(ip);
+  if (family === 4) return PRIVATE_IP_BLOCKLIST.check(ip, 'ipv4');
+  if (family === 6) return PRIVATE_IP_BLOCKLIST.check(ip, 'ipv6');
+  return true;
+}
+
+function isSafeOutboundWebhookUrlSyntax(rawUrl: string): boolean {
   try {
     const parsed = new URL(rawUrl);
-    if (parsed.protocol !== 'https:') return false;
-    const host = parsed.hostname.toLowerCase();
-    if (
-      host === 'localhost' ||
-      host.endsWith('.local') ||
-      host.endsWith('.internal') ||
-      host === '::1' ||
-      host.startsWith('127.') ||
-      host.startsWith('10.') ||
-      host.startsWith('169.254.') ||
-      host.startsWith('192.168.') ||
-      /^172\.(1[6-9]|2\d|3[0-1])\./.test(host) ||
-      /^fc|^fd|^fe80:/i.test(host)
-    ) {
+    if (parsed.protocol !== 'https:' || parsed.username || parsed.password) return false;
+    const host = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, '').replace(/\.+$/, '');
+    if (!host || host === 'localhost' || host.endsWith('.local') || host.endsWith('.internal') || host.endsWith('.localhost')) {
       return false;
     }
+    if (net.isIP(host)) return !isBlockedIp(host);
     return true;
+  } catch {
+    return false;
+  }
+}
+
+async function isSafeOutboundWebhookUrlAsync(rawUrl: string): Promise<boolean> {
+  if (!isSafeOutboundWebhookUrlSyntax(rawUrl)) return false;
+  try {
+    const parsed = new URL(rawUrl);
+    const host = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, '').replace(/\.+$/, '');
+    if (net.isIP(host)) return !isBlockedIp(host);
+    const records = await dns.lookup(host, { all: true });
+    if (records.length === 0) return false;
+    return records.every((rec) => !isBlockedIp(rec.address));
   } catch {
     return false;
   }
@@ -221,6 +307,14 @@ export function createServerApp(options: ServerOptions = {}) {
   const isProd = process.env.NODE_ENV === 'production';
   const databaseUrl =
     options.databaseUrl ?? (options.dbPath ? undefined : process.env.DATABASE_URL_POOLED || process.env.DATABASE_URL);
+  if (process.env.VERCEL && !options.dbPath && !databaseUrl) {
+    throw new Error('DATABASE_URL (or DATABASE_URL_POOLED) must be configured when running on Vercel.');
+  }
+  if (process.env.VERCEL && !options.storage && !options.uploadsDir && !process.env.BLOB_READ_WRITE_TOKEN) {
+    throw new Error('BLOB_READ_WRITE_TOKEN must be configured when running on Vercel.');
+  }
+  // Fail fast in production if no master secret is configured
+  resolveMasterSecret();
   const seedMode: SeedMode =
     options.seedMode ?? (process.env.PRODUCTION_SEED_MODE === 'clean' || (isProd && Boolean(databaseUrl)) ? 'clean' : 'demo');
   const adminConfig: AdminBootstrapConfig = options.adminConfig ?? {
@@ -249,107 +343,146 @@ export function createServerApp(options: ServerOptions = {}) {
     : new FlowBoardDB(options.dbPath ?? path.resolve(process.cwd(), 'data', 'flowboard.db'), { seedMode, adminConfig });
 
   const app = express();
-  app.set('trust proxy', 1);
+  app.set('trust proxy', process.env.VERCEL || process.env.TRUST_PROXY === 'true' ? 1 : false);
   const server = http.createServer(app);
 
   // Scoped WebSocket real-time hub (disabled in stateless serverless functions)
   const useWebSocket = options.useWebSocket ?? !process.env.VERCEL;
   const wss = useWebSocket ? new WebSocketServer({ server, path: '/ws' }) : null;
-  const clientsByUser = new Map<string, { orgId: string; sockets: Set<WebSocket> }>();
+  const clientsByUser = new Map<string, { orgId: string; sockets: Set<{ ws: WebSocket; sessionId: string }> }>();
 
-  function getOnlineUserIds(orgId?: string): string[] {
+  function getOnlineUserIds(orgId: string): string[] {
     const out: string[] = [];
     for (const [uid, entry] of clientsByUser.entries()) {
-      if (!orgId || entry.orgId === orgId) out.push(uid);
+      if (entry.orgId === orgId) out.push(uid);
     }
     return out;
   }
 
+  function disconnectUserSockets(userId: string, opts: { sessionId?: string; keepSessionId?: string } = {}): void {
+    const entry = clientsByUser.get(userId);
+    if (!entry) return;
+    for (const conn of [...entry.sockets]) {
+      if (opts.sessionId && conn.sessionId !== opts.sessionId) continue;
+      if (opts.keepSessionId && conn.sessionId === opts.keepSessionId) continue;
+      try {
+        conn.ws.close(4001, 'Session revoked');
+      } catch {
+        // ignore closed socket
+      }
+      entry.sockets.delete(conn);
+    }
+    if (entry.sockets.size === 0) clientsByUser.delete(userId);
+  }
+
+  function disconnectOrgSockets(orgId: string): void {
+    for (const [uid, entry] of [...clientsByUser.entries()]) {
+      if (entry.orgId === orgId) disconnectUserSockets(uid);
+    }
+  }
+
+  function disconnectAllSockets(): void {
+    for (const uid of [...clientsByUser.keys()]) {
+      disconnectUserSockets(uid);
+    }
+  }
+
   async function broadcastEvent(
     payload: Record<string, unknown>,
-    projectId?: string | null,
-    orgId?: string | null
+    projectId: string | null,
+    orgId: string
   ): Promise<void> {
-    if (!wss || clientsByUser.size === 0) return;
+    if (!wss || !orgId || clientsByUser.size === 0) return;
     const message = JSON.stringify(payload);
     for (const [userId, entry] of clientsByUser.entries()) {
-      if (orgId && entry.orgId !== orgId) continue;
-      if (projectId) {
-        const u = await db.getUserById(userId);
-        if (!u || !userCanAccessProject(u, projectId)) continue;
+      if (entry.orgId !== orgId) continue;
+      const u = await db.getUserById(userId);
+      if (!u || u.status !== 'active' || (u.orgId || db.orgId) !== orgId) {
+        disconnectUserSockets(userId);
+        continue;
       }
-      for (const ws of entry.sockets) {
-        if (ws.readyState === WebSocket.OPEN) {
-          ws.send(message);
+      if (projectId && !userCanAccessProject(u, projectId, orgId)) continue;
+      for (const conn of entry.sockets) {
+        if (conn.ws.readyState === WebSocket.OPEN) {
+          conn.ws.send(message);
         }
       }
     }
   }
 
   wss?.on('connection', async (ws, req) => {
-    const origin = req.headers.origin;
-    const host = req.headers.host;
-    if (origin && host) {
-      try {
-        if (new URL(origin).host !== host) {
-          ws.close(4003, 'Forbidden origin');
+    try {
+      const origin = req.headers.origin;
+      const host = req.headers.host;
+      if (origin && host) {
+        try {
+          if (new URL(origin).host !== host) {
+            ws.close(4003, 'Forbidden origin');
+            return;
+          }
+        } catch {
+          ws.close(4003, 'Invalid origin');
           return;
         }
-      } catch {
-        ws.close(4003, 'Invalid origin');
+      }
+      const cookies = parseCookieHeader(req.headers.cookie);
+      const token = cookies[SESSION_COOKIE_NAME];
+      const auth = token ? await db.getUserBySessionToken(token) : null;
+      if (!auth) {
+        ws.close(4001, 'Unauthorized');
         return;
       }
-    }
-    const cookies = parseCookieHeader(req.headers.cookie);
-    const token = cookies[SESSION_COOKIE_NAME];
-    const auth = token ? await db.getUserBySessionToken(token) : null;
-    if (!auth) {
-      ws.close(4001, 'Unauthorized');
-      return;
-    }
 
-    const userId = auth.user.id;
-    const orgId = auth.user.orgId || db.orgId;
-    let entry = clientsByUser.get(userId);
-    if (!entry) {
-      entry = { orgId, sockets: new Set() };
-      clientsByUser.set(userId, entry);
-    }
-    entry.sockets.add(ws);
-    void broadcastEvent({ type: 'presence', onlineUserIds: getOnlineUserIds(orgId) }, null, orgId);
-
-    ws.on('close', () => {
-      const current = clientsByUser.get(userId);
-      if (current) {
-        current.sockets.delete(ws);
-        if (current.sockets.size === 0) clientsByUser.delete(userId);
+      const userId = auth.user.id;
+      const orgId = auth.user.orgId || db.orgId;
+      const conn = { ws, sessionId: auth.sessionId };
+      let entry = clientsByUser.get(userId);
+      if (!entry) {
+        entry = { orgId, sockets: new Set() };
+        clientsByUser.set(userId, entry);
       }
-      void broadcastEvent({ type: 'presence', onlineUserIds: getOnlineUserIds(orgId) }, null, orgId);
-    });
+      entry.sockets.add(conn);
+      void broadcastEvent({ type: 'presence', onlineUserIds: getOnlineUserIds(orgId) }, null, orgId).catch(() => undefined);
+
+      ws.on('close', () => {
+        const current = clientsByUser.get(userId);
+        if (current) {
+          current.sockets.delete(conn);
+          if (current.sockets.size === 0) clientsByUser.delete(userId);
+        }
+        void broadcastEvent({ type: 'presence', onlineUserIds: getOnlineUserIds(orgId) }, null, orgId).catch(() => undefined);
+      });
+    } catch {
+      try {
+        ws.close(1011, 'Connection error');
+      } catch {
+        // ignore
+      }
+    }
   });
 
-  function notifyWorkspaceUpdated(actorId: string, event: string, projectId?: string, orgId?: string): void {
-    const targetOrgId = orgId ?? clientsByUser.get(actorId)?.orgId ?? null;
+  function notifyWorkspaceUpdated(actorId: string, event: string, projectId: string | undefined, orgId: string): void {
+    if (!orgId) return;
     void broadcastEvent(
       {
         type: 'workspace_updated',
         actorId,
         event,
         projectId: projectId ?? null,
-        onlineUserIds: getOnlineUserIds(targetOrgId ?? undefined),
+        onlineUserIds: getOnlineUserIds(orgId),
         timestamp: new Date().toISOString(),
       },
       projectId ?? null,
-      targetOrgId
-    );
+      orgId
+    ).catch(() => undefined);
   }
 
   // Background reminder sweep timer (every 5 min when enabled)
   let reminderInterval: ReturnType<typeof setInterval> | null = null;
   if (options.enableReminderTimer) {
-    void runReminderSweep(db, emailTransport);
+    void runReminderSweep(db, emailTransport).catch((err) => console.error('[reminders] sweep error:', err));
     reminderInterval = setInterval(() => {
-      void runReminderSweep(db, emailTransport);
+      void runReminderSweep(db, emailTransport).catch((err) => console.error('[reminders] sweep error:', err));
     }, 5 * 60_000);
     server.on('close', () => {
       if (reminderInterval) clearInterval(reminderInterval);
@@ -377,6 +510,8 @@ export function createServerApp(options: ServerOptions = {}) {
     })
   );
 
+  app.use(cookieParser());
+
   // Defense-in-depth CSRF protection (Origin + Fetch Metadata) on mutating cookie-authenticated API calls
   app.use((req: Request, res: Response, next: NextFunction) => {
     if (req.method === 'GET' || req.method === 'HEAD' || req.method === 'OPTIONS') {
@@ -399,9 +534,11 @@ export function createServerApp(options: ServerOptions = {}) {
     }
     const origin = req.headers.origin;
     const host = req.get('host');
+    const expectedProto = req.secure || req.protocol === 'https' ? 'https' : 'http';
     if (typeof origin === 'string' && host) {
       try {
-        if (new URL(origin).host !== host) {
+        const parsedOrigin = new URL(origin);
+        if (parsedOrigin.host !== host || parsedOrigin.protocol !== `${expectedProto}:`) {
           res.status(403).json({ error: 'Origin mismatch blocked (CSRF protection)' });
           return;
         }
@@ -409,6 +546,10 @@ export function createServerApp(options: ServerOptions = {}) {
         res.status(403).json({ error: 'Invalid Origin header' });
         return;
       }
+    } else if (req.cookies?.[SESSION_COOKIE_NAME] && fetchSite !== 'same-origin') {
+      // Fail closed when a cookie-authenticated mutation arrives without Origin or same-origin Sec-Fetch-Site
+      res.status(403).json({ error: 'Missing Origin header (CSRF protection)' });
+      return;
     }
     next();
   });
@@ -420,7 +561,6 @@ export function createServerApp(options: ServerOptions = {}) {
       },
     })
   );
-  app.use(cookieParser());
 
   // Multer uploads in memory so magic-byte validation + Vercel Blob / local disk persistence work identically
   // Vercel Functions cap request bodies at 4.5 MB, so cap serverless uploads at 4 MB.
@@ -440,10 +580,34 @@ export function createServerApp(options: ServerOptions = {}) {
   const taskUpload = createUploadMiddleware(10 * 1024 * 1024);
   const vaultUpload = createUploadMiddleware(25 * 1024 * 1024);
 
-  const totpSigningKey = crypto
-    .createHash('sha256')
-    .update(process.env.CRON_SECRET || process.env.DATABASE_URL || 'flowboard-totp-challenge-dev-key')
-    .digest('hex');
+  // Domain-separated key verification at startup (used via auth.ts encryptSecret/decryptSecret)
+  deriveKey('totp-challenge');
+
+  function rejectPat(req: AuthenticatedRequest, res: Response, next: NextFunction): void {
+    if (req.sessionId?.startsWith('pat:')) {
+      res.status(403).json({ error: 'Personal API tokens cannot access account security or super-admin endpoints' });
+      return;
+    }
+    next();
+  }
+
+  async function removeStoredFiles(records: StoredFileRecord[]): Promise<void> {
+    if (records.length === 0) return;
+    await Promise.allSettled(records.map((r) => storage.remove(r.storedPath)));
+  }
+
+  async function isValidProjectMember(
+    userId: string,
+    orgId: string,
+    projectId: string,
+    opts: { allowViewer?: boolean } = {}
+  ): Promise<User | null> {
+    const u = await db.getUserById(userId);
+    if (!u || userOrgId(u) !== orgId || u.status === 'disabled') return null;
+    if (!userCanAccessProject(u, projectId, orgId)) return null;
+    if (opts.allowViewer === false && u.role === 'viewer') return null;
+    return u;
+  }
 
   async function requireAuth(req: AuthenticatedRequest, res: Response, next: NextFunction): Promise<void> {
     const authHeader = String(req.headers.authorization || '');
@@ -508,16 +672,24 @@ export function createServerApp(options: ServerOptions = {}) {
 
   async function getAuthorizedProject(req: AuthenticatedRequest, res: Response): Promise<Project | null> {
     const projectId = String(req.params.projectId || req.params.id || '');
-    const project = await db.getProjectById(projectId, userOrgId(req.user));
+    const orgId = userOrgId(req.user);
+    const project = await db.getProjectById(projectId, orgId);
     if (!project) {
       res.status(404).json({ error: 'Project not found' });
       return null;
     }
-    if (!req.user || !userCanAccessProject(req.user, project.id)) {
+    if (!req.user || !userCanAccessProject(req.user, project.id, orgId)) {
       res.status(403).json({ error: 'Forbidden: you do not have access to this project' });
       return null;
     }
     return project;
+  }
+
+  /** Pre-check project authorization before multer buffers multipart payloads in memory. */
+  async function requireProjectAuth(req: AuthenticatedRequest, res: Response, next: NextFunction): Promise<void> {
+    const project = await getAuthorizedProject(req, res);
+    if (!project) return;
+    next();
   }
 
   function getExpectedRevision(req: Request): number | undefined {
@@ -533,19 +705,23 @@ export function createServerApp(options: ServerOptions = {}) {
 
   async function buildSanitizedWorkspace(actor: User) {
     const orgId = userOrgId(actor);
-    const meta = await db.getOrgMeta(orgId);
-    const orgUsers = await db.getUsers(orgId);
-    const orgUserIds = new Set(orgUsers.map((u) => u.id));
+    const [meta, orgUsers, projects, auditLog, notifications] = await Promise.all([
+      db.getOrgMeta(orgId),
+      db.getUsers(orgId),
+      db.getProjects(orgId),
+      db.getAuditLogs(200, orgId),
+      db.getNotifications(150, orgId, actor.id),
+    ]);
     return sanitizeWorkspaceForUser(
       {
         schemaVersion: meta.schemaVersion,
         organizationName: meta.name,
         theme: meta.theme,
         users: orgUsers,
-        projects: await db.getProjects(orgId),
-        auditLog: await db.getAuditLogs(200, orgId),
-        notifications: await db.getNotifications(150, orgId),
-        onlineUserIds: getOnlineUserIds().filter((id) => orgUserIds.has(id)),
+        projects,
+        auditLog,
+        notifications,
+        onlineUserIds: getOnlineUserIds(orgId),
         allowDemoLogin,
       },
       actor
@@ -607,21 +783,46 @@ export function createServerApp(options: ServerOptions = {}) {
       );
     }
     for (const wh of outcome.webhooks) {
-      if (!isSafeOutboundWebhookUrl(wh.url)) continue;
-      // Fire-and-forget SSRF-safe Slack/Teams/Webhook dispatch (5s timeout, HTTPS public hosts only)
-      void fetch(wh.url, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'User-Agent': 'FlowBoard-Enterprise/5.0' },
-        body: JSON.stringify({
-          text: `[FlowBoard • ${project.name}] ${String(wh.payload.rule || 'Automation triggered')}`,
-          ...wh.payload,
-        }),
-        signal: AbortSignal.timeout(5000),
-      }).catch(() => undefined);
+      const dispatch = (async () => {
+        if (!(await isSafeOutboundWebhookUrlAsync(wh.url))) return;
+        await fetch(wh.url, {
+          method: 'POST',
+          redirect: 'error',
+          headers: { 'Content-Type': 'application/json', 'User-Agent': 'FlowBoard-Enterprise/5.0' },
+          body: JSON.stringify({
+            text: `[FlowBoard • ${project.name}] ${String(wh.payload.ruleName || 'Automation triggered')}`,
+            ...wh.payload,
+          }),
+          signal: AbortSignal.timeout(5000),
+        });
+      })().catch(() => undefined);
+      if (process.env.VERCEL) {
+        waitUntil(dispatch);
+      }
     }
   }
 
-  const authRateLimiter = createRateLimiter(db, 'auth', 40, 60_000);
+  const authRateLimiter = createRateLimiter(db, 'auth', 40, 60_000, {
+    failClosed: true,
+    message: 'Too many authentication attempts. Please try again shortly.',
+  });
+  const loginIpLimiter = createRateLimiter(db, 'login_ip', 40, 15 * 60_000, {
+    failClosed: true,
+    message: 'Too many login attempts from this IP. Please try again in 15 minutes.',
+  });
+  const loginEmailLimiter = createRateLimiter(db, 'login_email', 20, 15 * 60_000, {
+    failClosed: true,
+    keyFn: (req) => String(req.body?.email || '').trim().toLowerCase().slice(0, 120) || 'unknown',
+    message: 'Too many login attempts for this account. Please try again shortly.',
+  });
+  const verify2faLimiter = createRateLimiter(db, 'verify_2fa', 15, 15 * 60_000, {
+    failClosed: true,
+    message: 'Too many verification attempts. Please sign in again shortly.',
+  });
+  const forgotPwLimiter = createRateLimiter(db, 'forgot_pw', 10, 15 * 60_000, { failClosed: true });
+  const registerLimiter = createRateLimiter(db, 'register', 10, 15 * 60_000, { failClosed: true });
+  const apiHeavyLimiter = createRateLimiter(db, 'api_heavy', 60, 60_000);
+  const uploadLimiter = createRateLimiter(db, 'upload', 30, 5 * 60_000);
 
   // --- Health, Cron & Auth Config ---
   app.get('/api/v1/health', async (_req, res) => {
@@ -661,14 +862,12 @@ export function createServerApp(options: ServerOptions = {}) {
     }
     const authHeader = String(req.headers.authorization || '');
     const expected = `Bearer ${cronSecret}`;
-    if (
-      authHeader.length !== expected.length ||
-      !crypto.timingSafeEqual(Buffer.from(authHeader), Buffer.from(expected))
-    ) {
+    if (!safeEqual(authHeader, expected)) {
       res.status(401).json({ error: 'Invalid cron authorization token' });
       return;
     }
     const created = await runReminderSweep(db, emailTransport);
+    await db.pruneExpired().catch((err) => console.error('[cron] pruneExpired failed:', err));
     res.json({ ok: true, created, timestamp: new Date().toISOString() });
   });
 
@@ -709,7 +908,33 @@ export function createServerApp(options: ServerOptions = {}) {
     res.json({ user: safeUser, workspace });
   };
 
-  app.post('/api/v1/auth/login', authRateLimiter, async (req, res) => {
+  async function issueLoginTotpChallenge(userId: string, passwordHash: string): Promise<string> {
+    const challengeToken = generateSessionToken();
+    await db.createTotpChallenge({
+      tokenHash: hashSessionToken(challengeToken),
+      userId,
+      kind: 'login',
+      passwordHashPrefix: passwordHash.slice(0, 24),
+      ttlMs: 5 * 60_000,
+    });
+    return challengeToken;
+  }
+
+  async function verifySecondFactorForUser(
+    userId: string,
+    secret: string,
+    rawCode: string
+  ): Promise<'totp' | 'recovery' | null> {
+    const matchedStep = verifyTotpCodeWithStep(secret, rawCode);
+    if (matchedStep !== null) {
+      const claimed = await db.setUserTotpLastStep(userId, matchedStep);
+      return claimed ? 'totp' : null;
+    }
+    const recoveryOk = await db.consumeRecoveryCodeHash(userId, hashSessionToken(normalizeRecoveryCode(rawCode)));
+    return recoveryOk ? 'recovery' : null;
+  }
+
+  app.post('/api/v1/auth/login', loginIpLimiter, loginEmailLimiter, async (req, res) => {
     const parsed = z
       .object({
         email: z.string().email(),
@@ -722,7 +947,7 @@ export function createServerApp(options: ServerOptions = {}) {
       return;
     }
     const found = await db.getUserAuthByEmail(parsed.data.email);
-    if (!found || found.user.status === 'disabled' || !verifyPassword(parsed.data.password, found.passwordHash)) {
+    if (!found || found.user.status !== 'active' || !verifyPassword(parsed.data.password, found.passwordHash)) {
       res.status(401).json({ error: 'Invalid email or password' });
       return;
     }
@@ -730,59 +955,79 @@ export function createServerApp(options: ServerOptions = {}) {
     const totp = await db.getUserTotpAuth(found.user.id);
     if (totp?.enabled && totp.secret) {
       if (!parsed.data.totpCode) {
-        const challengeToken = createTotpChallengeToken(found.user.id, totpSigningKey);
+        const challengeToken = await issueLoginTotpChallenge(found.user.id, found.passwordHash);
         res.json({ requiresTotp: true, challengeToken });
         return;
       }
-      const validTotp = verifyTotpCode(totp.secret, parsed.data.totpCode);
-      const validRecovery = !validTotp
-        ? await db.consumeRecoveryCodeHash(found.user.id, hashSessionToken(normalizeRecoveryCode(parsed.data.totpCode)))
-        : false;
-      if (!validTotp && !validRecovery) {
-        res.status(401).json({ error: 'Invalid authenticator or recovery code' });
+      const method = await verifySecondFactorForUser(found.user.id, totp.secret, parsed.data.totpCode);
+      if (!method) {
+        res.status(401).json({ error: 'Invalid or already-used authenticator or recovery code' });
         return;
       }
-      await completeLoginSession(req, res, found.user, validRecovery ? '2FA recovery' : '2FA');
+      await completeLoginSession(req, res, found.user, method === 'recovery' ? '2FA recovery' : '2FA');
       return;
     }
 
     await completeLoginSession(req, res, found.user);
   });
 
-  app.post('/api/v1/auth/verify-2fa', authRateLimiter, async (req, res) => {
+  app.post('/api/v1/auth/verify-2fa', verify2faLimiter, async (req, res) => {
     const parsed = z
       .object({
-        challengeToken: z.string().min(10),
-        code: z.string().trim().min(4).max(32),
+        challengeToken: z.string().min(16),
+        code: z.string().trim().min(6).max(32),
       })
       .safeParse(req.body);
     if (!parsed.success) {
       res.status(400).json({ error: 'Valid challenge token and 6-digit code are required' });
       return;
     }
-    const userId = verifyTotpChallengeToken(parsed.data.challengeToken, totpSigningKey);
-    if (!userId) {
+    const tokenHash = hashSessionToken(parsed.data.challengeToken);
+    const challenge = await db.getTotpChallenge(tokenHash);
+    if (!challenge || challenge.kind !== 'login') {
       res.status(401).json({ error: '2FA verification challenge expired. Please sign in again.' });
       return;
     }
-    const user = await db.getUserById(userId);
+    const user = await db.getUserById(challenge.userId);
+    const authRow = user ? await db.getUserAuthByEmail(user.email) : null;
     const totp = user ? await db.getUserTotpAuth(user.id) : null;
-    if (!user || user.status !== 'active' || !totp?.enabled || !totp.secret) {
+    if (
+      !user ||
+      !authRow ||
+      user.status !== 'active' ||
+      !safeEqual(challenge.passwordHashPrefix, authRow.passwordHash.slice(0, 24)) ||
+      !totp?.enabled ||
+      !totp.secret
+    ) {
+      await db.deleteTotpChallenge(tokenHash);
       res.status(401).json({ error: 'Account unavailable for 2FA verification' });
       return;
     }
-    const validTotp = verifyTotpCode(totp.secret, parsed.data.code);
-    const validRecovery = !validTotp
-      ? await db.consumeRecoveryCodeHash(user.id, hashSessionToken(normalizeRecoveryCode(parsed.data.code)))
-      : false;
-    if (!validTotp && !validRecovery) {
-      res.status(401).json({ error: 'Invalid authenticator or recovery code' });
+    const method = await verifySecondFactorForUser(user.id, totp.secret, parsed.data.code);
+    if (!method) {
+      await db.incrementTotpChallengeAttempts(tokenHash);
+      res.status(401).json({ error: 'Invalid or already-used authenticator or recovery code' });
       return;
     }
-    await completeLoginSession(req, res, user, validRecovery ? '2FA recovery' : '2FA');
+    const consumed = await db.deleteTotpChallenge(tokenHash);
+    if (!consumed) {
+      res.status(401).json({ error: '2FA verification challenge already used. Please sign in again.' });
+      return;
+    }
+    await completeLoginSession(req, res, user, method === 'recovery' ? '2FA recovery' : '2FA');
   });
 
-  app.post('/api/v1/auth/2fa/setup', requireAuth, async (req: AuthenticatedRequest, res) => {
+  app.post('/api/v1/auth/2fa/setup', requireAuth, rejectPat, authRateLimiter, async (req: AuthenticatedRequest, res) => {
+    const existingTotp = await db.getUserTotpAuth(req.user!.id);
+    if (existingTotp?.enabled) {
+      res.status(409).json({ error: '2FA is already enabled on this account. Disable it first to rotate keys.' });
+      return;
+    }
+    const authRow = await db.getUserAuthByEmail(req.user!.email);
+    if (!authRow) {
+      res.status(404).json({ error: 'Account not found' });
+      return;
+    }
     const secret = generateTotpSecret();
     const otpAuthUri = buildOtpAuthUri({
       issuer: 'FlowBoard Enterprise',
@@ -790,27 +1035,73 @@ export function createServerApp(options: ServerOptions = {}) {
       secret,
     });
     const recoveryCodes = generateRecoveryCodes(8);
-    res.json({ secret, otpAuthUri, recoveryCodes });
+    const recoveryHashes = recoveryCodes.map((c) => hashSessionToken(normalizeRecoveryCode(c)));
+    const setupToken = generateSessionToken();
+    await db.createTotpChallenge({
+      tokenHash: hashSessionToken(setupToken),
+      userId: req.user!.id,
+      kind: 'setup',
+      passwordHashPrefix: authRow.passwordHash.slice(0, 24),
+      payloadJson: encryptSecret(JSON.stringify({ secret, recoveryHashes })),
+      ttlMs: 10 * 60_000,
+    });
+    res.json({ secret, otpAuthUri, recoveryCodes, setupToken });
   });
 
-  app.post('/api/v1/auth/2fa/enable', requireAuth, authRateLimiter, async (req: AuthenticatedRequest, res) => {
+  app.post('/api/v1/auth/2fa/enable', requireAuth, rejectPat, authRateLimiter, async (req: AuthenticatedRequest, res) => {
     const parsed = z
       .object({
-        secret: z.string().trim().min(16).max(64),
+        currentPassword: z.string().min(1),
+        setupToken: z.string().min(16),
         code: z.string().trim().min(6).max(12),
-        recoveryCodes: z.array(z.string().min(6).max(20)).min(4).max(12),
       })
       .safeParse(req.body);
     if (!parsed.success) {
-      res.status(400).json({ error: 'Valid TOTP secret, 6-digit code, and recovery codes are required' });
+      res.status(400).json({ error: 'Current password, setup token, and 6-digit authenticator code are required' });
       return;
     }
-    if (!verifyTotpCode(parsed.data.secret, parsed.data.code)) {
+    const existingTotp = await db.getUserTotpAuth(req.user!.id);
+    if (existingTotp?.enabled) {
+      res.status(409).json({ error: '2FA is already enabled on this account' });
+      return;
+    }
+    const found = await db.getUserAuthByEmail(req.user!.email);
+    if (!found || !verifyPassword(parsed.data.currentPassword, found.passwordHash)) {
+      res.status(401).json({ error: 'Current password is incorrect' });
+      return;
+    }
+    const tokenHash = hashSessionToken(parsed.data.setupToken);
+    const challenge = await db.getTotpChallenge(tokenHash);
+    if (
+      !challenge ||
+      challenge.kind !== 'setup' ||
+      challenge.userId !== req.user!.id ||
+      !safeEqual(challenge.passwordHashPrefix, found.passwordHash.slice(0, 24)) ||
+      !challenge.payloadJson
+    ) {
+      res.status(400).json({ error: '2FA setup session expired. Please start setup again.' });
+      return;
+    }
+    let pending: { secret: string; recoveryHashes: string[] };
+    try {
+      pending = JSON.parse(decryptSecret(challenge.payloadJson)) as { secret: string; recoveryHashes: string[] };
+    } catch {
+      res.status(400).json({ error: '2FA setup session invalid. Please start setup again.' });
+      return;
+    }
+    const matchedStep = verifyTotpCodeWithStep(pending.secret, parsed.data.code);
+    if (matchedStep === null) {
+      await db.incrementTotpChallengeAttempts(tokenHash);
       res.status(400).json({ error: 'Invalid 6-digit authenticator code. Check your device clock and try again.' });
       return;
     }
-    const recoveryHashes = parsed.data.recoveryCodes.map((c) => hashSessionToken(normalizeRecoveryCode(c)));
-    await db.setUserTotp(req.user!.id, { enabled: true, secret: parsed.data.secret, recoveryHashes });
+    await db.setUserTotp(req.user!.id, {
+      enabled: true,
+      secret: pending.secret,
+      recoveryHashes: pending.recoveryHashes,
+      lastStep: matchedStep,
+    });
+    await db.deleteTotpChallenge(tokenHash);
     await db.appendAudit(
       {
         userId: req.user!.id,
@@ -823,13 +1114,19 @@ export function createServerApp(options: ServerOptions = {}) {
       userOrgId(req.user)
     );
     const updatedUser = (await db.getUserById(req.user!.id))!;
-    res.json({ ok: true, user: updatedUser, workspace: await buildSanitizedWorkspace(updatedUser) });
+    const workspace = await buildSanitizedWorkspace(updatedUser);
+    res.json({ ok: true, user: sanitizeUserForActor(updatedUser, updatedUser), workspace });
   });
 
-  app.post('/api/v1/auth/2fa/disable', requireAuth, authRateLimiter, async (req: AuthenticatedRequest, res) => {
-    const parsed = z.object({ currentPassword: z.string().min(1) }).safeParse(req.body);
+  app.post('/api/v1/auth/2fa/disable', requireAuth, rejectPat, authRateLimiter, async (req: AuthenticatedRequest, res) => {
+    const parsed = z
+      .object({
+        currentPassword: z.string().min(1),
+        code: z.string().trim().min(6).max(32),
+      })
+      .safeParse(req.body);
     if (!parsed.success) {
-      res.status(400).json({ error: 'Current password is required to disable 2FA' });
+      res.status(400).json({ error: 'Current password and authenticator or recovery code are required to disable 2FA' });
       return;
     }
     const found = await db.getUserAuthByEmail(req.user!.email);
@@ -837,7 +1134,15 @@ export function createServerApp(options: ServerOptions = {}) {
       res.status(401).json({ error: 'Current password is incorrect' });
       return;
     }
-    await db.setUserTotp(req.user!.id, { enabled: false, secret: '', recoveryHashes: [] });
+    const totp = await db.getUserTotpAuth(req.user!.id);
+    if (totp?.enabled && totp.secret) {
+      const method = await verifySecondFactorForUser(req.user!.id, totp.secret, parsed.data.code);
+      if (!method) {
+        res.status(401).json({ error: 'Invalid or already-used authenticator or recovery code' });
+        return;
+      }
+    }
+    await db.setUserTotp(req.user!.id, { enabled: false, secret: '', recoveryHashes: [], lastStep: 0 });
     await db.appendAudit(
       {
         userId: req.user!.id,
@@ -850,15 +1155,16 @@ export function createServerApp(options: ServerOptions = {}) {
       userOrgId(req.user)
     );
     const updatedUser = (await db.getUserById(req.user!.id))!;
-    res.json({ ok: true, user: updatedUser, workspace: await buildSanitizedWorkspace(updatedUser) });
+    const workspace = await buildSanitizedWorkspace(updatedUser);
+    res.json({ ok: true, user: sanitizeUserForActor(updatedUser, updatedUser), workspace });
   });
 
   // --- Personal API Tokens (PATs) ---
-  app.get('/api/v1/auth/tokens', requireAuth, async (req: AuthenticatedRequest, res) => {
+  app.get('/api/v1/auth/tokens', requireAuth, rejectPat, async (req: AuthenticatedRequest, res) => {
     res.json({ tokens: await db.listApiTokens(req.user!.id) });
   });
 
-  app.post('/api/v1/auth/tokens', requireAuth, async (req: AuthenticatedRequest, res) => {
+  app.post('/api/v1/auth/tokens', requireAuth, rejectPat, apiHeavyLimiter, async (req: AuthenticatedRequest, res) => {
     const parsed = z
       .object({
         name: z.string().trim().min(2).max(60),
@@ -867,6 +1173,11 @@ export function createServerApp(options: ServerOptions = {}) {
       .safeParse(req.body);
     if (!parsed.success) {
       res.status(400).json({ error: 'Token name (2–60 chars) is required' });
+      return;
+    }
+    const existingTokens = await db.listApiTokens(req.user!.id);
+    if (existingTokens.length >= 25) {
+      res.status(400).json({ error: 'Maximum of 25 active personal API tokens reached. Revoke an unused token first.' });
       return;
     }
     const created = await db.createApiToken(req.user!.id, parsed.data.name, parsed.data.expiresInDays ?? 90);
@@ -884,7 +1195,7 @@ export function createServerApp(options: ServerOptions = {}) {
     res.status(201).json(created);
   });
 
-  app.delete('/api/v1/auth/tokens/:tokenId', requireAuth, async (req: AuthenticatedRequest, res) => {
+  app.delete('/api/v1/auth/tokens/:tokenId', requireAuth, rejectPat, async (req: AuthenticatedRequest, res) => {
     const ok = await db.revokeApiToken(String(req.params.tokenId), req.user!.id);
     if (!ok) {
       res.status(404).json({ error: 'API token not found' });
@@ -905,8 +1216,14 @@ export function createServerApp(options: ServerOptions = {}) {
   });
 
   // --- Built-in RBAC-Enforced MCP Server (Streamable HTTP JSON-RPC 2.0) ---
-  app.post('/api/v1/mcp', requireAuth, async (req: AuthenticatedRequest, res) => {
-    const result = await handleMcpRequest(req.body as Record<string, unknown>, req.user!, db);
+  app.post('/api/v1/mcp', requireAuth, apiHeavyLimiter, async (req: AuthenticatedRequest, res) => {
+    const orgId = userOrgId(req.user);
+    const result = await handleMcpRequest(req.body as Record<string, unknown>, req.user!, db, async ({ project, event, outcome }) => {
+      if (outcome) {
+        await dispatchAutomationSideEffects(project, outcome, req.user!.id, orgId);
+      }
+      notifyWorkspaceUpdated(req.user!.id, event, project.id, orgId);
+    });
     if (result.status === 202) {
       res.status(202).end();
       return;
@@ -914,7 +1231,7 @@ export function createServerApp(options: ServerOptions = {}) {
     res.status(result.status).json(result.payload);
   });
 
-  app.post('/api/v1/auth/register', authRateLimiter, async (req, res) => {
+  app.post('/api/v1/auth/register', registerLimiter, async (req, res) => {
     if (!(await getEffectivePublicRegistration())) {
       res.status(403).json({ error: 'Registration is invitation-only. Ask a workspace admin for an invite link or token.' });
       return;
@@ -959,7 +1276,7 @@ export function createServerApp(options: ServerOptions = {}) {
     res.status(201).json({ user: workspace.users.find((u) => u.id === created.id) ?? created, workspace });
   });
 
-  app.post('/api/v1/auth/forgot-password', authRateLimiter, async (req, res) => {
+  app.post('/api/v1/auth/forgot-password', forgotPwLimiter, async (req, res) => {
     const parsed = z.object({ email: z.string().email() }).safeParse(req.body);
     if (!parsed.success) {
       res.status(400).json({ error: 'Valid email address is required' });
@@ -970,9 +1287,7 @@ export function createServerApp(options: ServerOptions = {}) {
     if (found && found.user.status !== 'disabled') {
       const resetToken = await db.createPasswordResetInvite(found.user.id);
       if (resetToken) {
-        const proto = req.headers['x-forwarded-proto'] || req.protocol || 'https';
-        const host = req.get('host') || 'flow-board-enterprise.vercel.app';
-        const resetUrl = `${proto}://${host}/?invite=${encodeURIComponent(resetToken)}`;
+        const resetUrl = `${resolvePublicBaseUrl()}/?invite=${encodeURIComponent(resetToken)}`;
         await emailTransport.send({
           to: found.user.email,
           subject: 'Reset your FlowBoard Enterprise password',
@@ -1011,8 +1326,7 @@ export function createServerApp(options: ServerOptions = {}) {
       res.status(400).json({ error: 'Invite token is invalid or expired' });
       return;
     }
-    const { token } = await db.createSession(activated.id, getClientIp(req), req.headers['user-agent'] || '');
-    setSessionCookie(res, token);
+    disconnectUserSockets(activated.id);
     await db.appendAudit(
       {
         userId: activated.id,
@@ -1024,8 +1338,20 @@ export function createServerApp(options: ServerOptions = {}) {
       },
       userOrgId(activated)
     );
+    // Preserve 2FA on password-reset flows so a stolen reset link cannot bypass the second factor
+    const totp = await db.getUserTotpAuth(activated.id);
+    if (totp?.enabled && totp.secret) {
+      const authRow = await db.getUserAuthByEmail(activated.email);
+      if (authRow) {
+        const challengeToken = await issueLoginTotpChallenge(activated.id, authRow.passwordHash);
+        res.json({ requiresTotp: true, challengeToken });
+        return;
+      }
+    }
+    const { token } = await db.createSession(activated.id, getClientIp(req), req.headers['user-agent'] || '');
+    setSessionCookie(res, token);
     const workspace = await buildSanitizedWorkspace(activated);
-    res.json({ user: workspace.users.find((u) => u.id === activated.id) ?? activated, workspace });
+    res.json({ user: workspace.users.find((u) => u.id === activated.id) ?? sanitizeUserForActor(activated, activated), workspace });
   });
 
   app.post('/api/v1/auth/demo-login', authRateLimiter, async (req, res) => {
@@ -1035,7 +1361,7 @@ export function createServerApp(options: ServerOptions = {}) {
     }
     const userId = typeof req.body?.userId === 'string' ? req.body.userId : '';
     const user = await db.getUserById(userId);
-    if (!user || user.status === 'disabled') {
+    if (!user || user.status !== 'active' || userOrgId(user) !== db.orgId) {
       res.status(404).json({ error: 'Demo user not found' });
       return;
     }
@@ -1061,6 +1387,7 @@ export function createServerApp(options: ServerOptions = {}) {
     if (token && typeof token === 'string') {
       const resolved = await db.getUserBySessionToken(token);
       if (resolved) {
+        disconnectUserSockets(resolved.user.id, { sessionId: resolved.sessionId });
         await db.appendAudit(
           {
             userId: resolved.user.id,
@@ -1081,24 +1408,28 @@ export function createServerApp(options: ServerOptions = {}) {
 
   app.get('/api/v1/auth/me', requireAuth, async (req: AuthenticatedRequest, res) => {
     const workspace = await buildSanitizedWorkspace(req.user!);
-    res.json({ user: workspace.users.find((u) => u.id === req.user!.id) ?? req.user!, sessionId: req.sessionId, workspace });
+    res.json({ user: workspace.users.find((u) => u.id === req.user!.id) ?? sanitizeUserForActor(req.user!, req.user!), sessionId: req.sessionId, workspace });
   });
 
-  app.get('/api/v1/auth/sessions', requireAuth, async (req: AuthenticatedRequest, res) => {
+  app.get('/api/v1/auth/sessions', requireAuth, rejectPat, async (req: AuthenticatedRequest, res) => {
     res.json({ currentSessionId: req.sessionId, sessions: await db.listSessionsForUser(req.user!.id) });
   });
 
-  app.delete('/api/v1/auth/sessions/:sessionId', requireAuth, async (req: AuthenticatedRequest, res) => {
-    const ok = await db.revokeSessionById(String(req.params.sessionId), req.user!.id);
+  app.delete('/api/v1/auth/sessions/:sessionId', requireAuth, rejectPat, async (req: AuthenticatedRequest, res) => {
+    const sid = String(req.params.sessionId);
+    const ok = await db.revokeSessionById(sid, req.user!.id);
     if (!ok) {
       res.status(404).json({ error: 'Session not found' });
       return;
     }
+    disconnectUserSockets(req.user!.id, { sessionId: sid });
     res.json({ ok: true });
   });
 
-  app.post('/api/v1/auth/sessions/revoke-others', requireAuth, async (req: AuthenticatedRequest, res) => {
+  app.post('/api/v1/auth/sessions/revoke-others', requireAuth, rejectPat, async (req: AuthenticatedRequest, res) => {
     const revoked = await db.revokeOtherSessions(req.user!.id, req.sessionId || '');
+    await db.revokeAllApiTokensForUser(req.user!.id);
+    disconnectUserSockets(req.user!.id, { keepSessionId: req.sessionId });
     await db.appendAudit(
       {
         userId: req.user!.id,
@@ -1113,7 +1444,7 @@ export function createServerApp(options: ServerOptions = {}) {
     res.json({ ok: true, revoked });
   });
 
-  app.post('/api/v1/auth/change-password', requireAuth, authRateLimiter, async (req: AuthenticatedRequest, res) => {
+  app.post('/api/v1/auth/change-password', requireAuth, rejectPat, authRateLimiter, async (req: AuthenticatedRequest, res) => {
     const parsed = z
       .object({
         currentPassword: z.string().min(1),
@@ -1131,6 +1462,8 @@ export function createServerApp(options: ServerOptions = {}) {
     }
     await db.setUserPassword(req.user!.id, parsed.data.newPassword);
     await db.revokeOtherSessions(req.user!.id, req.sessionId || '');
+    await db.revokeAllApiTokensForUser(req.user!.id);
+    disconnectUserSockets(req.user!.id, { keepSessionId: req.sessionId });
     await db.appendAudit(
       {
         userId: req.user!.id,
@@ -1147,6 +1480,16 @@ export function createServerApp(options: ServerOptions = {}) {
 
   // --- Workspace & Calendar Feed ---
   app.get('/api/v1/workspace', requireAuth, async (req: AuthenticatedRequest, res) => {
+    const orgId = userOrgId(req.user);
+    const stamp = await db.getWorkspaceStamp(orgId, req.user!.id);
+    const onlineKey = getOnlineUserIds(orgId).sort().join(',');
+    const etag = `W/"${crypto.createHash('sha1').update(`${stamp}:${allowDemoLogin}:${onlineKey}`).digest('base64url')}"`;
+    if (req.headers['if-none-match'] === etag) {
+      res.status(304).end();
+      return;
+    }
+    res.setHeader('ETag', etag);
+    res.setHeader('Cache-Control', 'private, no-cache');
     res.json(await buildSanitizedWorkspace(req.user!));
   });
 
@@ -1158,21 +1501,25 @@ export function createServerApp(options: ServerOptions = {}) {
     res.send(ics);
   });
 
-  app.patch('/api/v1/workspace/theme', requireAuth, async (req: AuthenticatedRequest, res) => {
+  app.patch('/api/v1/workspace/theme', requireAuth, requirePerm('canEditProject'), async (req: AuthenticatedRequest, res) => {
     const theme = req.body?.theme === 'dark' ? 'dark' : 'light';
     await db.setTheme(theme, userOrgId(req.user));
     res.json({ theme });
   });
 
-  app.post('/api/v1/workspace/reset', requireAuth, requirePerm('canResetWorkspace'), async (req: AuthenticatedRequest, res) => {
-    if (!req.user?.isSuperAdmin && userOrgId(req.user) !== db.orgId) {
-      res.status(403).json({ error: 'Only the Platform Super Admin can reset the platform workspace' });
-      return;
-    }
+  app.post('/api/v1/workspace/reset', requireAuth, rejectPat, requireSuperAdmin, async (req: AuthenticatedRequest, res) => {
     const currentTheme = (await db.getOrgMeta()).theme;
     const actorEmail = req.user!.email;
+    const existingFiles = await db.listAllFileRecords();
     await db.seedFresh(currentTheme);
-    const refreshed = (await db.getUserAuthByEmail(actorEmail))?.user ?? (await db.getUsers())[0];
+    await removeStoredFiles(existingFiles);
+    disconnectAllSockets();
+    const refreshed = (await db.getUserAuthByEmail(actorEmail))?.user;
+    if (!refreshed) {
+      clearSessionCookie(res);
+      res.json({ ok: true, requiresLogin: true });
+      return;
+    }
     const { token } = await db.createSession(refreshed.id, getClientIp(req), req.headers['user-agent'] || '');
     setSessionCookie(res, token);
     await db.appendAudit(
@@ -1186,8 +1533,8 @@ export function createServerApp(options: ServerOptions = {}) {
       },
       userOrgId(refreshed)
     );
-    notifyWorkspaceUpdated(refreshed.id, 'workspace_reset');
-    res.json({ user: refreshed, workspace: await buildSanitizedWorkspace(refreshed) });
+    notifyWorkspaceUpdated(refreshed.id, 'workspace_reset', undefined, userOrgId(refreshed));
+    res.json({ user: sanitizeUserForActor(refreshed, refreshed), workspace: await buildSanitizedWorkspace(refreshed) });
   });
 
   // --- Users & RBAC (Tenant-Scoped Invite Token Flow!) ---
@@ -1237,10 +1584,10 @@ export function createServerApp(options: ServerOptions = {}) {
       },
       orgId
     );
-    notifyWorkspaceUpdated(req.user!.id, 'user_created');
+    notifyWorkspaceUpdated(req.user!.id, 'user_created', undefined, orgId);
     res.status(201).json({
-      user: created,
-      inviteToken,
+      user: sanitizeUserForActor(created, req.user!),
+      ...(emailTransport.providerName === 'console' && inviteToken ? { inviteToken } : {}),
       workspace: await buildSanitizedWorkspace(req.user!),
     });
   });
@@ -1256,7 +1603,7 @@ export function createServerApp(options: ServerOptions = {}) {
       status: z.enum(['active', 'invited', 'disabled']).optional(),
       hourlyRate: z.number().min(0).max(2000).optional(),
       weeklyCapacity: z.number().min(1).max(80).optional(),
-      ptoDates: z.array(z.string().regex(/^\d{4}-\d{2}-\d{2}$/)).optional(),
+      ptoDates: z.array(validDateSchema).optional(),
       projectIds: z.array(z.string()).optional(),
     }).safeParse(req.body);
     if (!parsed.success) {
@@ -1290,6 +1637,8 @@ export function createServerApp(options: ServerOptions = {}) {
     const updated = (await db.updateUser(targetId, patch))!;
     if (patch.status === 'disabled') {
       await db.revokeAllSessionsForUser(targetId);
+      await db.revokeAllApiTokensForUser(targetId);
+      disconnectUserSockets(targetId);
     }
     await db.appendAudit(
       {
@@ -1302,8 +1651,8 @@ export function createServerApp(options: ServerOptions = {}) {
       },
       orgId
     );
-    notifyWorkspaceUpdated(req.user!.id, 'user_updated');
-    res.json({ user: updated, workspace: await buildSanitizedWorkspace(req.user!) });
+    notifyWorkspaceUpdated(req.user!.id, 'user_updated', undefined, orgId);
+    res.json({ user: sanitizeUserForActor(updated, req.user!), workspace: await buildSanitizedWorkspace(req.user!) });
   });
 
   app.post('/api/v1/users/:userId/reset-password', requireAuth, requirePerm('canManageUsers'), async (req: AuthenticatedRequest, res) => {
@@ -1324,6 +1673,8 @@ export function createServerApp(options: ServerOptions = {}) {
       return;
     }
     await db.revokeAllSessionsForUser(targetId);
+    await db.revokeAllApiTokensForUser(targetId);
+    disconnectUserSockets(targetId);
     await emailTransport.send({
       to: target.email,
       subject: 'Your FlowBoard password reset token',
@@ -1340,7 +1691,11 @@ export function createServerApp(options: ServerOptions = {}) {
       },
       orgId
     );
-    res.json({ ok: true, resetToken, workspace: await buildSanitizedWorkspace(req.user!) });
+    res.json({
+      ok: true,
+      ...(emailTransport.providerName === 'console' ? { resetToken } : {}),
+      workspace: await buildSanitizedWorkspace(req.user!),
+    });
   });
 
   app.delete('/api/v1/users/:userId', requireAuth, requirePerm('canManageUsers'), async (req: AuthenticatedRequest, res) => {
@@ -1360,6 +1715,7 @@ export function createServerApp(options: ServerOptions = {}) {
       return;
     }
     await db.deleteUser(targetId);
+    disconnectUserSockets(targetId);
     await db.appendAudit(
       {
         userId: req.user!.id,
@@ -1371,17 +1727,17 @@ export function createServerApp(options: ServerOptions = {}) {
       },
       orgId
     );
-    notifyWorkspaceUpdated(req.user!.id, 'user_deleted');
+    notifyWorkspaceUpdated(req.user!.id, 'user_deleted', undefined, userOrgId(req.user));
     res.json({ ok: true, workspace: await buildSanitizedWorkspace(req.user!) });
   });
 
   // --- Platform Super Admin Routes (Cross-Tenant Governance & Telemetry) ---
-  app.get('/api/v1/super-admin/overview', requireAuth, requireSuperAdmin, async (_req: AuthenticatedRequest, res) => {
+  app.get('/api/v1/super-admin/overview', requireAuth, rejectPat, requireSuperAdmin, async (_req: AuthenticatedRequest, res) => {
     const overview = await db.getSuperAdminOverview(storageMode, allowPublicRegistration);
     res.json(overview);
   });
 
-  app.patch('/api/v1/super-admin/settings', requireAuth, requireSuperAdmin, async (req: AuthenticatedRequest, res) => {
+  app.patch('/api/v1/super-admin/settings', requireAuth, rejectPat, requireSuperAdmin, async (req: AuthenticatedRequest, res) => {
     const parsed = z.object({ allowPublicRegistration: z.boolean() }).safeParse(req.body);
     if (!parsed.success) {
       res.status(400).json({ error: 'Invalid platform settings payload' });
@@ -1403,7 +1759,7 @@ export function createServerApp(options: ServerOptions = {}) {
     res.json({ overview });
   });
 
-  app.patch('/api/v1/super-admin/users/:userId', requireAuth, requireSuperAdmin, async (req: AuthenticatedRequest, res) => {
+  app.patch('/api/v1/super-admin/users/:userId', requireAuth, rejectPat, requireSuperAdmin, async (req: AuthenticatedRequest, res) => {
     const targetId = String(req.params.userId);
     const parsed = z.object({
       role: z.enum(['admin', 'pm', 'dev', 'viewer']).optional(),
@@ -1426,6 +1782,8 @@ export function createServerApp(options: ServerOptions = {}) {
     const updated = (await db.updateUser(targetId, parsed.data))!;
     if (parsed.data.status === 'disabled') {
       await db.revokeAllSessionsForUser(targetId);
+      await db.revokeAllApiTokensForUser(targetId);
+      disconnectUserSockets(targetId);
     }
     await db.appendAudit(
       {
@@ -1442,7 +1800,7 @@ export function createServerApp(options: ServerOptions = {}) {
     res.json({ user: updated, overview });
   });
 
-  app.post('/api/v1/super-admin/users/:userId/revoke-sessions', requireAuth, requireSuperAdmin, async (req: AuthenticatedRequest, res) => {
+  app.post('/api/v1/super-admin/users/:userId/revoke-sessions', requireAuth, rejectPat, requireSuperAdmin, async (req: AuthenticatedRequest, res) => {
     const targetId = String(req.params.userId);
     const existing = await db.getUserById(targetId);
     if (!existing) {
@@ -1450,6 +1808,8 @@ export function createServerApp(options: ServerOptions = {}) {
       return;
     }
     await db.revokeAllSessionsForUser(targetId);
+    await db.revokeAllApiTokensForUser(targetId);
+    disconnectUserSockets(targetId);
     await db.appendAudit(
       {
         userId: req.user!.id,
@@ -1465,7 +1825,7 @@ export function createServerApp(options: ServerOptions = {}) {
     res.json({ ok: true, overview });
   });
 
-  app.post('/api/v1/super-admin/users/:userId/reset-password', requireAuth, requireSuperAdmin, async (req: AuthenticatedRequest, res) => {
+  app.post('/api/v1/super-admin/users/:userId/reset-password', requireAuth, rejectPat, requireSuperAdmin, async (req: AuthenticatedRequest, res) => {
     const targetId = String(req.params.userId);
     const existing = await db.getUserById(targetId);
     if (!existing) {
@@ -1478,6 +1838,8 @@ export function createServerApp(options: ServerOptions = {}) {
       return;
     }
     await db.revokeAllSessionsForUser(targetId);
+    await db.revokeAllApiTokensForUser(targetId);
+    disconnectUserSockets(targetId);
     await db.appendAudit(
       {
         userId: req.user!.id,
@@ -1490,10 +1852,14 @@ export function createServerApp(options: ServerOptions = {}) {
       userOrgId(existing)
     );
     const overview = await db.getSuperAdminOverview(storageMode, allowPublicRegistration);
-    res.json({ ok: true, resetToken, overview });
+    res.json({
+      ok: true,
+      ...(emailTransport.providerName === 'console' ? { resetToken } : {}),
+      overview,
+    });
   });
 
-  app.delete('/api/v1/super-admin/users/:userId', requireAuth, requireSuperAdmin, async (req: AuthenticatedRequest, res) => {
+  app.delete('/api/v1/super-admin/users/:userId', requireAuth, rejectPat, requireSuperAdmin, async (req: AuthenticatedRequest, res) => {
     const targetId = String(req.params.userId);
     if (targetId === req.user!.id) {
       res.status(400).json({ error: 'You cannot delete your own Super Admin account' });
@@ -1505,6 +1871,7 @@ export function createServerApp(options: ServerOptions = {}) {
       return;
     }
     await db.deleteUser(targetId);
+    disconnectUserSockets(targetId);
     await db.appendAudit(
       {
         userId: req.user!.id,
@@ -1520,17 +1887,20 @@ export function createServerApp(options: ServerOptions = {}) {
     res.json({ ok: true, overview });
   });
 
-  app.delete('/api/v1/super-admin/organizations/:orgId', requireAuth, requireSuperAdmin, async (req: AuthenticatedRequest, res) => {
+  app.delete('/api/v1/super-admin/organizations/:orgId', requireAuth, rejectPat, requireSuperAdmin, async (req: AuthenticatedRequest, res) => {
     const targetOrgId = String(req.params.orgId);
     if (targetOrgId === userOrgId(req.user) || targetOrgId === db.orgId) {
       res.status(400).json({ error: 'Cannot delete the primary platform organization' });
       return;
     }
+    const orgFiles = await db.listFileRecordsByOrg(targetOrgId);
     const deleted = await db.deleteOrganization(targetOrgId);
     if (!deleted) {
       res.status(404).json({ error: 'Organization not found' });
       return;
     }
+    await removeStoredFiles(orgFiles);
+    disconnectOrgSockets(targetOrgId);
     await db.appendAudit(
       {
         userId: req.user!.id,
@@ -1566,7 +1936,7 @@ export function createServerApp(options: ServerOptions = {}) {
       return;
     }
 
-    const id = `p-${Date.now()}`;
+    const id = `p-${crypto.randomBytes(6).toString('hex')}`;
     const nowIso = new Date().toISOString();
     const withStarter = parsed.data.template !== 'blank';
     const starterSprintId = `sp-${Date.now()}`;
@@ -1678,8 +2048,9 @@ export function createServerApp(options: ServerOptions = {}) {
       },
       userOrgId(req.user)
     );
-    notifyWorkspaceUpdated(req.user!.id, 'project_created', id);
-    res.status(201).json({ project: newProject, workspace: await buildSanitizedWorkspace((await db.getUserById(req.user!.id))!) });
+    const creatorAfter = (await db.getUserById(req.user!.id))!;
+    notifyWorkspaceUpdated(req.user!.id, 'project_created', id, userOrgId(req.user));
+    res.status(201).json({ project: sanitizeProjectForActor(newProject, creatorAfter), workspace: await buildSanitizedWorkspace(creatorAfter) });
   });
 
   app.patch('/api/v1/projects/:projectId', requireAuth, requirePerm('canEditProject'), async (req: AuthenticatedRequest, res) => {
@@ -1728,14 +2099,17 @@ export function createServerApp(options: ServerOptions = {}) {
       },
       userOrgId(req.user)
     );
-    notifyWorkspaceUpdated(req.user!.id, 'project_updated', project.id);
-    res.json({ project: saved, workspace: await buildSanitizedWorkspace(req.user!) });
+    notifyWorkspaceUpdated(req.user!.id, 'project_updated', project.id, userOrgId(req.user));
+    res.json({ project: sanitizeProjectForActor(saved, req.user!), workspace: await buildSanitizedWorkspace(req.user!) });
   });
 
   app.delete('/api/v1/projects/:projectId', requireAuth, requirePerm('canDeleteProject'), async (req: AuthenticatedRequest, res) => {
     const project = await getAuthorizedProject(req, res);
     if (!project) return;
-    await db.deleteProject(project.id, userOrgId(req.user));
+    const orgId = userOrgId(req.user);
+    const projectFiles = await db.listFileRecordsByProject(project.id, orgId);
+    await db.deleteProject(project.id, orgId);
+    await removeStoredFiles(projectFiles);
     await db.appendAudit(
       {
         userId: req.user!.id,
@@ -1747,7 +2121,7 @@ export function createServerApp(options: ServerOptions = {}) {
       },
       userOrgId(req.user)
     );
-    notifyWorkspaceUpdated(req.user!.id, 'project_deleted');
+    notifyWorkspaceUpdated(req.user!.id, 'project_deleted', undefined, userOrgId(req.user));
     res.json({ ok: true, workspace: await buildSanitizedWorkspace(req.user!) });
   });
 
@@ -1805,7 +2179,7 @@ export function createServerApp(options: ServerOptions = {}) {
       columns: project.columns.map((c) => (c.id === colId ? { ...c, ...parsed.data } : c)),
     });
     if (!saved) return;
-    notifyWorkspaceUpdated(req.user!.id, 'column_updated', project.id);
+    notifyWorkspaceUpdated(req.user!.id, 'column_updated', project.id, userOrgId(req.user));
     res.json({ workspace: await buildSanitizedWorkspace(req.user!) });
   });
 
@@ -1832,7 +2206,7 @@ export function createServerApp(options: ServerOptions = {}) {
     };
     const saved = await saveProjectWithLock(req, res, { ...project, columns: [...project.columns, newCol] });
     if (!saved) return;
-    notifyWorkspaceUpdated(req.user!.id, 'column_created', project.id);
+    notifyWorkspaceUpdated(req.user!.id, 'column_created', project.id, userOrgId(req.user));
     res.status(201).json({ column: newCol, workspace: await buildSanitizedWorkspace(req.user!) });
   });
 
@@ -1853,7 +2227,7 @@ export function createServerApp(options: ServerOptions = {}) {
       columns: project.columns.filter((c) => c.id !== colId).map((c, idx) => ({ ...c, position: idx })),
     });
     if (!saved) return;
-    notifyWorkspaceUpdated(req.user!.id, 'column_deleted', project.id);
+    notifyWorkspaceUpdated(req.user!.id, 'column_deleted', project.id, userOrgId(req.user));
     res.json({ workspace: await buildSanitizedWorkspace(req.user!) });
   });
 
@@ -1864,8 +2238,8 @@ export function createServerApp(options: ServerOptions = {}) {
     const parsed = z.object({
       name: z.string().trim().min(1).max(60),
       description: z.string().trim().max(500).default(''),
-      startDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
-      releaseDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+      startDate: validDateSchema.optional(),
+      releaseDate: validDateSchema,
     }).safeParse(req.body);
     if (!parsed.success) {
       res.status(400).json({ error: 'Release version name and valid YYYY-MM-DD release date are required' });
@@ -1893,7 +2267,7 @@ export function createServerApp(options: ServerOptions = {}) {
       },
       userOrgId(req.user)
     );
-    notifyWorkspaceUpdated(req.user!.id, 'release_created', project.id);
+    notifyWorkspaceUpdated(req.user!.id, 'release_created', project.id, userOrgId(req.user));
     res.status(201).json({ release, workspace: await buildSanitizedWorkspace(req.user!) });
   });
 
@@ -1909,8 +2283,8 @@ export function createServerApp(options: ServerOptions = {}) {
     const parsed = z.object({
       name: z.string().trim().min(1).max(60).optional(),
       description: z.string().trim().max(500).optional(),
-      startDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
-      releaseDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+      startDate: validDateSchema.optional(),
+      releaseDate: validDateSchema.optional(),
       status: z.enum(['unreleased', 'released', 'archived']).optional(),
       force: z.boolean().optional(),
     }).safeParse(req.body);
@@ -1960,7 +2334,7 @@ export function createServerApp(options: ServerOptions = {}) {
         userOrgId(req.user)
       );
     }
-    notifyWorkspaceUpdated(req.user!.id, 'release_updated', project.id);
+    notifyWorkspaceUpdated(req.user!.id, 'release_updated', project.id, userOrgId(req.user));
     res.json({ release: updated, workspace: await buildSanitizedWorkspace(req.user!) });
   });
 
@@ -1974,7 +2348,7 @@ export function createServerApp(options: ServerOptions = {}) {
       tasks: project.tasks.map((t) => (t.fixVersionId === releaseId ? { ...t, fixVersionId: undefined } : t)),
     });
     if (!saved) return;
-    notifyWorkspaceUpdated(req.user!.id, 'release_deleted', project.id);
+    notifyWorkspaceUpdated(req.user!.id, 'release_deleted', project.id, userOrgId(req.user));
     res.json({ workspace: await buildSanitizedWorkspace(req.user!) });
   });
 
@@ -1984,19 +2358,30 @@ export function createServerApp(options: ServerOptions = {}) {
     const parsed = z.object({
       name: z.string().trim().min(2).max(60),
       goal: z.string().trim().max(300).default(''),
-      startDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
-      endDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+      startDate: validDateSchema,
+      endDate: validDateSchema,
       capacityPoints: z.number().int().min(1).max(500).default(20),
       status: z.enum(['planned', 'active', 'completed']).default('planned'),
     }).safeParse(req.body);
-    if (!parsed.success || diffCalendarDays(parsed.data.startDate, parsed.data.endDate) < 0) {
+    if (!parsed.success || !parseLocalDate(parsed.data.startDate) || !parseLocalDate(parsed.data.endDate) || diffCalendarDays(parsed.data.startDate, parsed.data.endDate) < 0) {
       res.status(400).json({ error: 'Invalid sprint dates or name' });
       return;
+    }
+    if (parsed.data.status === 'active') {
+      const otherActive = project.sprints.find((s) => s.status === 'active');
+      if (otherActive) {
+        res.status(409).json({
+          error: `"${otherActive.name}" is currently active. Close it before creating another active sprint.`,
+          code: 'ACTIVE_SPRINT_EXISTS',
+          activeSprintName: otherActive.name,
+        });
+        return;
+      }
     }
     const sprint = { id: `sp-${Date.now()}`, ...parsed.data };
     const saved = await saveProjectWithLock(req, res, { ...project, sprints: [...project.sprints, sprint] });
     if (!saved) return;
-    notifyWorkspaceUpdated(req.user!.id, 'sprint_created', project.id);
+    notifyWorkspaceUpdated(req.user!.id, 'sprint_created', project.id, userOrgId(req.user));
     res.status(201).json({ sprint, workspace: await buildSanitizedWorkspace(req.user!) });
   });
 
@@ -2012,8 +2397,8 @@ export function createServerApp(options: ServerOptions = {}) {
     const parsed = z.object({
       name: z.string().trim().min(2).max(60).optional(),
       goal: z.string().trim().max(300).optional(),
-      startDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
-      endDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+      startDate: validDateSchema.optional(),
+      endDate: validDateSchema.optional(),
       capacityPoints: z.number().int().min(1).max(500).optional(),
       status: z.enum(['planned', 'active', 'completed']).optional(),
       closeOtherActive: z.boolean().optional(),
@@ -2025,9 +2410,15 @@ export function createServerApp(options: ServerOptions = {}) {
     }
     const nextStart = parsed.data.startDate ?? existing.startDate;
     const nextEnd = parsed.data.endDate ?? existing.endDate;
-    if (diffCalendarDays(nextStart, nextEnd) < 0) {
-      res.status(400).json({ error: 'Sprint end date cannot be before start date' });
+    if ((parsed.data.startDate && !parseLocalDate(parsed.data.startDate)) || (parsed.data.endDate && !parseLocalDate(parsed.data.endDate)) || diffCalendarDays(nextStart, nextEnd) < 0) {
+      res.status(400).json({ error: 'Sprint dates are invalid or end date is before start date' });
       return;
+    }
+    if (parsed.data.carryOverToSprintId) {
+      if (parsed.data.carryOverToSprintId === sprintId || !project.sprints.some((s) => s.id === parsed.data.carryOverToSprintId)) {
+        res.status(400).json({ error: 'Invalid carry-over target sprint' });
+        return;
+      }
     }
     // Require explicit confirmation before closing another active sprint
     if (parsed.data.status === 'active') {
@@ -2072,7 +2463,7 @@ export function createServerApp(options: ServerOptions = {}) {
 
     const saved = await saveProjectWithLock(req, res, { ...project, sprints: nextSprints, tasks: nextTasks });
     if (!saved) return;
-    notifyWorkspaceUpdated(req.user!.id, 'sprint_updated', project.id);
+    notifyWorkspaceUpdated(req.user!.id, 'sprint_updated', project.id, userOrgId(req.user));
     res.json({ workspace: await buildSanitizedWorkspace(req.user!) });
   });
 
@@ -2090,7 +2481,7 @@ export function createServerApp(options: ServerOptions = {}) {
       sprints: project.sprints.filter((s) => s.id !== sprintId),
     });
     if (!saved) return;
-    notifyWorkspaceUpdated(req.user!.id, 'sprint_deleted', project.id);
+    notifyWorkspaceUpdated(req.user!.id, 'sprint_deleted', project.id, userOrgId(req.user));
     res.json({ workspace: await buildSanitizedWorkspace(req.user!) });
   });
 
@@ -2099,7 +2490,7 @@ export function createServerApp(options: ServerOptions = {}) {
     if (!project) return;
     const parsed = z.object({
       title: z.string().trim().min(2).max(120),
-      dueDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+      dueDate: validDateSchema,
     }).safeParse(req.body);
     if (!parsed.success) {
       res.status(400).json({ error: 'Milestone title and valid YYYY-MM-DD due date are required' });
@@ -2108,7 +2499,7 @@ export function createServerApp(options: ServerOptions = {}) {
     const milestone = { id: `m-${Date.now()}`, title: parsed.data.title, dueDate: parsed.data.dueDate, completed: false };
     const saved = await saveProjectWithLock(req, res, { ...project, milestones: [...project.milestones, milestone] });
     if (!saved) return;
-    notifyWorkspaceUpdated(req.user!.id, 'milestone_created', project.id);
+    notifyWorkspaceUpdated(req.user!.id, 'milestone_created', project.id, userOrgId(req.user));
     res.status(201).json({ milestone, workspace: await buildSanitizedWorkspace(req.user!) });
   });
 
@@ -2119,7 +2510,7 @@ export function createServerApp(options: ServerOptions = {}) {
     const parsed = z.object({
       completed: z.boolean().optional(),
       title: z.string().trim().min(2).max(120).optional(),
-      dueDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+      dueDate: validDateSchema.optional(),
     }).safeParse(req.body);
     if (!parsed.success) {
       res.status(400).json({ error: 'Invalid milestone patch' });
@@ -2130,7 +2521,7 @@ export function createServerApp(options: ServerOptions = {}) {
       milestones: project.milestones.map((m) => (m.id === mId ? { ...m, ...parsed.data } : m)),
     });
     if (!saved) return;
-    notifyWorkspaceUpdated(req.user!.id, 'milestone_updated', project.id);
+    notifyWorkspaceUpdated(req.user!.id, 'milestone_updated', project.id, userOrgId(req.user));
     res.json({ workspace: await buildSanitizedWorkspace(req.user!) });
   });
 
@@ -2143,7 +2534,7 @@ export function createServerApp(options: ServerOptions = {}) {
       milestones: project.milestones.filter((m) => m.id !== mId),
     });
     if (!saved) return;
-    notifyWorkspaceUpdated(req.user!.id, 'milestone_deleted', project.id);
+    notifyWorkspaceUpdated(req.user!.id, 'milestone_deleted', project.id, userOrgId(req.user));
     res.json({ workspace: await buildSanitizedWorkspace(req.user!) });
   });
 
@@ -2155,7 +2546,7 @@ export function createServerApp(options: ServerOptions = {}) {
       name: z.string().trim().min(2).max(160),
       description: z.string().trim().max(1500).default(''),
       ownerId: z.string().min(1).optional(),
-      dueDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+      dueDate: validDateSchema,
       requirementId: z.string().optional(),
       taskId: z.string().optional(),
       fileId: z.string().optional(),
@@ -2166,9 +2557,9 @@ export function createServerApp(options: ServerOptions = {}) {
       return;
     }
     if (parsed.data.ownerId) {
-      const owner = await db.getUserById(parsed.data.ownerId);
-      if (!owner || userOrgId(owner) !== userOrgId(req.user)) {
-        res.status(400).json({ error: 'Deliverable owner must belong to your workspace' });
+      const owner = await isValidProjectMember(parsed.data.ownerId, userOrgId(req.user), project.id);
+      if (!owner) {
+        res.status(400).json({ error: 'Deliverable owner must be an active member of this project' });
         return;
       }
     }
@@ -2201,7 +2592,7 @@ export function createServerApp(options: ServerOptions = {}) {
       },
       userOrgId(req.user)
     );
-    notifyWorkspaceUpdated(req.user!.id, 'deliverable_created', project.id);
+    notifyWorkspaceUpdated(req.user!.id, 'deliverable_created', project.id, userOrgId(req.user));
     res.status(201).json({ deliverable, workspace: await buildSanitizedWorkspace(req.user!) });
   });
 
@@ -2218,7 +2609,7 @@ export function createServerApp(options: ServerOptions = {}) {
       name: z.string().trim().min(2).max(160).optional(),
       description: z.string().trim().max(1500).optional(),
       ownerId: z.string().min(1).optional(),
-      dueDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+      dueDate: validDateSchema.optional(),
       status: z.enum(['pending', 'in_review', 'approved', 'rejected']).optional(),
       requirementId: z.string().nullable().optional(),
       taskId: z.string().nullable().optional(),
@@ -2228,6 +2619,13 @@ export function createServerApp(options: ServerOptions = {}) {
     if (!parsed.success) {
       res.status(400).json({ error: 'Invalid deliverable update' });
       return;
+    }
+    if (parsed.data.ownerId) {
+      const owner = await isValidProjectMember(parsed.data.ownerId, userOrgId(req.user), project.id);
+      if (!owner) {
+        res.status(400).json({ error: 'Deliverable owner must be an active member of this project' });
+        return;
+      }
     }
     if ((parsed.data.status === 'approved' || parsed.data.status === 'rejected') && !req.perms!.canApproveRequirements) {
       res.status(403).json({ error: 'Only Admin or PM can approve or reject deliverables' });
@@ -2262,7 +2660,7 @@ export function createServerApp(options: ServerOptions = {}) {
         userOrgId(req.user)
       );
     }
-    notifyWorkspaceUpdated(req.user!.id, 'deliverable_updated', project.id);
+    notifyWorkspaceUpdated(req.user!.id, 'deliverable_updated', project.id, userOrgId(req.user));
     res.json({ deliverable: updatedDel, workspace: await buildSanitizedWorkspace(req.user!) });
   });
 
@@ -2275,7 +2673,7 @@ export function createServerApp(options: ServerOptions = {}) {
       deliverables: (project.deliverables || []).filter((d) => d.id !== delId),
     });
     if (!saved) return;
-    notifyWorkspaceUpdated(req.user!.id, 'deliverable_deleted', project.id);
+    notifyWorkspaceUpdated(req.user!.id, 'deliverable_deleted', project.id, userOrgId(req.user));
     res.json({ workspace: await buildSanitizedWorkspace(req.user!) });
   });
 
@@ -2338,7 +2736,7 @@ export function createServerApp(options: ServerOptions = {}) {
       },
       userOrgId(req.user)
     );
-    notifyWorkspaceUpdated(req.user!.id, 'requirement_created', project.id);
+    notifyWorkspaceUpdated(req.user!.id, 'requirement_created', project.id, userOrgId(req.user));
     res.status(201).json({ requirement, workspace: await buildSanitizedWorkspace(req.user!) });
   });
 
@@ -2368,20 +2766,27 @@ export function createServerApp(options: ServerOptions = {}) {
       res.status(400).json({ error: 'Invalid requirement update' });
       return;
     }
-    if (parsed.data.status === 'approved' && existing.status !== 'approved' && !req.perms!.canApproveRequirements) {
-      res.status(403).json({ error: 'Only Admin or PM can approve requirements' });
-      return;
+    const nextStatus = parsed.data.status;
+    const gatedStatuses = new Set(['approved', 'in_sprint', 'done']);
+    if (nextStatus && gatedStatuses.has(nextStatus) && !req.perms!.canApproveRequirements) {
+      if (nextStatus === 'approved' || !existing.approvedBy) {
+        res.status(403).json({ error: 'Only Admin or PM can approve requirements before moving them to sprint or done' });
+        return;
+      }
     }
 
     const nowIso = new Date().toISOString();
+    const revertedToDraft = nextStatus === 'draft' || nextStatus === 'in_review';
     const updatedReq: Requirement = {
       ...existing,
       ...parsed.data,
       epicId: parsed.data.epicId === null ? undefined : (parsed.data.epicId ?? existing.epicId),
       sprintId: parsed.data.sprintId === null ? undefined : (parsed.data.sprintId ?? existing.sprintId),
-      ...(parsed.data.status === 'approved' && existing.status !== 'approved'
+      ...(nextStatus === 'approved' && existing.status !== 'approved'
         ? { approvedBy: req.user!.id, approvedAt: nowIso }
-        : {}),
+        : revertedToDraft
+          ? { approvedBy: undefined, approvedAt: undefined }
+          : {}),
       updatedAt: nowIso,
     };
 
@@ -2416,7 +2821,7 @@ export function createServerApp(options: ServerOptions = {}) {
         userOrgId(req.user)
       );
     }
-    notifyWorkspaceUpdated(req.user!.id, 'requirement_updated', project.id);
+    notifyWorkspaceUpdated(req.user!.id, 'requirement_updated', project.id, userOrgId(req.user));
     res.json({ requirement: updatedReq, workspace: await buildSanitizedWorkspace(req.user!) });
   });
 
@@ -2484,7 +2889,7 @@ export function createServerApp(options: ServerOptions = {}) {
         ),
       });
       if (!saved) return;
-      notifyWorkspaceUpdated(req.user!.id, 'task_created', project.id);
+      notifyWorkspaceUpdated(req.user!.id, 'task_created', project.id, userOrgId(req.user));
       res.status(201).json({ task: newTask, workspace: await buildSanitizedWorkspace(req.user!) });
     }
   );
@@ -2496,9 +2901,16 @@ export function createServerApp(options: ServerOptions = {}) {
     const saved = await saveProjectWithLock(req, res, {
       ...project,
       requirements: (project.requirements || []).filter((r) => r.id !== reqId),
+      tasks: project.tasks.map((t) => (t.requirementId === reqId ? { ...t, requirementId: undefined } : t)),
+      deliverables: (project.deliverables || []).map((d) => (d.requirementId === reqId ? { ...d, requirementId: undefined } : d)),
+      files: (project.files || []).map((f) => (f.linkedRequirementId === reqId ? { ...f, linkedRequirementId: undefined } : f)),
+      meetings: project.meetings.map((m) => ({
+        ...m,
+        actionItems: (m.actionItems || []).map((ai) => (ai.linkedRequirementId === reqId ? { ...ai, linkedRequirementId: undefined } : ai)),
+      })),
     });
     if (!saved) return;
-    notifyWorkspaceUpdated(req.user!.id, 'requirement_deleted', project.id);
+    notifyWorkspaceUpdated(req.user!.id, 'requirement_deleted', project.id, userOrgId(req.user));
     res.json({ workspace: await buildSanitizedWorkspace(req.user!) });
   });
 
@@ -2532,9 +2944,13 @@ export function createServerApp(options: ServerOptions = {}) {
       // Store full cost estimate server-side; sanitizeWorkspaceForUser masks it for roles without canViewBudget
       const impact = analyzeRequirementChangeImpact(project, reqItem.id, users, parsed.data.proposedDeltaPoints, true);
       const existingCrs = project.changeRequests || [];
+      const crSeq = Math.max(
+        project.nextCrSeq ?? 0,
+        existingCrs.reduce((m, c) => Math.max(m, Number(/^CR-(\d+)$/i.exec(c.key)?.[1] || 0)), 0)
+      ) + 1;
       const cr: ChangeRequest = {
         id: `cr-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-        key: `CR-${existingCrs.length + 1}`,
+        key: `CR-${crSeq}`,
         requirementId: reqItem.id,
         title: parsed.data.title,
         reason: parsed.data.reason,
@@ -2546,6 +2962,7 @@ export function createServerApp(options: ServerOptions = {}) {
       };
       const saved = await saveProjectWithLock(req, res, {
         ...project,
+        nextCrSeq: crSeq,
         changeRequests: [cr, ...existingCrs],
       });
       if (!saved) return;
@@ -2576,7 +2993,7 @@ export function createServerApp(options: ServerOptions = {}) {
           orgId
         );
       }
-      notifyWorkspaceUpdated(req.user!.id, 'change_request_created', project.id);
+      notifyWorkspaceUpdated(req.user!.id, 'change_request_created', project.id, userOrgId(req.user));
       const perms = getPermissions(req.user!.role);
       const sanitizedCr: ChangeRequest = {
         ...cr,
@@ -2629,22 +3046,33 @@ export function createServerApp(options: ServerOptions = {}) {
         },
         userOrgId(req.user)
       );
-      notifyWorkspaceUpdated(req.user!.id, 'change_request_updated', project.id);
-      res.json({ changeRequest: updated, workspace: await buildSanitizedWorkspace(req.user!) });
+      notifyWorkspaceUpdated(req.user!.id, 'change_request_updated', project.id, userOrgId(req.user));
+      const sanitizedCr: ChangeRequest = {
+        ...updated,
+        impact: {
+          ...updated.impact,
+          estimatedCostDelta: req.perms!.canViewBudget ? updated.impact.estimatedCostDelta : null,
+        },
+      };
+      res.json({ changeRequest: sanitizedCr, workspace: await buildSanitizedWorkspace(req.user!) });
     }
   );
 
-  app.get('/api/v1/projects/:projectId/compliance-pack', requireAuth, async (req: AuthenticatedRequest, res) => {
+  app.get('/api/v1/projects/:projectId/compliance-pack', requireAuth, requirePerm('canViewAuditLog'), apiHeavyLimiter, async (req: AuthenticatedRequest, res) => {
     const project = await getAuthorizedProject(req, res);
     if (!project) return;
     const orgId = userOrgId(req.user);
     const perms = getPermissions(req.user!.role);
     const format = req.query.format === 'html' ? 'html' : 'json';
     const [users, rawAudit] = await Promise.all([db.getUsers(orgId), db.getAuditLogs(200, orgId)]);
-    const allowedAudit = perms.canViewAuditLog
-      ? rawAudit
-      : rawAudit.filter((a) => a.category !== 'budget' && a.category !== 'rbac' && a.category !== 'auth');
-    const pack = buildComplianceExportPack(project, users, allowedAudit, perms.canViewBudget);
+    const allowedAudit = rawAudit.filter((a) => {
+      if (a.projectId !== project.id) return false;
+      if (a.category === 'repo' && !perms.canViewRepo) return false;
+      if (a.category === 'automation' && !perms.canManageAutomations) return false;
+      return true;
+    });
+    const scopedProject = perms.canViewRepo ? project : redactRepoForProject(project);
+    const pack = buildComplianceExportPack(scopedProject, users, allowedAudit, perms.canViewBudget);
 
     await db.appendAudit(
       {
@@ -2732,7 +3160,7 @@ export function createServerApp(options: ServerOptions = {}) {
         },
         userOrgId(req.user)
       );
-      notifyWorkspaceUpdated(req.user!.id, 'portal_updated', project.id);
+      notifyWorkspaceUpdated(req.user!.id, 'portal_updated', project.id, userOrgId(req.user));
       res.json({ portal: nextPortal, workspace: await buildSanitizedWorkspace(req.user!) });
     }
   );
@@ -2784,7 +3212,7 @@ export function createServerApp(options: ServerOptions = {}) {
           },
           orgId
         );
-        notifyWorkspaceUpdated(req.user!.id, 'intake_triaged', project.id);
+        notifyWorkspaceUpdated(req.user!.id, 'intake_triaged', project.id, userOrgId(req.user));
         res.json({ workspace: await buildSanitizedWorkspace(req.user!) });
         return;
       }
@@ -2851,7 +3279,7 @@ export function createServerApp(options: ServerOptions = {}) {
         },
         orgId
       );
-      notifyWorkspaceUpdated(req.user!.id, 'intake_accepted', project.id);
+      notifyWorkspaceUpdated(req.user!.id, 'intake_accepted', project.id, userOrgId(req.user));
       res.status(201).json({ task: newTask, workspace: await buildSanitizedWorkspace(req.user!) });
     }
   );
@@ -2958,18 +3386,23 @@ export function createServerApp(options: ServerOptions = {}) {
   // Public tokenized Client Intake submission (rate-limited, never exposes workspace)
   app.post('/api/v1/portal/:token/intake', async (req: Request, res: Response) => {
     const ip = getClientIp(req);
-    const token = String(req.params.token || '');
-    const allowed = await db.consumeRateLimit(`portal_intake:${ip}:${token.slice(0, 16)}`, 10, 15 * 60_000);
-    if (!allowed) {
+    const ipAllowed = await db.consumeRateLimit(`portal_intake_ip:${ip}`, 15, 15 * 60_000);
+    if (!ipAllowed) {
       res.status(429).json({ error: 'Too many requests submitted. Please wait a few minutes.' });
       return;
     }
+    const token = String(req.params.token || '');
     const found = await db.getProjectByPortalToken(token);
     if (!found) {
       res.status(404).json({ error: 'Portal link is invalid, disabled, or expired' });
       return;
     }
     const { orgId, project } = found;
+    const projAllowed = await db.consumeRateLimit(`portal_intake_proj:${project.id}`, 40, 15 * 60_000);
+    if (!projAllowed) {
+      res.status(429).json({ error: 'Too many requests submitted to this portal. Please wait a few minutes.' });
+      return;
+    }
     if (!project.portal?.allowIntake) {
       res.status(403).json({ error: 'Client intake submissions are disabled on this portal' });
       return;
@@ -2988,22 +3421,54 @@ export function createServerApp(options: ServerOptions = {}) {
       res.status(400).json({ error: 'Please provide a valid title, description, name, and email' });
       return;
     }
-    const existingQueue = project.intakeQueue || [];
-    const item: IntakeItem = {
-      id: `in-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-      key: `IN-${existingQueue.length + 1}`,
-      title: parsed.data.title,
-      description: parsed.data.description,
-      category: parsed.data.category,
-      urgency: parsed.data.urgency,
-      requesterName: parsed.data.requesterName,
-      requesterEmail: parsed.data.requesterEmail,
-      status: 'pending',
-      createdAt: new Date().toISOString(),
-    };
-    await db.saveProject({ ...project, intakeQueue: [item, ...existingQueue] }, undefined, orgId);
+    let queueFull = false;
+    let intakeDisabled = false;
+    const retryRes = await saveProjectWithRetry(db, orgId, project.id, (latest) => {
+      if (!latest.portal?.enabled || !latest.portal.allowIntake) {
+        intakeDisabled = true;
+        return null;
+      }
+      const existingQueue = latest.intakeQueue || [];
+      if (existingQueue.length >= 500) {
+        queueFull = true;
+        return null;
+      }
+      const nextSeq = Math.max(
+        latest.nextIntakeSeq ?? 0,
+        existingQueue.reduce((m, it) => Math.max(m, Number(/^IN-(\d+)$/i.exec(it.key)?.[1] || 0)), 0)
+      ) + 1;
+      const item: IntakeItem = {
+        id: `in-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        key: `IN-${nextSeq}`,
+        title: parsed.data.title,
+        description: parsed.data.description,
+        category: parsed.data.category,
+        urgency: parsed.data.urgency,
+        requesterName: parsed.data.requesterName,
+        requesterEmail: parsed.data.requesterEmail,
+        status: 'pending',
+        createdAt: new Date().toISOString(),
+      };
+      return {
+        next: { ...latest, nextIntakeSeq: nextSeq, intakeQueue: [item, ...existingQueue] },
+        meta: item,
+      };
+    });
+    if (intakeDisabled) {
+      res.status(403).json({ error: 'Client intake submissions are disabled on this portal' });
+      return;
+    }
+    if (queueFull) {
+      res.status(429).json({ error: 'This portal intake queue is full. Please contact the project team directly.' });
+      return;
+    }
+    if (!retryRes) {
+      res.status(404).json({ error: 'Portal link is invalid, disabled, or expired' });
+      return;
+    }
+    const item = retryRes.meta;
     const users = await db.getUsers(orgId);
-    for (const lead of users.filter((u) => u.role === 'admin' || u.role === 'pm')) {
+    for (const lead of users.filter((u) => u.status === 'active' && (u.role === 'admin' || (u.role === 'pm' && userCanAccessProject(u, project.id, orgId))))) {
       await db.addNotification(
         {
           userId: lead.id,
@@ -3051,6 +3516,13 @@ export function createServerApp(options: ServerOptions = {}) {
       res.status(400).json({ error: 'Objective title and at least one key result are required' });
       return;
     }
+    if (parsed.data.ownerId) {
+      const owner = await isValidProjectMember(parsed.data.ownerId, userOrgId(req.user), project.id);
+      if (!owner) {
+        res.status(400).json({ error: 'Objective owner must be an active member of this project' });
+        return;
+      }
+    }
     const obj: Objective = {
       id: `obj-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
       title: parsed.data.title,
@@ -3082,7 +3554,7 @@ export function createServerApp(options: ServerOptions = {}) {
       },
       userOrgId(req.user)
     );
-    notifyWorkspaceUpdated(req.user!.id, 'objective_created', project.id);
+    notifyWorkspaceUpdated(req.user!.id, 'objective_created', project.id, userOrgId(req.user));
     res.status(201).json({ objective: obj, workspace: await buildSanitizedWorkspace(req.user!) });
   });
 
@@ -3125,7 +3597,7 @@ export function createServerApp(options: ServerOptions = {}) {
       objectives: (project.objectives || []).map((o) => (o.id === objId ? updated : o)),
     });
     if (!saved) return;
-    notifyWorkspaceUpdated(req.user!.id, 'objective_updated', project.id);
+    notifyWorkspaceUpdated(req.user!.id, 'objective_updated', project.id, userOrgId(req.user));
     res.json({ objective: updated, workspace: await buildSanitizedWorkspace(req.user!) });
   });
 
@@ -3138,7 +3610,7 @@ export function createServerApp(options: ServerOptions = {}) {
       objectives: (project.objectives || []).filter((o) => o.id !== objId),
     });
     if (!saved) return;
-    notifyWorkspaceUpdated(req.user!.id, 'objective_deleted', project.id);
+    notifyWorkspaceUpdated(req.user!.id, 'objective_deleted', project.id, userOrgId(req.user));
     res.json({ workspace: await buildSanitizedWorkspace(req.user!) });
   });
 
@@ -3169,7 +3641,7 @@ export function createServerApp(options: ServerOptions = {}) {
       taskTemplates: [template, ...(project.taskTemplates || [])].slice(0, 30),
     });
     if (!saved) return;
-    notifyWorkspaceUpdated(req.user!.id, 'template_created', project.id);
+    notifyWorkspaceUpdated(req.user!.id, 'template_created', project.id, userOrgId(req.user));
     res.status(201).json({ template, workspace: await buildSanitizedWorkspace(req.user!) });
   });
 
@@ -3182,12 +3654,12 @@ export function createServerApp(options: ServerOptions = {}) {
       taskTemplates: (project.taskTemplates || []).filter((t) => t.id !== tplId),
     });
     if (!saved) return;
-    notifyWorkspaceUpdated(req.user!.id, 'template_deleted', project.id);
+    notifyWorkspaceUpdated(req.user!.id, 'template_deleted', project.id, userOrgId(req.user));
     res.json({ workspace: await buildSanitizedWorkspace(req.user!) });
   });
 
   // --- Batch 5: RBAC-Enforced AI Delivery Copilot (Gemini + Deterministic Fallback) ---
-  app.post('/api/v1/projects/:projectId/copilot', requireAuth, async (req: AuthenticatedRequest, res) => {
+  app.post('/api/v1/projects/:projectId/copilot', requireAuth, requirePerm('canEditTasks'), async (req: AuthenticatedRequest, res) => {
     const project = await getAuthorizedProject(req, res);
     if (!project) return;
     const allowed = await db.consumeRateLimit(`copilot:${req.user!.id}`, 30, 15 * 60_000);
@@ -3231,6 +3703,8 @@ export function createServerApp(options: ServerOptions = {}) {
     '/api/v1/projects/:projectId/files',
     requireAuth,
     requirePerm('canEditDocs'),
+    uploadLimiter,
+    requireProjectAuth,
     vaultUpload.single('file'),
     async (req: AuthenticatedRequest, res) => {
       const project = await getAuthorizedProject(req, res);
@@ -3300,7 +3774,11 @@ export function createServerApp(options: ServerOptions = {}) {
             )
           : project.requirements,
       });
-      if (!saved) return;
+      if (!saved) {
+        await storage.remove(storedPath).catch(() => undefined);
+        await db.deleteFileRecord(id).catch(() => undefined);
+        return;
+      }
       await db.appendAudit(
         {
           userId: req.user!.id,
@@ -3312,7 +3790,7 @@ export function createServerApp(options: ServerOptions = {}) {
         },
         userOrgId(req.user)
       );
-      notifyWorkspaceUpdated(req.user!.id, 'file_uploaded', project.id);
+      notifyWorkspaceUpdated(req.user!.id, 'file_uploaded', project.id, userOrgId(req.user));
       res.status(201).json({ file: projectFile, workspace: await buildSanitizedWorkspace(req.user!) });
     }
   );
@@ -3379,7 +3857,7 @@ export function createServerApp(options: ServerOptions = {}) {
         userOrgId(req.user)
       );
     }
-    notifyWorkspaceUpdated(req.user!.id, 'file_updated', project.id);
+    notifyWorkspaceUpdated(req.user!.id, 'file_updated', project.id, userOrgId(req.user));
     res.json({ file: updatedFile, workspace: await buildSanitizedWorkspace(req.user!) });
   });
 
@@ -3388,36 +3866,56 @@ export function createServerApp(options: ServerOptions = {}) {
     if (!project) return;
     const fileId = String(req.params.fileId);
     const rec = await db.getFileRecordById(fileId, userOrgId(req.user));
-    if (rec && rec.projectId === project.id) {
-      await storage.remove(rec.storedPath);
-      await db.deleteFileRecord(fileId);
+    const inProjectList = (project.files || []).some((f) => f.id === fileId);
+    if (!rec || rec.projectId !== project.id || rec.scope !== 'project_file') {
+      if (!inProjectList) {
+        res.status(404).json({ error: 'Project file not found' });
+        return;
+      }
+      if (rec && rec.scope !== 'project_file') {
+        res.status(403).json({ error: 'Forbidden: file belongs to another resource scope' });
+        return;
+      }
     }
     const saved = await saveProjectWithLock(req, res, {
       ...project,
       files: (project.files || []).filter((f) => f.id !== fileId),
+      requirements: (project.requirements || []).map((r) => ({
+        ...r,
+        linkedFileIds: (r.linkedFileIds || []).filter((id) => id !== fileId),
+      })),
+      deliverables: (project.deliverables || []).map((d) =>
+        d.fileId === fileId ? { ...d, fileId: undefined } : d
+      ),
     });
     if (!saved) return;
-    notifyWorkspaceUpdated(req.user!.id, 'file_deleted', project.id);
+    if (rec && rec.projectId === project.id && rec.scope === 'project_file') {
+      await storage.remove(rec.storedPath).catch(() => undefined);
+      await db.deleteFileRecord(fileId);
+    }
+    notifyWorkspaceUpdated(req.user!.id, 'file_deleted', project.id, userOrgId(req.user));
     res.json({ workspace: await buildSanitizedWorkspace(req.user!) });
   });
 
   // Safe authenticated download endpoint for task attachments, project vault files, and meeting recordings
   const serveStoredFile = async (req: AuthenticatedRequest, res: Response) => {
     const id = String(req.params.fileId || req.params.attId);
-    const rec = await db.getFileRecordById(id, userOrgId(req.user));
+    const orgId = userOrgId(req.user);
+    const rec = await db.getFileRecordById(id, orgId);
     if (!rec) {
       res.status(404).json({ error: 'File not found' });
       return;
     }
-    if (!userCanAccessProject(req.user!, rec.projectId)) {
+    const project = await db.getProjectById(rec.projectId, orgId);
+    if (!project || !userCanAccessProject(req.user!, rec.projectId, orgId)) {
       res.status(403).json({ error: 'Forbidden' });
       return;
     }
     const forceDownload = req.query.download === '1' || req.query.download === 'true';
     await storage.streamToResponse(res, rec.storedPath, rec.filename, rec.mimeType, forceDownload);
   };
-  app.get('/api/v1/files/:fileId', requireAuth, serveStoredFile);
-  app.get('/api/v1/attachments/:attId', requireAuth, serveStoredFile);
+  app.get('/api/v1/files/:fileId', requireAuth, apiHeavyLimiter, serveStoredFile);
+  app.get('/api/v1/attachments/:attId', requireAuth, apiHeavyLimiter, serveStoredFile);
 
   const issueLinkSchema = z.object({
     type: z.enum(['blocks', 'is_blocked_by', 'relates_to', 'duplicates']),
@@ -3437,8 +3935,8 @@ export function createServerApp(options: ServerOptions = {}) {
     reporterId: z.string().optional(),
     priority: z.enum(['urgent', 'high', 'medium', 'low']).default('medium'),
     assigneeId: z.string().min(1),
-    startDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
-    dueDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+    startDate: validDateSchema,
+    dueDate: validDateSchema,
     storyPoints: z.number().int().min(0).max(100).default(3),
     estimateHours: z.number().min(0).max(1000).optional(),
     tags: z.array(z.string().trim().min(1).max(30)).default([]),
@@ -3460,8 +3958,8 @@ export function createServerApp(options: ServerOptions = {}) {
       reporterId: z.string().nullable().optional(),
       priority: z.enum(['urgent', 'high', 'medium', 'low']).optional(),
       assigneeId: z.string().min(1).optional(),
-      startDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
-      dueDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+      startDate: validDateSchema.optional(),
+      dueDate: validDateSchema.optional(),
       storyPoints: z.number().int().min(0).max(100).optional(),
       estimateHours: z.number().min(0).max(1000).optional(),
       tags: z.array(z.string().trim().min(1).max(30)).optional(),
@@ -3474,80 +3972,8 @@ export function createServerApp(options: ServerOptions = {}) {
     })
     .strict();
 
-  function applyStatusTimingAndRecurrence(
-    project: Project,
-    prevTask: Task,
-    nextTask: Task,
-    actorId: string
-  ): { project: Project; nextTask: Task; spawnedTask?: Task } {
-    const nowIso = new Date().toISOString();
-    const prevColId = prevTask.columnId;
-    const nextColId = nextTask.columnId;
-    let timedTask = nextTask;
-
-    if (prevColId !== nextColId) {
-      const enteredMs = prevTask.statusChangedAt ? Date.parse(prevTask.statusChangedAt) : Date.now();
-      const elapsed = Number.isNaN(enteredMs) ? 0 : Math.max(0, Date.now() - enteredMs);
-      const durations = { ...(prevTask.statusDurationsMs || {}) };
-      durations[prevColId] = (durations[prevColId] || 0) + elapsed;
-      timedTask = {
-        ...nextTask,
-        statusChangedAt: nowIso,
-        statusDurationsMs: durations,
-      };
-    }
-
-    const movingToDone = prevColId !== nextColId && isDoneColumnId(project, nextColId);
-    if (movingToDone && timedTask.recurrence && !timedTask.recurrence.spawnedNext) {
-      const freq = timedTask.recurrence.frequency;
-      const todoCol = project.columns.find((c) => c.category === 'todo') || project.columns[0];
-      const nextKey = `${project.key}-${project.nextSeq}`;
-      const nextStart = shiftDateByFrequency(timedTask.startDate, freq);
-      const nextDue = shiftDateByFrequency(timedTask.dueDate, freq);
-      const spawned: Task = {
-        ...timedTask,
-        id: `t-rec-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
-        key: nextKey,
-        columnId: todoCol.id,
-        position: 0,
-        startDate: nextStart,
-        dueDate: nextDue,
-        completedAt: undefined,
-        statusChangedAt: nowIso,
-        statusDurationsMs: {},
-        recurrence: { frequency: freq, spawnedNext: false },
-        subtasks: (timedTask.subtasks || []).map((s, idx) => ({ ...s, id: `sub-rec-${Date.now()}-${idx}`, done: false })),
-        timeLogs: [],
-        comments: [],
-        attachments: [],
-        activity: [{ id: `act-rec-${Date.now()}`, userId: actorId, text: `Auto-created (${freq} recurrence from ${timedTask.key})`, createdAt: nowIso }],
-      };
-      const markedDone: Task = {
-        ...timedTask,
-        recurrence: { ...timedTask.recurrence, spawnedNext: true },
-      };
-      return {
-        project: {
-          ...project,
-          nextSeq: project.nextSeq + 1,
-          tasks: [spawned, ...project.tasks.map((t) => (t.id === markedDone.id ? markedDone : t))],
-        },
-        nextTask: markedDone,
-        spawnedTask: spawned,
-      };
-    }
-
-    return {
-      project: {
-        ...project,
-        tasks: project.tasks.map((t) => (t.id === timedTask.id ? timedTask : t)),
-      },
-      nextTask: timedTask,
-    };
-  }
-
   // --- CSV / Jira CSV Task Importer ---
-  app.post('/api/v1/projects/:projectId/tasks/import', requireAuth, requirePerm('canEditTasks'), async (req: AuthenticatedRequest, res) => {
+  app.post('/api/v1/projects/:projectId/tasks/import', requireAuth, requirePerm('canEditTasks'), apiHeavyLimiter, async (req: AuthenticatedRequest, res) => {
     const project = await getAuthorizedProject(req, res);
     if (!project) return;
     const itemSchema = z.object({
@@ -3557,8 +3983,8 @@ export function createServerApp(options: ServerOptions = {}) {
       priority: z.enum(['urgent', 'high', 'medium', 'low']).default('medium'),
       status: z.string().trim().max(60).optional(),
       storyPoints: z.number().int().min(0).max(100).default(3),
-      startDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
-      dueDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+      startDate: validDateSchema.optional(),
+      dueDate: validDateSchema.optional(),
       tags: z.array(z.string().trim().min(1).max(30)).default([]),
       sprintId: z.string().optional(),
     });
@@ -3599,8 +4025,13 @@ export function createServerApp(options: ServerOptions = {}) {
     let seq = project.nextSeq;
     const imported: Task[] = parsed.data.tasks.map((item, idx) => {
       const colId = resolveCol(item.status);
-      const startDate = item.startDate || today;
-      const dueDate = item.dueDate && diffCalendarDays(startDate, item.dueDate) >= 0 ? item.dueDate : defaultDue;
+      const startDate = item.startDate && parseLocalDate(item.startDate) ? item.startDate : today;
+      const dueDate =
+        item.dueDate && parseLocalDate(item.dueDate) && diffCalendarDays(startDate, item.dueDate) >= 0
+          ? item.dueDate
+          : diffCalendarDays(startDate, defaultDue) >= 0
+          ? defaultDue
+          : startDate;
       const key = `${project.key}-${seq++}`;
       return {
         id: `t-imp-${Date.now()}-${idx}-${Math.random().toString(36).slice(2, 5)}`,
@@ -3648,7 +4079,7 @@ export function createServerApp(options: ServerOptions = {}) {
       },
       userOrgId(req.user)
     );
-    notifyWorkspaceUpdated(req.user!.id, 'tasks_imported', project.id);
+    notifyWorkspaceUpdated(req.user!.id, 'tasks_imported', project.id, userOrgId(req.user));
     res.status(201).json({ importedCount: imported.length, workspace: await buildSanitizedWorkspace(req.user!) });
   });
 
@@ -3660,15 +4091,34 @@ export function createServerApp(options: ServerOptions = {}) {
       res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid task data' });
       return;
     }
-    if (diffCalendarDays(parsed.data.startDate, parsed.data.dueDate) < 0) {
-      res.status(400).json({ error: 'Due date cannot be earlier than start date' });
+    if (!parseLocalDate(parsed.data.startDate) || !parseLocalDate(parsed.data.dueDate) || diffCalendarDays(parsed.data.startDate, parsed.data.dueDate) < 0) {
+      res.status(400).json({ error: 'Due date cannot be earlier than start date and dates must be valid' });
       return;
     }
-    const orgId = userOrgId(req.user);
-    const assignee = await db.getUserById(parsed.data.assigneeId);
-    if (!assignee || userOrgId(assignee) !== orgId || assignee.role === 'viewer') {
-      res.status(400).json({ error: 'Tasks can only be assigned to non-viewer team members' });
+    const targetCol = project.columns.find((c) => c.id === parsed.data.columnId);
+    if (!targetCol) {
+      res.status(400).json({ error: 'Target board column not found' });
       return;
+    }
+    if (targetCol.wipLimit > 0 && targetCol.wipStrict) {
+      const colCount = project.tasks.filter((t) => t.columnId === targetCol.id).length;
+      if (colCount >= targetCol.wipLimit) {
+        res.status(400).json({ error: `Strict WIP limit (${targetCol.wipLimit}) reached in "${targetCol.name}"` });
+        return;
+      }
+    }
+    const orgId = userOrgId(req.user);
+    const assignee = await isValidProjectMember(parsed.data.assigneeId, orgId, project.id, { allowViewer: false });
+    if (!assignee) {
+      res.status(400).json({ error: 'Tasks can only be assigned to active non-viewer members of this project' });
+      return;
+    }
+    if (parsed.data.reporterId) {
+      const reporter = await isValidProjectMember(parsed.data.reporterId, orgId, project.id);
+      if (!reporter) {
+        res.status(400).json({ error: 'Reporter must be an active member of this project' });
+        return;
+      }
     }
 
     const key = `${project.key}-${project.nextSeq}`;
@@ -3692,11 +4142,27 @@ export function createServerApp(options: ServerOptions = {}) {
       activity: [{ id: `act-${Date.now()}`, userId: req.user!.id, text: `Created ${key}`, createdAt: nowIso }],
     };
 
-    const withTask: Project = {
-      ...project,
-      nextSeq: project.nextSeq + 1,
-      tasks: [newTask, ...project.tasks.map((t) => (t.columnId === newTask.columnId ? { ...t, position: t.position + 1 } : t))],
-    };
+    const gate = evaluateTaskTransition(project, { ...newTask, columnId: '' }, targetCol, req.user!.role, false);
+    if (!gate.allowed) {
+      res.status(422).json({
+        error: gate.violations[0] || 'Workflow guardrail blocked task creation in this column',
+        code: 'WORKFLOW_GUARDRAIL',
+        violations: gate.violations,
+        canOverride: gate.canOverride,
+      });
+      return;
+    }
+
+    const withTask: Project = syncRequirementTaskLink(
+      {
+        ...project,
+        nextSeq: project.nextSeq + 1,
+        tasks: [newTask, ...project.tasks.map((t) => (t.columnId === newTask.columnId ? { ...t, position: t.position + 1 } : t))],
+      },
+      newTask.id,
+      undefined,
+      newTask.requirementId
+    );
     const outcome = evaluateAutomations(withTask, { trigger: 'task_created', taskId: newTask.id, actorId: req.user!.id }, await db.getUsers(orgId));
     const saved = await saveProjectWithLock(req, res, outcome.project);
     if (!saved) return;
@@ -3727,8 +4193,12 @@ export function createServerApp(options: ServerOptions = {}) {
       },
       orgId
     );
-    notifyWorkspaceUpdated(req.user!.id, 'task_created', project.id);
-    res.status(201).json({ task: newTask, triggered: outcome.triggered, workspace: await buildSanitizedWorkspace(req.user!) });
+    notifyWorkspaceUpdated(req.user!.id, 'task_created', project.id, orgId);
+    res.status(201).json({
+      task: newTask,
+      triggered: req.perms!.canManageAutomations ? outcome.triggered : [],
+      workspace: await buildSanitizedWorkspace(req.user!),
+    });
   });
 
   app.patch('/api/v1/projects/:projectId/tasks/:taskId', requireAuth, requirePerm('canEditTasks'), async (req: AuthenticatedRequest, res) => {
@@ -3754,16 +4224,31 @@ export function createServerApp(options: ServerOptions = {}) {
     const patch = parsed.data;
     const nextStart = patch.startDate ?? existing.startDate;
     const nextDue = patch.dueDate ?? existing.dueDate;
-    if (nextStart && nextDue && diffCalendarDays(nextStart, nextDue) < 0) {
-      res.status(400).json({ error: 'Due date cannot be earlier than start date' });
+    if ((patch.startDate && !parseLocalDate(patch.startDate)) || (patch.dueDate && !parseLocalDate(patch.dueDate)) || (nextStart && nextDue && diffCalendarDays(nextStart, nextDue) < 0)) {
+      res.status(400).json({ error: 'Due date cannot be earlier than start date and dates must be valid' });
       return;
     }
     const orgId = userOrgId(req.user);
     if (patch.assigneeId && patch.assigneeId !== existing.assigneeId) {
-      const targetUser = await db.getUserById(patch.assigneeId);
-      if (!targetUser || userOrgId(targetUser) !== orgId || targetUser.role === 'viewer') {
-        res.status(400).json({ error: 'Cannot assign tasks to a Viewer account' });
+      const targetUser = await isValidProjectMember(patch.assigneeId, orgId, project.id, { allowViewer: false });
+      if (!targetUser) {
+        res.status(400).json({ error: 'Cannot assign tasks to a Viewer or non-member' });
         return;
+      }
+    }
+    if (patch.reporterId) {
+      const reporter = await isValidProjectMember(patch.reporterId, orgId, project.id);
+      if (!reporter) {
+        res.status(400).json({ error: 'Reporter must be an active member of this project' });
+        return;
+      }
+    }
+    if (patch.watchers) {
+      for (const wid of patch.watchers) {
+        if (!(await isValidProjectMember(wid, orgId, project.id))) {
+          res.status(400).json({ error: 'All watchers must be active members of this project' });
+          return;
+        }
       }
     }
     if (patch.blockedBy) {
@@ -3776,12 +4261,9 @@ export function createServerApp(options: ServerOptions = {}) {
     }
 
     const nextColId = patch.columnId ?? existing.columnId;
-    const wasDone = isDoneColumnId(project, existing.columnId);
-    const isNowDone = isDoneColumnId(project, nextColId);
-    const merged: Task = {
+    const candidate: Task = {
       ...existing,
       ...patch,
-      completedAt: isNowDone ? (existing.completedAt || relDate(0)) : wasDone ? undefined : existing.completedAt,
       epicId: patch.epicId === null ? undefined : (patch.epicId ?? existing.epicId),
       sprintId: patch.sprintId === null ? undefined : (patch.sprintId ?? existing.sprintId),
       requirementId: patch.requirementId === null ? undefined : (patch.requirementId ?? existing.requirementId),
@@ -3792,57 +4274,55 @@ export function createServerApp(options: ServerOptions = {}) {
       key: existing.key,
     };
 
-    const columnChanged = patch.columnId && patch.columnId !== existing.columnId;
-    const timingResult = applyStatusTimingAndRecurrence(project, existing, merged, req.user!.id);
-    let updatedProject: Project = timingResult.project;
-    let triggered: string[] = [];
-    let guardrailOverridden = false;
-    if (columnChanged) {
-      const targetCol = project.columns.find((c) => c.id === patch.columnId);
-      if (targetCol) {
-        const transition = evaluateTaskTransition(project, merged, targetCol, req.user!.role, overrideGuardrails);
-        if (!transition.allowed) {
-          res.status(422).json({
-            error: transition.violations[0] || 'Workflow guardrail blocked this transition',
-            code: 'WORKFLOW_GUARDRAIL',
-            violations: transition.violations,
-            canOverride: transition.canOverride,
-          });
-          return;
-        }
-        guardrailOverridden = transition.overridden;
-        if (targetCol.wipLimit > 0 && targetCol.wipStrict) {
-          const count = project.tasks.filter((t) => t.columnId === targetCol.id && t.id !== taskId).length;
-          if (count >= targetCol.wipLimit) {
-            res.status(400).json({ error: `Strict WIP limit (${targetCol.wipLimit}) reached in "${targetCol.name}"` });
-            return;
-          }
-        }
-      }
-      const outcome = applyTaskMoveAutomations(updatedProject, taskId, patch.columnId!, await db.getUsers(orgId));
-      updatedProject = outcome.project;
-      triggered = outcome.triggered;
-      await dispatchAutomationSideEffects(updatedProject, outcome, req.user!.id, orgId);
+    const orgUsers = await db.getUsers(orgId);
+    const transitioned = applyTaskTransitionInProject({
+      project,
+      prevTask: existing,
+      candidateTask: candidate,
+      targetColId: nextColId,
+      actorId: req.user!.id,
+      actorRole: req.user!.role,
+      users: orgUsers,
+      overrideGuardrails,
+      recordActivity: true,
+    });
+    if (!transitioned.ok) {
+      res.status(transitioned.status).json({
+        error: transitioned.error,
+        ...(transitioned.code ? { code: transitioned.code, violations: transitioned.violations, canOverride: transitioned.canOverride } : {}),
+      });
+      return;
     }
 
+    const updatedProject = syncRequirementTaskLink(
+      transitioned.project,
+      existing.id,
+      existing.requirementId,
+      transitioned.task.requirementId
+    );
     const saved = await saveProjectWithLock(req, res, updatedProject);
     if (!saved) return;
-    if (guardrailOverridden) {
+    if (transitioned.columnChanged) {
+      await dispatchAutomationSideEffects(saved, transitioned.outcome, req.user!.id, orgId);
       await db.appendAudit(
         {
           userId: req.user!.id,
-          action: 'overrode workflow guardrail',
-          target: existing.key,
+          action: transitioned.guardrailOverridden ? 'moved task (guardrail override)' : 'moved task',
+          target: `${existing.key} → ${transitioned.targetCol.name}`,
           project: project.name,
           projectId: project.id,
           category: 'task',
-          details: 'PM/Admin overrode column transition guardrail',
+          details: transitioned.guardrailOverridden ? 'PM/Admin overrode column transition guardrail' : undefined,
         },
         orgId
       );
     }
-    notifyWorkspaceUpdated(req.user!.id, 'task_updated', project.id);
-    res.json({ task: saved.tasks.find((t) => t.id === taskId), triggered, workspace: await buildSanitizedWorkspace(req.user!) });
+    notifyWorkspaceUpdated(req.user!.id, 'task_updated', project.id, orgId);
+    res.json({
+      task: saved.tasks.find((t) => t.id === taskId),
+      triggered: req.perms!.canManageAutomations ? transitioned.outcome.triggered : [],
+      workspace: await buildSanitizedWorkspace(req.user!),
+    });
   });
 
   app.post('/api/v1/projects/:projectId/tasks/:taskId/move', requireAuth, requirePerm('canDragTasks'), async (req: AuthenticatedRequest, res) => {
@@ -3861,94 +4341,54 @@ export function createServerApp(options: ServerOptions = {}) {
       return;
     }
     const task = project.tasks.find((t) => t.id === taskId);
-    const targetCol = project.columns.find((c) => c.id === parsed.data.targetColId);
-    if (!task || !targetCol) {
-      res.status(404).json({ error: 'Task or column not found' });
+    if (!task) {
+      res.status(404).json({ error: 'Task not found' });
       return;
     }
-    let guardrailOverridden = false;
-    if (task.columnId !== targetCol.id) {
-      const transition = evaluateTaskTransition(project, task, targetCol, req.user!.role, Boolean(parsed.data.overrideGuardrails));
-      if (!transition.allowed) {
-        res.status(422).json({
-          error: transition.violations[0] || 'Workflow guardrail blocked this move',
-          code: 'WORKFLOW_GUARDRAIL',
-          violations: transition.violations,
-          canOverride: transition.canOverride,
-        });
-        return;
-      }
-      guardrailOverridden = transition.overridden;
-      if (targetCol.wipLimit > 0 && targetCol.wipStrict) {
-        const colCount = project.tasks.filter((t) => t.columnId === targetCol.id).length;
-        if (colCount >= targetCol.wipLimit) {
-          res.status(400).json({ error: `Strict WIP limit (${targetCol.wipLimit}) reached in "${targetCol.name}"` });
-          return;
-        }
-      }
+    const orgId = userOrgId(req.user);
+    const orgUsers = await db.getUsers(orgId);
+    const transitioned = applyTaskTransitionInProject({
+      project,
+      prevTask: task,
+      candidateTask: task,
+      targetColId: parsed.data.targetColId,
+      actorId: req.user!.id,
+      actorRole: req.user!.role,
+      users: orgUsers,
+      overrideGuardrails: Boolean(parsed.data.overrideGuardrails),
+      position: parsed.data.position,
+      recordActivity: true,
+    });
+    if (!transitioned.ok) {
+      res.status(transitioned.status).json({
+        error: transitioned.error,
+        ...(transitioned.code ? { code: transitioned.code, violations: transitioned.violations, canOverride: transitioned.canOverride } : {}),
+      });
+      return;
     }
 
-    const colTasks = project.tasks.filter((t) => t.columnId === targetCol.id && t.id !== taskId).sort((a, b) => a.position - b.position);
-    const insertAt = Math.min(parsed.data.position ?? colTasks.length, colTasks.length);
-    const movedToDone = targetCol.category === 'done';
-    const movedTask: Task = {
-      ...task,
-      columnId: targetCol.id,
-      completedAt: movedToDone ? (task.completedAt || relDate(0)) : undefined,
-      activity: [
-        {
-          id: `act-${Date.now()}`,
-          userId: req.user!.id,
-          text: task.columnId === targetCol.id ? `Reordered in ${targetCol.name}` : `Moved to ${targetCol.name}`,
-          createdAt: new Date().toISOString(),
-        },
-        ...(task.activity || []).slice(0, 19),
-      ],
-    };
-    colTasks.splice(insertAt, 0, movedTask);
-    const posMap = new Map(colTasks.map((t, idx) => [t.id, idx]));
-
-    const baseUpdatedProject: Project = {
-      ...project,
-      tasks: project.tasks.map((t) => {
-        if (t.id === taskId) return { ...movedTask, position: posMap.get(t.id) ?? 0 };
-        if (posMap.has(t.id)) return { ...t, position: posMap.get(t.id)! };
-        return t;
-      }),
-    };
-    const timingMove = applyStatusTimingAndRecurrence(
-      baseUpdatedProject,
-      task,
-      { ...movedTask, position: posMap.get(taskId) ?? 0 },
-      req.user!.id
-    );
-    const updatedProject = timingMove.project;
-
-    const orgId = userOrgId(req.user);
-    const outcome =
-      task.columnId !== targetCol.id
-        ? applyTaskMoveAutomations(updatedProject, taskId, targetCol.id, await db.getUsers(orgId))
-        : { project: updatedProject, triggered: [], notifications: [], webhooks: [] };
-
-    const saved = await saveProjectWithLock(req, res, outcome.project);
+    const saved = await saveProjectWithLock(req, res, transitioned.project);
     if (!saved) return;
-    await dispatchAutomationSideEffects(saved, outcome, req.user!.id, orgId);
-    if (task.columnId !== targetCol.id) {
+    if (transitioned.columnChanged) {
+      await dispatchAutomationSideEffects(saved, transitioned.outcome, req.user!.id, orgId);
       await db.appendAudit(
         {
           userId: req.user!.id,
-          action: guardrailOverridden ? 'moved task (guardrail override)' : 'moved task',
-          target: `${task.key} → ${targetCol.name}`,
+          action: transitioned.guardrailOverridden ? 'moved task (guardrail override)' : 'moved task',
+          target: `${task.key} → ${transitioned.targetCol.name}`,
           project: project.name,
           projectId: project.id,
           category: 'task',
-          details: guardrailOverridden ? 'PM/Admin overrode transition guardrail' : undefined,
+          details: transitioned.guardrailOverridden ? 'PM/Admin overrode transition guardrail' : undefined,
         },
         orgId
       );
     }
-    notifyWorkspaceUpdated(req.user!.id, 'task_moved', project.id);
-    res.json({ triggered: outcome.triggered, workspace: await buildSanitizedWorkspace(req.user!) });
+    notifyWorkspaceUpdated(req.user!.id, 'task_moved', project.id, orgId);
+    res.json({
+      triggered: req.perms!.canManageAutomations ? transitioned.outcome.triggered : [],
+      workspace: await buildSanitizedWorkspace(req.user!),
+    });
   });
 
   app.post('/api/v1/projects/:projectId/tasks/bulk', requireAuth, requirePerm('canEditTasks'), async (req: AuthenticatedRequest, res) => {
@@ -3958,6 +4398,7 @@ export function createServerApp(options: ServerOptions = {}) {
       taskIds: z.array(z.string().min(1)).min(1),
       action: z.enum(['move', 'priority', 'assignee', 'sprint', 'delete']),
       value: z.string().optional(),
+      overrideGuardrails: z.boolean().optional(),
     }).safeParse(req.body);
     if (!parsed.success) {
       res.status(400).json({ error: 'Invalid bulk action' });
@@ -3967,48 +4408,108 @@ export function createServerApp(options: ServerOptions = {}) {
       res.status(403).json({ error: 'Only Admin or PM can bulk delete tasks' });
       return;
     }
+    const orgId = userOrgId(req.user);
     const idSet = new Set(parsed.data.taskIds);
-    let nextTasks = project.tasks;
+    let nextProject = project;
+    const pendingOutcomes: Array<ReturnType<typeof evaluateAutomations>> = [];
+    const deletedAttachmentIds: string[] = [];
     switch (parsed.data.action) {
       case 'delete':
-        nextTasks = project.tasks.filter((t) => !idSet.has(t.id));
+        for (const t of project.tasks) {
+          if (idSet.has(t.id)) {
+            for (const att of t.attachments || []) deletedAttachmentIds.push(att.id);
+          }
+        }
+        nextProject = scrubDeletedTasks(project, idSet);
         break;
-      case 'move':
-        if (parsed.data.value) {
-          const movingToDone = isDoneColumnId(project, parsed.data.value);
-          nextTasks = project.tasks.map((t) =>
-            idSet.has(t.id)
-              ? { ...t, columnId: parsed.data.value!, completedAt: movingToDone ? (t.completedAt || relDate(0)) : undefined }
-              : t
-          );
+      case 'move': {
+        if (!parsed.data.value) {
+          res.status(400).json({ error: 'Target column ID is required for bulk move' });
+          return;
+        }
+        const orgUsers = await db.getUsers(orgId);
+        for (const tid of idSet) {
+          const curTask = nextProject.tasks.find((t) => t.id === tid);
+          if (!curTask) continue;
+          const tr = applyTaskTransitionInProject({
+            project: nextProject,
+            prevTask: curTask,
+            candidateTask: curTask,
+            targetColId: parsed.data.value,
+            actorId: req.user!.id,
+            actorRole: req.user!.role,
+            users: orgUsers,
+            overrideGuardrails: Boolean(parsed.data.overrideGuardrails),
+            recordActivity: true,
+          });
+          if (!tr.ok) {
+            res.status(tr.status).json({
+              error: `${curTask.key}: ${tr.error}`,
+              ...(tr.code ? { code: tr.code, violations: tr.violations, canOverride: tr.canOverride } : {}),
+            });
+            return;
+          }
+          nextProject = tr.project;
+          if (tr.columnChanged) pendingOutcomes.push(tr.outcome);
         }
         break;
+      }
       case 'priority':
         if (parsed.data.value) {
           if (!['urgent', 'high', 'medium', 'low'].includes(parsed.data.value)) {
             res.status(400).json({ error: 'Invalid priority value' });
             return;
           }
-          nextTasks = project.tasks.map((t) => (idSet.has(t.id) ? { ...t, priority: parsed.data.value as Task['priority'] } : t));
+          nextProject = {
+            ...project,
+            tasks: project.tasks.map((t) => (idSet.has(t.id) ? { ...t, priority: parsed.data.value as Task['priority'] } : t)),
+          };
         }
         break;
       case 'assignee':
         if (parsed.data.value) {
-          const u = await db.getUserById(parsed.data.value);
-          if (!u || userOrgId(u) !== userOrgId(req.user) || u.role === 'viewer') {
-            res.status(400).json({ error: 'Cannot bulk assign to a Viewer' });
+          const u = await isValidProjectMember(parsed.data.value, orgId, project.id, { allowViewer: false });
+          if (!u) {
+            res.status(400).json({ error: 'Cannot bulk assign to a Viewer or non-member' });
             return;
           }
-          nextTasks = project.tasks.map((t) => (idSet.has(t.id) ? { ...t, assigneeId: u.id } : t));
+          nextProject = {
+            ...project,
+            tasks: project.tasks.map((t) => (idSet.has(t.id) ? { ...t, assigneeId: u.id } : t)),
+          };
         }
         break;
       case 'sprint':
-        nextTasks = project.tasks.map((t) => (idSet.has(t.id) ? { ...t, sprintId: parsed.data.value || undefined } : t));
+        nextProject = {
+          ...project,
+          tasks: project.tasks.map((t) => (idSet.has(t.id) ? { ...t, sprintId: parsed.data.value || undefined } : t)),
+        };
         break;
     }
-    const saved = await saveProjectWithLock(req, res, { ...project, tasks: nextTasks });
+    const saved = await saveProjectWithLock(req, res, nextProject);
     if (!saved) return;
-    notifyWorkspaceUpdated(req.user!.id, 'tasks_bulk', project.id);
+    for (const attId of deletedAttachmentIds) {
+      const rec = await db.getFileRecordById(attId, orgId);
+      if (rec && rec.projectId === project.id) {
+        await storage.remove(rec.storedPath).catch(() => undefined);
+        await db.deleteFileRecord(attId);
+      }
+    }
+    for (const outcome of pendingOutcomes) {
+      await dispatchAutomationSideEffects(saved, outcome, req.user!.id, orgId);
+    }
+    await db.appendAudit(
+      {
+        userId: req.user!.id,
+        action: `bulk ${parsed.data.action} tasks`,
+        target: `${idSet.size} task(s)`,
+        project: project.name,
+        projectId: project.id,
+        category: 'task',
+      },
+      orgId
+    );
+    notifyWorkspaceUpdated(req.user!.id, 'tasks_bulk', project.id, orgId);
     res.json({ workspace: await buildSanitizedWorkspace(req.user!) });
   });
 
@@ -4021,13 +4522,16 @@ export function createServerApp(options: ServerOptions = {}) {
       res.status(404).json({ error: 'Task not found' });
       return;
     }
-    const saved = await saveProjectWithLock(req, res, {
-      ...project,
-      tasks: project.tasks
-        .filter((t) => t.id !== taskId)
-        .map((t) => ({ ...t, blockedBy: (t.blockedBy || []).filter((k) => k !== task.key) })),
-    });
+    const saved = await saveProjectWithLock(req, res, scrubDeletedTasks(project, new Set([taskId])));
     if (!saved) return;
+    const orgId = userOrgId(req.user);
+    for (const att of task.attachments || []) {
+      const rec = await db.getFileRecordById(att.id, orgId);
+      if (rec && rec.projectId === project.id) {
+        await storage.remove(rec.storedPath).catch(() => undefined);
+        await db.deleteFileRecord(att.id);
+      }
+    }
     await db.appendAudit(
       {
         userId: req.user!.id,
@@ -4037,9 +4541,9 @@ export function createServerApp(options: ServerOptions = {}) {
         projectId: project.id,
         category: 'task',
       },
-      userOrgId(req.user)
+      orgId
     );
-    notifyWorkspaceUpdated(req.user!.id, 'task_deleted', project.id);
+    notifyWorkspaceUpdated(req.user!.id, 'task_deleted', project.id, orgId);
     res.json({ ok: true, workspace: await buildSanitizedWorkspace(req.user!) });
   });
 
@@ -4064,6 +4568,10 @@ export function createServerApp(options: ServerOptions = {}) {
       title: `CLONE - ${source.title}`,
       reporterId: req.user!.id,
       completedAt: undefined,
+      statusChangedAt: nowIso,
+      statusDurationsMs: {},
+      recurrence: source.recurrence ? { frequency: source.recurrence.frequency, spawnedNext: false } : undefined,
+      blockedBy: [],
       subtasks: source.subtasks.map((s, idx) => ({ id: `sub-${Date.now()}-${idx}`, text: s.text, done: false })),
       timeLogs: [],
       comments: [],
@@ -4071,11 +4579,17 @@ export function createServerApp(options: ServerOptions = {}) {
       linkedIssues: [{ type: 'relates_to', taskKey: source.key }],
       activity: [{ id: `act-${Date.now()}`, userId: req.user!.id, text: `Cloned from ${source.key}`, createdAt: nowIso }],
     };
-    const saved = await saveProjectWithLock(req, res, {
-      ...project,
-      nextSeq: project.nextSeq + 1,
-      tasks: [cloned, ...project.tasks.map((t) => (t.columnId === cloned.columnId ? { ...t, position: t.position + 1 } : t))],
-    });
+    const nextProject = syncRequirementTaskLink(
+      {
+        ...project,
+        nextSeq: project.nextSeq + 1,
+        tasks: [cloned, ...project.tasks.map((t) => (t.columnId === cloned.columnId ? { ...t, position: t.position + 1 } : t))],
+      },
+      cloned.id,
+      undefined,
+      cloned.requirementId
+    );
+    const saved = await saveProjectWithLock(req, res, nextProject);
     if (!saved) return;
     await db.appendAudit(
       {
@@ -4088,7 +4602,7 @@ export function createServerApp(options: ServerOptions = {}) {
       },
       userOrgId(req.user)
     );
-    notifyWorkspaceUpdated(req.user!.id, 'task_cloned', project.id);
+    notifyWorkspaceUpdated(req.user!.id, 'task_cloned', project.id, userOrgId(req.user));
     res.status(201).json({ task: cloned, workspace: await buildSanitizedWorkspace(req.user!) });
   });
 
@@ -4115,11 +4629,18 @@ export function createServerApp(options: ServerOptions = {}) {
     if (!saved) return;
 
     const orgId = userOrgId(req.user);
-    const allUsers = await db.getUsers(orgId);
+    const mentionedHandles = new Set<string>();
+    const mentionRe = /(^|[^a-z0-9_])@([a-z0-9._-]+)/gi;
+    let m: RegExpExecArray | null;
+    while ((m = mentionRe.exec(text)) !== null) {
+      mentionedHandles.add(m[2].toLowerCase());
+    }
+    const allUsers = mentionedHandles.size > 0 ? await db.getUsers(orgId) : [];
     for (const u of allUsers) {
-      if (u.status !== 'active' || !userCanAccessProject(u, project.id)) continue;
-      const firstName = u.name.split(' ')[0].toLowerCase();
-      if (text.toLowerCase().includes(`@${firstName}`) && u.id !== req.user!.id) {
+      if (u.id === req.user!.id || u.status !== 'active' || !userCanAccessProject(u, project.id, orgId)) continue;
+      const firstName = u.name.trim().split(/\s+/)[0]?.toLowerCase() || '';
+      const emailLocal = u.email.split('@')[0]?.toLowerCase() || '';
+      if ((firstName && mentionedHandles.has(firstName)) || (emailLocal && mentionedHandles.has(emailLocal))) {
         await db.addNotification(
           {
             userId: u.id,
@@ -4134,7 +4655,7 @@ export function createServerApp(options: ServerOptions = {}) {
         );
       }
     }
-    notifyWorkspaceUpdated(req.user!.id, 'comment_created', project.id);
+    notifyWorkspaceUpdated(req.user!.id, 'comment_created', project.id, userOrgId(req.user));
     res.status(201).json({ comment, workspace: await buildSanitizedWorkspace(req.user!) });
   });
 
@@ -4181,7 +4702,7 @@ export function createServerApp(options: ServerOptions = {}) {
         ),
       });
       if (!saved) return;
-      notifyWorkspaceUpdated(req.user!.id, 'comment_reaction', project.id);
+      notifyWorkspaceUpdated(req.user!.id, 'comment_reaction', project.id, userOrgId(req.user));
       res.json({ workspace: await buildSanitizedWorkspace(req.user!) });
     }
   );
@@ -4190,20 +4711,25 @@ export function createServerApp(options: ServerOptions = {}) {
     const project = await getAuthorizedProject(req, res);
     if (!project) return;
     const taskId = String(req.params.taskId);
+    if (!project.tasks.some((t) => t.id === taskId)) {
+      res.status(404).json({ error: 'Task not found' });
+      return;
+    }
     const parsed = z.object({
       hours: z.number().min(0.1).max(24),
-      date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+      date: validDateSchema.optional(),
       note: z.string().trim().max(240).default('Logged work'),
       billable: z.boolean().default(true),
     }).safeParse(req.body);
     if (!parsed.success) {
-      res.status(400).json({ error: 'Hours must be between 0.1 and 24' });
+      res.status(400).json({ error: parsed.error.issues[0]?.message || 'Hours must be between 0.1 and 24' });
       return;
     }
     const log = {
       id: `tl-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
       userId: req.user!.id,
       hours: Math.round(parsed.data.hours * 100) / 100,
+      hourlyRate: typeof req.user!.hourlyRate === 'number' && Number.isFinite(req.user!.hourlyRate) ? req.user!.hourlyRate : 0,
       date: parsed.data.date || relDate(0),
       note: parsed.data.note || 'Logged work',
       billable: parsed.data.billable,
@@ -4214,12 +4740,12 @@ export function createServerApp(options: ServerOptions = {}) {
       tasks: project.tasks.map((t) => (t.id === taskId ? { ...t, timeLogs: [...t.timeLogs, log] } : t)),
     };
     const orgId = userOrgId(req.user);
-    const outcome = applyBudgetAutomations(updatedProject, await db.getUsers(orgId), 'time_logged');
+    const outcome = applyBudgetAutomations(updatedProject, await db.getUsers(orgId), 'time_logged', req.user!.id);
     const saved = await saveProjectWithLock(req, res, outcome.project);
     if (!saved) return;
     await dispatchAutomationSideEffects(saved, outcome, req.user!.id, orgId);
-    notifyWorkspaceUpdated(req.user!.id, 'timelog_created', project.id);
-    res.status(201).json({ timeLog: log, triggered: outcome.triggered, workspace: await buildSanitizedWorkspace(req.user!) });
+    notifyWorkspaceUpdated(req.user!.id, 'timelog_created', project.id, orgId);
+    res.status(201).json({ timeLog: log, triggered: req.perms!.canManageAutomations ? outcome.triggered : [], workspace: await buildSanitizedWorkspace(req.user!) });
   });
 
   app.patch('/api/v1/projects/:projectId/tasks/:taskId/time-logs/:logId', requireAuth, requirePerm('canApproveTimesheets'), async (req: AuthenticatedRequest, res) => {
@@ -4227,6 +4753,11 @@ export function createServerApp(options: ServerOptions = {}) {
     if (!project) return;
     const taskId = String(req.params.taskId);
     const logId = String(req.params.logId);
+    const targetTask = project.tasks.find((t) => t.id === taskId);
+    if (!targetTask || !targetTask.timeLogs.some((l) => l.id === logId)) {
+      res.status(404).json({ error: 'Time log not found' });
+      return;
+    }
     const parsed = z.object({ status: z.enum(['submitted', 'approved', 'rejected']) }).safeParse(req.body);
     if (!parsed.success) {
       res.status(400).json({ error: 'Invalid timesheet status' });
@@ -4241,7 +4772,7 @@ export function createServerApp(options: ServerOptions = {}) {
       ),
     });
     if (!saved) return;
-    notifyWorkspaceUpdated(req.user!.id, 'timelog_updated', project.id);
+    notifyWorkspaceUpdated(req.user!.id, 'timelog_updated', project.id, userOrgId(req.user));
     res.json({ workspace: await buildSanitizedWorkspace(req.user!) });
   });
 
@@ -4249,6 +4780,8 @@ export function createServerApp(options: ServerOptions = {}) {
     '/api/v1/projects/:projectId/tasks/:taskId/attachments',
     requireAuth,
     requirePerm('canEditTasks'),
+    uploadLimiter,
+    requireProjectAuth,
     taskUpload.single('file'),
     async (req: AuthenticatedRequest, res) => {
       const project = await getAuthorizedProject(req, res);
@@ -4297,8 +4830,12 @@ export function createServerApp(options: ServerOptions = {}) {
           t.id === taskId ? { ...t, attachments: [...(t.attachments || []), attachment] } : t
         ),
       });
-      if (!saved) return;
-      notifyWorkspaceUpdated(req.user!.id, 'attachment_uploaded', project.id);
+      if (!saved) {
+        await storage.remove(storedPath).catch(() => undefined);
+        await db.deleteFileRecord(id).catch(() => undefined);
+        return;
+      }
+      notifyWorkspaceUpdated(req.user!.id, 'attachment_uploaded', project.id, userOrgId(req.user));
       res.status(201).json({ attachment, workspace: await buildSanitizedWorkspace(req.user!) });
     }
   );
@@ -4323,22 +4860,22 @@ export function createServerApp(options: ServerOptions = {}) {
       return;
     }
     const orgId = userOrgId(req.user);
-    const issueAssignee = await db.getUserById(parsed.data.assigneeId);
-    if (!issueAssignee || userOrgId(issueAssignee) !== orgId) {
-      res.status(400).json({ error: 'Issue assignee must belong to your workspace' });
+    const issueAssignee = await isValidProjectMember(parsed.data.assigneeId, orgId, project.id);
+    if (!issueAssignee) {
+      res.status(400).json({ error: 'Issue assignee must be an active member of this project' });
       return;
     }
     const prefix = parsed.data.type === 'Risk' ? 'RSK' : 'ISS';
     const seq = project.nextIssueSeq || 100 + project.issues.length + 1;
     const newIssue: Issue = { id: `iss-${Date.now()}`, key: `${prefix}-${seq}`, status: 'Open', createdAt: new Date().toISOString(), ...parsed.data };
     const withIssue: Project = { ...project, nextIssueSeq: seq + 1, issues: [newIssue, ...project.issues] };
-    const outcome = applyIssueAutomations(withIssue, newIssue, await db.getUsers(orgId));
+    const outcome = applyIssueAutomations(withIssue, newIssue, await db.getUsers(orgId), req.user!.id);
     const saved = await saveProjectWithLock(req, res, outcome.project);
     if (!saved) return;
     await dispatchAutomationSideEffects(saved, outcome, req.user!.id, orgId);
     await db.appendAudit({ userId: req.user!.id, action: 'logged issue', target: `${newIssue.key}: ${newIssue.title}`, project: project.name, projectId: project.id, category: 'issue' }, orgId);
-    notifyWorkspaceUpdated(req.user!.id, 'issue_created', project.id);
-    res.status(201).json({ issue: newIssue, triggered: outcome.triggered, workspace: await buildSanitizedWorkspace(req.user!) });
+    notifyWorkspaceUpdated(req.user!.id, 'issue_created', project.id, orgId);
+    res.status(201).json({ issue: newIssue, triggered: req.perms!.canManageAutomations ? outcome.triggered : [], workspace: await buildSanitizedWorkspace(req.user!) });
   });
 
   app.patch('/api/v1/projects/:projectId/issues/:issueId', requireAuth, requirePerm('canManageIssues'), async (req: AuthenticatedRequest, res) => {
@@ -4350,10 +4887,6 @@ export function createServerApp(options: ServerOptions = {}) {
       res.status(404).json({ error: 'Issue not found' });
       return;
     }
-    if ((existing.type === 'Security' || existing.type === 'Blocker') && req.body?.status === 'Resolved' && !req.perms!.canResolveSecurityIssues) {
-      res.status(403).json({ error: 'Only Admin or PM can resolve Security or Blocker issues' });
-      return;
-    }
     const parsed = z.object({
       status: z.enum(['Open', 'Investigating', 'Mitigated', 'Resolved']).optional(),
       mitigationPlan: z.string().max(1000).optional(),
@@ -4363,12 +4896,19 @@ export function createServerApp(options: ServerOptions = {}) {
       res.status(400).json({ error: 'Invalid issue update' });
       return;
     }
+    const isProtectedIssue = existing.type === 'Security' || existing.type === 'Blocker';
+    const closesIssue = parsed.data.status === 'Resolved' || parsed.data.status === 'Mitigated';
+    const downgradesSeverity = Boolean(parsed.data.severity && SEVERITY_RANK[parsed.data.severity] < SEVERITY_RANK[existing.severity]);
+    if (isProtectedIssue && (closesIssue || downgradesSeverity) && !req.perms!.canResolveSecurityIssues) {
+      res.status(403).json({ error: 'Only Admin or PM can resolve, mitigate, or downgrade Security or Blocker issues' });
+      return;
+    }
     const saved = await saveProjectWithLock(req, res, {
       ...project,
       issues: project.issues.map((i) => (i.id === issueId ? { ...i, ...parsed.data } : i)),
     });
     if (!saved) return;
-    notifyWorkspaceUpdated(req.user!.id, 'issue_updated', project.id);
+    notifyWorkspaceUpdated(req.user!.id, 'issue_updated', project.id, userOrgId(req.user));
     res.json({ workspace: await buildSanitizedWorkspace(req.user!) });
   });
 
@@ -4378,7 +4918,7 @@ export function createServerApp(options: ServerOptions = {}) {
     const issueId = String(req.params.issueId);
     const saved = await saveProjectWithLock(req, res, { ...project, issues: project.issues.filter((i) => i.id !== issueId) });
     if (!saved) return;
-    notifyWorkspaceUpdated(req.user!.id, 'issue_deleted', project.id);
+    notifyWorkspaceUpdated(req.user!.id, 'issue_deleted', project.id, userOrgId(req.user));
     res.json({ workspace: await buildSanitizedWorkspace(req.user!) });
   });
 
@@ -4408,7 +4948,7 @@ export function createServerApp(options: ServerOptions = {}) {
     const saved = await saveProjectWithLock(req, res, { ...project, docs: [doc, ...project.docs] });
     if (!saved) return;
     await db.appendAudit({ userId: req.user!.id, action: 'created doc', target: `${doc.title} (${doc.version})`, project: project.name, projectId: project.id, category: 'doc' }, userOrgId(req.user));
-    notifyWorkspaceUpdated(req.user!.id, 'doc_created', project.id);
+    notifyWorkspaceUpdated(req.user!.id, 'doc_created', project.id, userOrgId(req.user));
     res.status(201).json({ doc, workspace: await buildSanitizedWorkspace(req.user!) });
   });
 
@@ -4444,7 +4984,7 @@ export function createServerApp(options: ServerOptions = {}) {
     const saved = await saveProjectWithLock(req, res, { ...project, docs: project.docs.map((d) => (d.id === docId ? updatedDoc : d)) });
     if (!saved) return;
     await db.appendAudit({ userId: req.user!.id, action: 'published doc', target: `${updatedDoc.title} (${updatedDoc.version})`, project: project.name, projectId: project.id, category: 'doc' }, userOrgId(req.user));
-    notifyWorkspaceUpdated(req.user!.id, 'doc_updated', project.id);
+    notifyWorkspaceUpdated(req.user!.id, 'doc_updated', project.id, userOrgId(req.user));
     res.json({ doc: updatedDoc, workspace: await buildSanitizedWorkspace(req.user!) });
   });
 
@@ -4471,7 +5011,7 @@ export function createServerApp(options: ServerOptions = {}) {
     };
     const saved = await saveProjectWithLock(req, res, { ...project, docs: project.docs.map((d) => (d.id === docId ? restored : d)) });
     if (!saved) return;
-    notifyWorkspaceUpdated(req.user!.id, 'doc_restored', project.id);
+    notifyWorkspaceUpdated(req.user!.id, 'doc_restored', project.id, userOrgId(req.user));
     res.json({ doc: restored, workspace: await buildSanitizedWorkspace(req.user!) });
   });
 
@@ -4480,12 +5020,20 @@ export function createServerApp(options: ServerOptions = {}) {
     if (!project) return;
     const docId = String(req.params.docId);
     const doc = project.docs.find((d) => d.id === docId);
-    const saved = await saveProjectWithLock(req, res, { ...project, docs: project.docs.filter((d) => d.id !== docId) });
+    const saved = await saveProjectWithLock(req, res, {
+      ...project,
+      docs: project.docs.filter((d) => d.id !== docId),
+      requirements: (project.requirements || []).map((r) =>
+        (r.linkedDocIds || []).includes(docId)
+          ? { ...r, linkedDocIds: (r.linkedDocIds || []).filter((id) => id !== docId) }
+          : r
+      ),
+    });
     if (!saved) return;
     if (doc) {
       await db.appendAudit({ userId: req.user!.id, action: 'deleted doc', target: doc.title, project: project.name, projectId: project.id, category: 'doc' }, userOrgId(req.user));
     }
-    notifyWorkspaceUpdated(req.user!.id, 'doc_deleted', project.id);
+    notifyWorkspaceUpdated(req.user!.id, 'doc_deleted', project.id, userOrgId(req.user));
     res.json({ ok: true, workspace: await buildSanitizedWorkspace(req.user!) });
   });
 
@@ -4540,7 +5088,7 @@ export function createServerApp(options: ServerOptions = {}) {
       );
     }
     await db.appendAudit({ userId: req.user!.id, action: 'submitted expense', target: `${newExp.title} ($${newExp.amount.toFixed(2)})`, project: project.name, projectId: project.id, category: 'budget' }, orgId);
-    notifyWorkspaceUpdated(req.user!.id, 'expense_created', project.id);
+    notifyWorkspaceUpdated(req.user!.id, 'expense_created', project.id, userOrgId(req.user));
     res.status(201).json({ expense: newExp, workspace: await buildSanitizedWorkspace(req.user!) });
   });
 
@@ -4551,6 +5099,10 @@ export function createServerApp(options: ServerOptions = {}) {
     const exp = project.expenses.find((e) => e.id === expId);
     if (!exp) {
       res.status(404).json({ error: 'Expense not found' });
+      return;
+    }
+    if (exp.status !== 'Pending') {
+      res.status(409).json({ error: `Expense has already been ${exp.status.toLowerCase()}` });
       return;
     }
     const parsed = z.object({ status: z.enum(['Approved', 'Rejected']), rejectionReason: z.string().max(300).optional() }).safeParse(req.body);
@@ -4577,13 +5129,13 @@ export function createServerApp(options: ServerOptions = {}) {
         e.id === expId ? { ...e, status: parsed.data.status, approvedBy: req.user!.id, approvedAt: new Date().toISOString(), rejectionReason: parsed.data.rejectionReason } : e
       ),
     };
-    const outcome = parsed.data.status === 'Approved' ? applyBudgetAutomations(updated, await db.getUsers(orgId), 'expense_approved') : { project: updated, triggered: [], notifications: [], webhooks: [] };
+    const outcome = parsed.data.status === 'Approved' ? applyBudgetAutomations(updated, await db.getUsers(orgId), 'expense_approved', req.user!.id) : { project: updated, triggered: [], notifications: [], webhooks: [] };
     const saved = await saveProjectWithLock(req, res, outcome.project);
     if (!saved) return;
     await dispatchAutomationSideEffects(saved, outcome, req.user!.id, orgId);
     await db.appendAudit({ userId: req.user!.id, action: `${parsed.data.status.toLowerCase()} expense`, target: `${exp.title} ($${exp.amount.toFixed(2)})`, project: project.name, projectId: project.id, category: 'budget' }, orgId);
-    notifyWorkspaceUpdated(req.user!.id, 'expense_decided', project.id);
-    res.json({ triggered: outcome.triggered, workspace: await buildSanitizedWorkspace(req.user!) });
+    notifyWorkspaceUpdated(req.user!.id, 'expense_decided', project.id, orgId);
+    res.json({ triggered: req.perms!.canManageAutomations ? outcome.triggered : [], workspace: await buildSanitizedWorkspace(req.user!) });
   });
 
   // --- Phase 3: Real Meetings CRUD, Recording Upload, .ics Download ---
@@ -4592,8 +5144,8 @@ export function createServerApp(options: ServerOptions = {}) {
     if (!project) return;
     const parsed = z.object({
       title: z.string().trim().min(2).max(160),
-      date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
-      startTime: z.string().regex(/^\d{2}:\d{2}$/).default('14:00'),
+      date: validDateSchema,
+      startTime: validTimeSchema.default('14:00'),
       timezone: z.string().trim().min(2).max(50).default('UTC'),
       durationSec: z.number().int().min(60).max(14400).default(1800),
       meetingUrl: z.string().trim().max(500).optional(),
@@ -4603,12 +5155,24 @@ export function createServerApp(options: ServerOptions = {}) {
       transcript: z.string().max(20_000).default(''),
     }).safeParse(req.body);
     if (!parsed.success) {
-      res.status(400).json({ error: 'Invalid meeting data' });
+      res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid meeting data' });
       return;
+    }
+    if (!isValidIanaTimeZone(parsed.data.timezone)) {
+      res.status(400).json({ error: 'Invalid IANA timezone identifier' });
+      return;
+    }
+    const orgId = userOrgId(req.user);
+    const rawAttendeeIds = parsed.data.attendees.length > 0 ? Array.from(new Set(parsed.data.attendees)) : [req.user!.id];
+    for (const uid of rawAttendeeIds) {
+      if (!(await isValidProjectMember(uid, orgId, project.id))) {
+        res.status(400).json({ error: 'All meeting attendees must be active members of this project' });
+        return;
+      }
     }
     const mins = Math.floor(parsed.data.durationSec / 60);
     const secs = parsed.data.durationSec % 60;
-    const attendeeIds = parsed.data.attendees.length > 0 ? parsed.data.attendees : [req.user!.id];
+    const attendeeIds = rawAttendeeIds;
     const meeting: Meeting = {
       id: `mt-${Date.now()}`,
       title: parsed.data.title,
@@ -4629,7 +5193,6 @@ export function createServerApp(options: ServerOptions = {}) {
     const saved = await saveProjectWithLock(req, res, { ...project, meetings: [meeting, ...project.meetings] });
     if (!saved) return;
 
-    const orgId = userOrgId(req.user);
     const usersById = new Map((await db.getUsers(orgId)).map((u) => [u.id, u]));
     for (const uid of attendeeIds) {
       if (uid === req.user!.id) continue;
@@ -4649,7 +5212,7 @@ export function createServerApp(options: ServerOptions = {}) {
       );
     }
     await db.appendAudit({ userId: req.user!.id, action: 'scheduled meeting', target: meeting.title, project: project.name, projectId: project.id, category: 'meeting' }, orgId);
-    notifyWorkspaceUpdated(req.user!.id, 'meeting_created', project.id);
+    notifyWorkspaceUpdated(req.user!.id, 'meeting_created', project.id, userOrgId(req.user));
     res.status(201).json({ meeting, workspace: await buildSanitizedWorkspace(req.user!) });
   });
 
@@ -4657,10 +5220,14 @@ export function createServerApp(options: ServerOptions = {}) {
     const project = await getAuthorizedProject(req, res);
     if (!project) return;
     const meetingId = String(req.params.meetingId);
+    if (!project.meetings.some((m) => m.id === meetingId)) {
+      res.status(404).json({ error: 'Meeting not found' });
+      return;
+    }
     const parsed = z.object({
       title: z.string().trim().min(2).max(160).optional(),
-      date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
-      startTime: z.string().regex(/^\d{2}:\d{2}$/).optional(),
+      date: validDateSchema.optional(),
+      startTime: validTimeSchema.optional(),
       timezone: z.string().trim().max(50).optional(),
       meetingUrl: z.string().trim().max(500).optional(),
       agenda: z.string().max(3000).optional(),
@@ -4669,15 +5236,30 @@ export function createServerApp(options: ServerOptions = {}) {
       chapters: z.array(z.object({ time: z.string(), seconds: z.number().min(0), label: z.string().min(1) })).optional(),
     }).safeParse(req.body);
     if (!parsed.success) {
-      res.status(400).json({ error: 'Invalid meeting update' });
+      res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid meeting update' });
+      return;
+    }
+    if (parsed.data.timezone !== undefined && !isValidIanaTimeZone(parsed.data.timezone)) {
+      res.status(400).json({ error: 'Invalid IANA timezone identifier' });
       return;
     }
     if (parsed.data.meetingUrl && !/^https?:\/\//i.test(parsed.data.meetingUrl)) {
       res.status(400).json({ error: 'Meeting URL must start with http:// or https://' });
       return;
     }
+    const orgId = userOrgId(req.user);
+    const dedupedAttendees = parsed.data.attendees ? Array.from(new Set(parsed.data.attendees)) : undefined;
+    if (dedupedAttendees) {
+      for (const uid of dedupedAttendees) {
+        if (!(await isValidProjectMember(uid, orgId, project.id))) {
+          res.status(400).json({ error: 'All meeting attendees must be active members of this project' });
+          return;
+        }
+      }
+    }
     const patchMeeting = {
       ...parsed.data,
+      ...(dedupedAttendees !== undefined ? { attendees: dedupedAttendees } : {}),
       ...(parsed.data.meetingUrl !== undefined
         ? { meetingUrl: parsed.data.meetingUrl ? parsed.data.meetingUrl : undefined }
         : {}),
@@ -4687,7 +5269,7 @@ export function createServerApp(options: ServerOptions = {}) {
       meetings: project.meetings.map((m) => (m.id === meetingId ? { ...m, ...patchMeeting } : m)),
     });
     if (!saved) return;
-    notifyWorkspaceUpdated(req.user!.id, 'meeting_updated', project.id);
+    notifyWorkspaceUpdated(req.user!.id, 'meeting_updated', project.id, userOrgId(req.user));
     res.json({ workspace: await buildSanitizedWorkspace(req.user!) });
   });
 
@@ -4695,12 +5277,22 @@ export function createServerApp(options: ServerOptions = {}) {
     const project = await getAuthorizedProject(req, res);
     if (!project) return;
     const meetingId = String(req.params.meetingId);
+    const existing = project.meetings.find((m) => m.id === meetingId);
     const saved = await saveProjectWithLock(req, res, {
       ...project,
       meetings: project.meetings.filter((m) => m.id !== meetingId),
+      files: (project.files || []).map((f) => (f.linkedMeetingId === meetingId ? { ...f, linkedMeetingId: undefined } : f)),
     });
     if (!saved) return;
-    notifyWorkspaceUpdated(req.user!.id, 'meeting_deleted', project.id);
+    const oldMediaMatch = existing?.audioUrl ? /^\/api\/v1\/files\/([a-zA-Z0-9_-]+)$/.exec(existing.audioUrl) : null;
+    if (oldMediaMatch) {
+      const rec = await db.getFileRecordById(oldMediaMatch[1]);
+      if (rec && rec.projectId === project.id && rec.scope === 'meeting_media') {
+        await removeStoredFiles([rec]);
+        await db.deleteFileRecord(rec.id).catch(() => undefined);
+      }
+    }
+    notifyWorkspaceUpdated(req.user!.id, 'meeting_deleted', project.id, userOrgId(req.user));
     res.json({ workspace: await buildSanitizedWorkspace(req.user!) });
   });
 
@@ -4708,6 +5300,8 @@ export function createServerApp(options: ServerOptions = {}) {
     '/api/v1/projects/:projectId/meetings/:meetingId/recording',
     requireAuth,
     requirePerm('canManageMeetings'),
+    uploadLimiter,
+    requireProjectAuth,
     vaultUpload.single('recording'),
     async (req: AuthenticatedRequest, res) => {
       const project = await getAuthorizedProject(req, res);
@@ -4750,8 +5344,20 @@ export function createServerApp(options: ServerOptions = {}) {
             : m
         ),
       });
-      if (!saved) return;
-      notifyWorkspaceUpdated(req.user!.id, 'meeting_recording_uploaded', project.id);
+      if (!saved) {
+        await storage.remove(storedPath).catch(() => undefined);
+        await db.deleteFileRecord(id).catch(() => undefined);
+        return;
+      }
+      const prevMediaMatch = meeting.audioUrl ? /^\/api\/v1\/files\/([a-zA-Z0-9_-]+)$/.exec(meeting.audioUrl) : null;
+      if (prevMediaMatch && prevMediaMatch[1] !== id) {
+        const oldRec = await db.getFileRecordById(prevMediaMatch[1]);
+        if (oldRec && oldRec.projectId === project.id && oldRec.scope === 'meeting_media') {
+          await removeStoredFiles([oldRec]);
+          await db.deleteFileRecord(oldRec.id).catch(() => undefined);
+        }
+      }
+      notifyWorkspaceUpdated(req.user!.id, 'meeting_recording_uploaded', project.id, userOrgId(req.user));
       res.status(201).json({ audioUrl: `/api/v1/files/${id}`, workspace: await buildSanitizedWorkspace(req.user!) });
     }
   );
@@ -4774,6 +5380,10 @@ export function createServerApp(options: ServerOptions = {}) {
     const project = await getAuthorizedProject(req, res);
     if (!project) return;
     const meetingId = String(req.params.meetingId);
+    if (!project.meetings.some((m) => m.id === meetingId)) {
+      res.status(404).json({ error: 'Meeting not found' });
+      return;
+    }
     const parsed = z.object({
       text: z.string().trim().min(2).max(200),
       assigneeId: z.string().min(1),
@@ -4783,9 +5393,9 @@ export function createServerApp(options: ServerOptions = {}) {
       res.status(400).json({ error: 'Action item text and assignee are required' });
       return;
     }
-    const actionAssignee = await db.getUserById(parsed.data.assigneeId);
-    if (!actionAssignee || userOrgId(actionAssignee) !== userOrgId(req.user)) {
-      res.status(400).json({ error: 'Action item assignee must belong to your workspace' });
+    const actionAssignee = await isValidProjectMember(parsed.data.assigneeId, userOrgId(req.user), project.id, { allowViewer: false });
+    if (!actionAssignee) {
+      res.status(400).json({ error: 'Action item assignee must be an active non-viewer member of this project' });
       return;
     }
     const saved = await saveProjectWithLock(req, res, {
@@ -4809,7 +5419,7 @@ export function createServerApp(options: ServerOptions = {}) {
       ),
     });
     if (!saved) return;
-    notifyWorkspaceUpdated(req.user!.id, 'meeting_updated', project.id);
+    notifyWorkspaceUpdated(req.user!.id, 'meeting_updated', project.id, userOrgId(req.user));
     res.status(201).json({ workspace: await buildSanitizedWorkspace(req.user!) });
   });
 
@@ -4830,7 +5440,15 @@ export function createServerApp(options: ServerOptions = {}) {
     }
     const newKey = `${project.key}-${project.nextSeq}`;
     const todoCol = project.columns.find((c) => c.category === 'todo') ?? project.columns[0];
+    if (!todoCol) {
+      res.status(400).json({ error: 'Project has no workflow columns' });
+      return;
+    }
     const activeSprint = project.sprints.find((s) => s.status === 'active');
+    const orgId = userOrgId(req.user);
+    const eligibleAssignee = item.assigneeId
+      ? await isValidProjectMember(item.assigneeId, orgId, project.id, { allowViewer: false })
+      : null;
     const newTaskId = `t-${Date.now()}`;
     const newTask: Task = {
       id: newTaskId,
@@ -4843,7 +5461,7 @@ export function createServerApp(options: ServerOptions = {}) {
       title: item.text,
       description: `Converted from meeting "${meeting.title}" (${meeting.date}).`,
       priority: 'medium',
-      assigneeId: item.assigneeId || req.user!.id,
+      assigneeId: eligibleAssignee ? eligibleAssignee.id : req.user!.id,
       startDate: relDate(0),
       dueDate: relDate(5),
       storyPoints: 3,
@@ -4857,18 +5475,24 @@ export function createServerApp(options: ServerOptions = {}) {
       attachments: [],
       activity: [{ id: `act-${Date.now()}`, userId: req.user!.id, text: `Converted from meeting "${meeting.title}"`, createdAt: new Date().toISOString() }],
     };
-    const saved = await saveProjectWithLock(req, res, {
-      ...project,
-      nextSeq: project.nextSeq + 1,
-      tasks: [newTask, ...project.tasks],
-      meetings: project.meetings.map((m) =>
-        m.id === meetingId
-          ? { ...m, actionItems: m.actionItems.map((ai) => (ai.id === itemId ? { ...ai, converted: true, convertedTaskId: newTaskId } : ai)) }
-          : m
-      ),
-    });
+    const withConverted: Project = syncRequirementTaskLink(
+      {
+        ...project,
+        nextSeq: project.nextSeq + 1,
+        tasks: [newTask, ...project.tasks],
+        meetings: project.meetings.map((m) =>
+          m.id === meetingId
+            ? { ...m, actionItems: m.actionItems.map((ai) => (ai.id === itemId ? { ...ai, converted: true, convertedTaskId: newTaskId } : ai)) }
+            : m
+        ),
+      },
+      newTaskId,
+      undefined,
+      item.linkedRequirementId
+    );
+    const saved = await saveProjectWithLock(req, res, withConverted);
     if (!saved) return;
-    notifyWorkspaceUpdated(req.user!.id, 'action_item_converted', project.id);
+    notifyWorkspaceUpdated(req.user!.id, 'action_item_converted', project.id, userOrgId(req.user));
     res.status(201).json({ task: newTask, workspace: await buildSanitizedWorkspace(req.user!) });
   });
 
@@ -4892,9 +5516,7 @@ export function createServerApp(options: ServerOptions = {}) {
       res.status(400).json({ error: 'Repository clone URL must use https://, http://, or git@' });
       return;
     }
-    if (parsed.data.webhookSecret) {
-      await db.setProjectWebhookSecret(project.id, parsed.data.webhookSecret);
-    }
+    const existingSecret = await db.getProjectWebhookSecret(project.id);
     const nextRepo: Repository = {
       ...project.repo,
       provider: parsed.data.provider ?? project.repo.provider,
@@ -4902,12 +5524,15 @@ export function createServerApp(options: ServerOptions = {}) {
       branch: parsed.data.branch ?? project.repo.branch,
       cloneUrl: parsed.data.cloneUrl ?? project.repo.cloneUrl,
       connected: parsed.data.connected ?? project.repo.connected,
-      hasWebhookSecret: Boolean(await db.getProjectWebhookSecret(project.id)),
+      hasWebhookSecret: Boolean(parsed.data.webhookSecret || existingSecret),
     };
     const saved = await saveProjectWithLock(req, res, { ...project, repo: nextRepo });
     if (!saved) return;
+    if (parsed.data.webhookSecret) {
+      await db.setProjectWebhookSecret(project.id, parsed.data.webhookSecret);
+    }
     await db.appendAudit({ userId: req.user!.id, action: 'configured repository remote', target: `${nextRepo.provider}:${nextRepo.name}`, project: project.name, projectId: project.id, category: 'repo' }, userOrgId(req.user));
-    notifyWorkspaceUpdated(req.user!.id, 'repo_configured', project.id);
+    notifyWorkspaceUpdated(req.user!.id, 'repo_configured', project.id, userOrgId(req.user));
     res.json({ workspace: await buildSanitizedWorkspace(req.user!) });
   });
 
@@ -4924,7 +5549,9 @@ export function createServerApp(options: ServerOptions = {}) {
       return;
     }
     const maxNum = project.repo.prs.reduce((m, pr) => Math.max(m, pr.number), 100);
-    const inferredKey = parsed.data.linkedTask || extractTaskKey(`${parsed.data.title} ${parsed.data.branch}`, project.key);
+    const inferredKey =
+      (parsed.data.linkedTask ? parsed.data.linkedTask.toUpperCase() : '') ||
+      extractTaskKey(`${parsed.data.title} ${parsed.data.branch}`, project.key);
     const pr: PullRequest = {
       id: `pr-${Date.now()}`,
       number: maxNum + 1,
@@ -4936,9 +5563,9 @@ export function createServerApp(options: ServerOptions = {}) {
       approvals: 0,
       createdAt: new Date().toISOString(),
     };
-    const saved = await saveProjectWithLock(req, res, { ...project, repo: { ...project.repo, prs: [pr, ...project.repo.prs] } });
+    const saved = await saveProjectWithLock(req, res, { ...project, repo: { ...project.repo, prs: [pr, ...project.repo.prs].slice(0, 150) } });
     if (!saved) return;
-    notifyWorkspaceUpdated(req.user!.id, 'pr_created', project.id);
+    notifyWorkspaceUpdated(req.user!.id, 'pr_created', project.id, userOrgId(req.user));
     res.status(201).json({ pr, workspace: await buildSanitizedWorkspace(req.user!) });
   });
 
@@ -4949,6 +5576,10 @@ export function createServerApp(options: ServerOptions = {}) {
     const pr = project.repo.prs.find((p) => p.id === prId);
     if (!pr) {
       res.status(404).json({ error: 'Pull request not found' });
+      return;
+    }
+    if (pr.status === 'Merged' || pr.status === 'Closed') {
+      res.status(409).json({ error: `Pull request #${pr.number} is already ${pr.status.toLowerCase()}` });
       return;
     }
     const nowIso = new Date().toISOString();
@@ -4966,25 +5597,28 @@ export function createServerApp(options: ServerOptions = {}) {
 
     const orgId = userOrgId(req.user);
     const withMerge: Project = { ...project, repo: nextRepo };
-    const outcome = applyPRMergeAutomations(withMerge, { ...pr, status: 'Merged', mergedAt: nowIso }, await db.getUsers(orgId));
+    const outcome = applyPRMergeAutomations(withMerge, { ...pr, status: 'Merged', mergedAt: nowIso }, await db.getUsers(orgId), req.user!.id);
     const saved = await saveProjectWithLock(req, res, outcome.project);
     if (!saved) return;
     await dispatchAutomationSideEffects(saved, outcome, req.user!.id, orgId);
     await db.appendAudit({ userId: req.user!.id, action: `merged PR #${pr.number}`, target: pr.title, project: project.name, projectId: project.id, category: 'repo' }, orgId);
-    notifyWorkspaceUpdated(req.user!.id, 'pr_merged', project.id);
-    res.json({ triggered: outcome.triggered, workspace: await buildSanitizedWorkspace(req.user!) });
+    notifyWorkspaceUpdated(req.user!.id, 'pr_merged', project.id, orgId);
+    res.json({ triggered: req.perms!.canManageAutomations ? outcome.triggered : [], workspace: await buildSanitizedWorkspace(req.user!) });
   });
 
   // Strict Signed GitHub / GitLab Webhook Receiver — REJECTS unsigned calls (401)!
-  app.post('/api/v1/webhooks/git/:projectId', async (req: Request, res: Response) => {
+  app.post('/api/v1/webhooks/git/:projectId', apiHeavyLimiter, async (req: Request, res: Response) => {
     const projectId = String(req.params.projectId);
-    const project = await db.getProjectById(projectId);
-    if (!project) {
+    const located = await db.getProjectWithOrgById(projectId);
+    if (!located) {
       res.status(404).json({ error: 'Project not found' });
       return;
     }
+    const { project, orgId } = located;
 
-    const secret = await db.getProjectWebhookSecret(projectId) || process.env.GIT_WEBHOOK_SECRET || '';
+    const secret =
+      (await db.getProjectWebhookSecret(projectId)) ||
+      (orgId === db.orgId ? process.env.GIT_WEBHOOK_SECRET || '' : '');
     if (!secret) {
       res.status(401).json({ error: 'Webhook secret is not configured for this project. Unsigned webhooks are rejected.' });
       return;
@@ -4994,24 +5628,18 @@ export function createServerApp(options: ServerOptions = {}) {
     const ghSig = String(req.headers['x-hub-signature-256'] || '');
     const glToken = String(req.headers['x-gitlab-token'] || '');
 
-    let verified = false;
-    if (ghSig) {
-      const expected = `sha256=${crypto.createHmac('sha256', secret).update(rawBody).digest('hex')}`;
-      if (ghSig.length === expected.length && crypto.timingSafeEqual(Buffer.from(ghSig), Buffer.from(expected))) {
-        verified = true;
-      }
-    } else if (glToken) {
-      if (glToken.length === secret.length && crypto.timingSafeEqual(Buffer.from(glToken), Buffer.from(secret))) {
-        verified = true;
-      }
-    }
+    const verified =
+      project.repo.provider === 'gitlab'
+        ? Boolean(glToken) && safeEqual(glToken, secret)
+        : Boolean(ghSig) &&
+          safeEqual(ghSig, `sha256=${crypto.createHmac('sha256', secret).update(rawBody).digest('hex')}`);
 
     if (!verified) {
       res.status(401).json({ error: 'Invalid or missing webhook signature' });
       return;
     }
 
-    const users = await db.getUsers();
+    const users = await db.getUsers(orgId);
     const resolveAuthor = (email?: string, name?: string): { id: string; authorName: string } => {
       const byEmail = email ? users.find((u) => u.email.toLowerCase() === email.toLowerCase()) : undefined;
       if (byEmail) return { id: byEmail.id, authorName: byEmail.name };
@@ -5019,110 +5647,121 @@ export function createServerApp(options: ServerOptions = {}) {
       if (byName) return { id: byName.id, authorName: byName.name };
       return { id: 'external', authorName: name || email || 'External Contributor' };
     };
+    const safeHttpUrl = (val: unknown): string | undefined =>
+      typeof val === 'string' && /^https?:\/\//i.test(val) ? val : undefined;
 
     const ghEvent = String(req.headers['x-github-event'] || '').toLowerCase();
     const glEvent = String(req.headers['x-gitlab-event'] || '').toLowerCase();
-    const payload = req.body as Record<string, unknown>;
+    const payload = (req.body && typeof req.body === 'object' ? req.body : {}) as Record<string, unknown>;
     const nowIso = new Date().toISOString();
-    let nextProject: Project = { ...project, repo: { ...project.repo, connected: true } };
 
-    // 1. GitHub push / GitLab Push Hook
-    if (ghEvent === 'push' || glEvent === 'push hook') {
-      const commits = Array.isArray(payload.commits) ? (payload.commits as Array<Record<string, unknown>>) : [];
-      const mapped = commits.map((c) => {
-        const authorObj = (c.author || {}) as { email?: string; name?: string };
-        const resolved = resolveAuthor(authorObj.email, authorObj.name);
-        return {
-          id: `cm-wh-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
-          hash: String(c.id || '').slice(0, 7) || 'unknown',
-          message: String(c.message || 'Commit').split('\n')[0],
+    const result = await saveProjectWithRetry<{
+      outcome: ReturnType<typeof evaluateAutomations> | null;
+      actorId: string;
+    }>(db, orgId, projectId, (latest) => {
+      let nextProject: Project = { ...latest, repo: { ...latest.repo, connected: true } };
+      let outcome: ReturnType<typeof evaluateAutomations> | null = null;
+      let actorId = 'webhook';
+
+      if (ghEvent === 'push' || glEvent === 'push hook') {
+        const commits = Array.isArray(payload.commits) ? (payload.commits as Array<Record<string, unknown>>) : [];
+        const mapped = commits.map((c) => {
+          const authorObj = (c.author || {}) as { email?: string; name?: string };
+          const resolved = resolveAuthor(authorObj.email, authorObj.name);
+          return {
+            id: `cm-wh-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+            hash: String(c.id || '').slice(0, 7) || 'unknown',
+            message: String(c.message || 'Commit').split('\n')[0],
+            authorId: resolved.id,
+            authorName: resolved.authorName,
+            timestamp: String(c.timestamp || nowIso),
+            url: safeHttpUrl(c.url),
+          };
+        });
+        nextProject = {
+          ...nextProject,
+          repo: { ...nextProject.repo, commits: [...mapped.reverse(), ...nextProject.repo.commits].slice(0, 40) },
+        };
+      } else if (ghEvent === 'pull_request' && payload.pull_request && typeof payload.pull_request === 'object') {
+        const prObj = payload.pull_request as Record<string, unknown>;
+        const num = Number(prObj.number || 0);
+        const title = String(prObj.title || `PR #${num}`);
+        const head = (prObj.head || {}) as { ref?: string };
+        const branch = String(head.ref || 'branch');
+        const userObj = (prObj.user || {}) as { login?: string; email?: string };
+        const resolved = resolveAuthor(userObj.email, userObj.login);
+        const merged = Boolean(prObj.merged);
+        const state = String(prObj.state || 'open').toLowerCase();
+        const status: PullRequest['status'] = merged ? 'Merged' : state === 'closed' ? 'Closed' : 'Open';
+        const linkedTask = extractTaskKey(`${title} ${branch}`, latest.key);
+
+        const prevPr = nextProject.repo.prs.find((p) => p.number === num);
+        const prRecord: PullRequest = {
+          id: prevPr ? prevPr.id : `pr-wh-${num}-${Date.now()}`,
+          number: num,
+          title,
           authorId: resolved.id,
           authorName: resolved.authorName,
-          timestamp: String(c.timestamp || nowIso),
-          url: typeof c.url === 'string' ? c.url : undefined,
+          branch,
+          status: prevPr?.status === 'Merged' ? 'Merged' : status,
+          linkedTask,
+          approvals: prevPr?.approvals ?? 0,
+          url: safeHttpUrl(prObj.html_url),
+          createdAt: String(prObj.created_at || nowIso),
+          mergedAt: merged ? String(prObj.merged_at || prevPr?.mergedAt || nowIso) : prevPr?.mergedAt,
         };
-      });
-      nextProject = {
-        ...nextProject,
-        repo: { ...nextProject.repo, commits: [...mapped.reverse(), ...nextProject.repo.commits].slice(0, 40) },
-      };
-    }
-    // 2. GitHub pull_request
-    else if (ghEvent === 'pull_request' && payload.pull_request && typeof payload.pull_request === 'object') {
-      const prObj = payload.pull_request as Record<string, unknown>;
-      const num = Number(prObj.number || 0);
-      const title = String(prObj.title || `PR #${num}`);
-      const head = (prObj.head || {}) as { ref?: string };
-      const branch = String(head.ref || 'branch');
-      const userObj = (prObj.user || {}) as { login?: string; email?: string };
-      const resolved = resolveAuthor(userObj.email, userObj.login);
-      const merged = Boolean(prObj.merged);
-      const state = String(prObj.state || 'open').toLowerCase();
-      const status: PullRequest['status'] = merged ? 'Merged' : state === 'closed' ? 'Closed' : 'Open';
-      const linkedTask = extractTaskKey(`${title} ${branch}`, project.key);
+        const updatedPrs = prevPr
+          ? nextProject.repo.prs.map((p) => (p.number === num ? prRecord : p))
+          : [prRecord, ...nextProject.repo.prs].slice(0, 150);
 
-      const exists = nextProject.repo.prs.some((p) => p.number === num);
-      const prRecord: PullRequest = {
-        id: exists ? nextProject.repo.prs.find((p) => p.number === num)!.id : `pr-wh-${num}-${Date.now()}`,
-        number: num,
-        title,
-        authorId: resolved.id,
-        authorName: resolved.authorName,
-        branch,
-        status,
-        linkedTask,
-        approvals: 0,
-        url: typeof prObj.html_url === 'string' ? prObj.html_url : undefined,
-        createdAt: String(prObj.created_at || nowIso),
-        mergedAt: merged ? String(prObj.merged_at || nowIso) : undefined,
-      };
-      const updatedPrs = exists
-        ? nextProject.repo.prs.map((p) => (p.number === num ? prRecord : p))
-        : [prRecord, ...nextProject.repo.prs];
-
-      nextProject = { ...nextProject, repo: { ...nextProject.repo, prs: updatedPrs } };
-      if (merged) {
-        const outcome = applyPRMergeAutomations(nextProject, prRecord, users);
-        nextProject = outcome.project;
-        await dispatchAutomationSideEffects(nextProject, outcome, resolved.id);
+        nextProject = { ...nextProject, repo: { ...nextProject.repo, prs: updatedPrs } };
+        if (merged && prevPr?.status !== 'Merged') {
+          outcome = applyPRMergeAutomations(nextProject, prRecord, users, resolved.id);
+          nextProject = outcome.project;
+          actorId = resolved.id;
+        }
+      } else if (ghEvent === 'check_run' && payload.check_run && typeof payload.check_run === 'object') {
+        const cr = payload.check_run as { status?: string; conclusion?: string };
+        const ciStatus: Repository['ciStatus'] =
+          cr.status !== 'completed'
+            ? 'Running'
+            : cr.conclusion === 'success'
+            ? 'Passing'
+            : 'Failed';
+        nextProject = {
+          ...nextProject,
+          repo: { ...nextProject.repo, ciStatus, lastBuildTime: nowIso },
+        };
+      } else if (ghEvent === 'deployment_status' && payload.deployment_status && typeof payload.deployment_status === 'object') {
+        const ds = payload.deployment_status as { state?: string; environment?: string };
+        const dep = (payload.deployment || {}) as { sha?: string; environment?: string; ref?: string };
+        const status = ds.state === 'success' ? 'Healthy' : ds.state === 'pending' || ds.state === 'in_progress' ? 'Building' : 'Failed';
+        const newDep = {
+          id: `dep-wh-${Date.now()}`,
+          env: String(ds.environment || dep.environment || 'Production'),
+          version: String(dep.ref || (dep.sha ? dep.sha.slice(0, 7) : 'release')),
+          status: status as 'Healthy' | 'Building' | 'Failed',
+          timestamp: nowIso,
+        };
+        const nextRepo: Repository = {
+          ...nextProject.repo,
+          deployments: [newDep, ...nextProject.repo.deployments].slice(0, 30),
+        };
+        nextRepo.dora = computeRealDora(nextRepo);
+        nextProject = { ...nextProject, repo: nextRepo };
       }
-    }
-    // 3. GitHub check_run
-    else if (ghEvent === 'check_run' && payload.check_run && typeof payload.check_run === 'object') {
-      const cr = payload.check_run as { status?: string; conclusion?: string };
-      const ciStatus: Repository['ciStatus'] =
-        cr.status !== 'completed'
-          ? 'Running'
-          : cr.conclusion === 'success'
-          ? 'Passing'
-          : 'Failed';
-      nextProject = {
-        ...nextProject,
-        repo: { ...nextProject.repo, ciStatus, lastBuildTime: nowIso },
-      };
-    }
-    // 4. GitHub deployment_status
-    else if (ghEvent === 'deployment_status' && payload.deployment_status && typeof payload.deployment_status === 'object') {
-      const ds = payload.deployment_status as { state?: string; environment?: string };
-      const dep = (payload.deployment || {}) as { sha?: string; environment?: string; ref?: string };
-      const status = ds.state === 'success' ? 'Healthy' : ds.state === 'pending' || ds.state === 'in_progress' ? 'Building' : 'Failed';
-      const newDep = {
-        id: `dep-wh-${Date.now()}`,
-        env: String(ds.environment || dep.environment || 'Production'),
-        version: String(dep.ref || (dep.sha ? dep.sha.slice(0, 7) : 'release')),
-        status: status as 'Healthy' | 'Building' | 'Failed',
-        timestamp: nowIso,
-      };
-      const nextRepo: Repository = {
-        ...nextProject.repo,
-        deployments: [newDep, ...nextProject.repo.deployments].slice(0, 30),
-      };
-      nextRepo.dora = computeRealDora(nextRepo);
-      nextProject = { ...nextProject, repo: nextRepo };
-    }
 
-    await db.saveProject(nextProject);
-    notifyWorkspaceUpdated('webhook', `git_${ghEvent || glEvent || 'event'}`, project.id);
+      return { next: nextProject, meta: { outcome, actorId } };
+    });
+
+    if (!result) {
+      res.status(404).json({ error: 'Project not found' });
+      return;
+    }
+    if (result.meta.outcome) {
+      await dispatchAutomationSideEffects(result.saved, result.meta.outcome, result.meta.actorId, orgId);
+    }
+    notifyWorkspaceUpdated('webhook', `git_${ghEvent || glEvent || 'event'}`, project.id, orgId);
     res.json({ accepted: true, event: ghEvent || glEvent || 'generic' });
   });
 
@@ -5160,6 +5799,16 @@ export function createServerApp(options: ServerOptions = {}) {
       res.status(400).json({ error: 'Automation name, trigger, and at least one action are required' });
       return;
     }
+    for (const action of parsed.data.actions) {
+      if (action.type === 'webhook' && !isSafeOutboundWebhookUrlSyntax(action.value || '')) {
+        res.status(400).json({ error: 'Webhook actions require a valid public https:// URL' });
+        return;
+      }
+      if (action.type === 'set_project_health' && action.value && !VALID_HEALTH_VALUES.has(action.value)) {
+        res.status(400).json({ error: 'Project health must be on-track, at-risk, or off-track' });
+        return;
+      }
+    }
     const rule: AutomationRule = {
       id: `aut-${Date.now()}`,
       name: parsed.data.name,
@@ -5172,7 +5821,7 @@ export function createServerApp(options: ServerOptions = {}) {
     const saved = await saveProjectWithLock(req, res, { ...project, automations: [rule, ...project.automations] });
     if (!saved) return;
     await db.appendAudit({ userId: req.user!.id, action: 'created automation rule', target: rule.name, project: project.name, projectId: project.id, category: 'automation' }, userOrgId(req.user));
-    notifyWorkspaceUpdated(req.user!.id, 'automation_created', project.id);
+    notifyWorkspaceUpdated(req.user!.id, 'automation_created', project.id, userOrgId(req.user));
     res.status(201).json({ rule, workspace: await buildSanitizedWorkspace(req.user!) });
   });
 
@@ -5186,7 +5835,7 @@ export function createServerApp(options: ServerOptions = {}) {
       automations: project.automations.map((a) => (a.id === ruleId ? { ...a, enabled } : a)),
     });
     if (!saved) return;
-    notifyWorkspaceUpdated(req.user!.id, 'automation_toggled', project.id);
+    notifyWorkspaceUpdated(req.user!.id, 'automation_toggled', project.id, userOrgId(req.user));
     res.json({ workspace: await buildSanitizedWorkspace(req.user!) });
   });
 
@@ -5196,7 +5845,7 @@ export function createServerApp(options: ServerOptions = {}) {
     const ruleId = String(req.params.ruleId);
     const saved = await saveProjectWithLock(req, res, { ...project, automations: project.automations.filter((a) => a.id !== ruleId) });
     if (!saved) return;
-    notifyWorkspaceUpdated(req.user!.id, 'automation_deleted', project.id);
+    notifyWorkspaceUpdated(req.user!.id, 'automation_deleted', project.id, userOrgId(req.user));
     res.json({ workspace: await buildSanitizedWorkspace(req.user!) });
   });
 
@@ -5222,10 +5871,10 @@ export function createServerApp(options: ServerOptions = {}) {
       return;
     }
     const updated = (await db.updateUser(req.user!.id, { notificationPrefs: parsed.data }))!;
-    res.json({ user: updated, workspace: await buildSanitizedWorkspace(updated) });
+    res.json({ user: sanitizeUserForActor(updated, updated), workspace: await buildSanitizedWorkspace(updated) });
   });
 
-  app.post('/api/v1/reminders/run', requireAuth, async (req: AuthenticatedRequest, res) => {
+  app.post('/api/v1/reminders/run', requireAuth, requirePerm('canManageUsers'), apiHeavyLimiter, async (req: AuthenticatedRequest, res) => {
     const count = await runReminderSweep(db, emailTransport, userOrgId(req.user));
     res.json({ created: count, workspace: await buildSanitizedWorkspace(req.user!) });
   });
@@ -5257,6 +5906,10 @@ export function createServerApp(options: ServerOptions = {}) {
     const code = (err as { code?: string })?.code;
     if (code === 'LIMIT_FILE_SIZE') {
       res.status(413).json({ error: 'Uploaded file exceeds the maximum allowed size limit.' });
+      return;
+    }
+    if (code === '23505' || (err instanceof Error && err.message.includes('UNIQUE constraint failed'))) {
+      if (!res.headersSent) res.status(409).json({ error: 'A conflicting record already exists.' });
       return;
     }
     console.error('[api] Unhandled error:', err);

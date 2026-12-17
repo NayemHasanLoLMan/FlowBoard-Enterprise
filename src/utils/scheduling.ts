@@ -50,6 +50,8 @@ export interface CriticalPathResult {
   criticalTaskIds: Set<string>;
   projectDurationDays: number;
   slackByTaskId: Map<string, number>;
+  hasCycle: boolean;
+  cycleTaskIds: Set<string>;
 }
 
 /**
@@ -57,7 +59,7 @@ export interface CriticalPathResult {
  */
 export function computeCriticalPath(tasks: Task[]): CriticalPathResult {
   if (tasks.length === 0) {
-    return { criticalTaskIds: new Set(), projectDurationDays: 0, slackByTaskId: new Map() };
+    return { criticalTaskIds: new Set(), projectDurationDays: 0, slackByTaskId: new Map(), hasCycle: false, cycleTaskIds: new Set() };
   }
 
   const byKey = new Map(tasks.map((t) => [t.key, t]));
@@ -132,14 +134,19 @@ export function computeCriticalPath(tasks: Task[]): CriticalPathResult {
 
   const criticalTaskIds = new Set<string>();
   const slackByTaskId = new Map<string, number>();
+  const cycleTaskIds = new Set<string>();
 
   for (const t of tasks) {
-    const slack = (ls.get(t.key) ?? 0) - (es.get(t.key) ?? 0);
+    if (!es.has(t.key) || !ls.has(t.key)) {
+      cycleTaskIds.add(t.id);
+      continue;
+    }
+    const slack = ls.get(t.key)! - es.get(t.key)!;
     slackByTaskId.set(t.id, Math.max(0, slack));
-    if (slack <= 0 && (es.has(t.key))) {
+    if (slack <= 0) {
       criticalTaskIds.add(t.id);
     }
   }
 
-  return { criticalTaskIds, projectDurationDays, slackByTaskId };
+  return { criticalTaskIds, projectDurationDays, slackByTaskId, hasCycle: cycleTaskIds.size > 0, cycleTaskIds };
 }

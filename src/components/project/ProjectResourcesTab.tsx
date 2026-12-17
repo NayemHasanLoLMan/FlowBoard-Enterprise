@@ -42,7 +42,7 @@ export function ProjectResourcesTab({
     return members.map((u) => {
       const weekCells = weeks.map((w) => {
         const hrs = allLogs
-          .filter((l) => l.userId === u.id && l.date >= w.start && l.date <= w.end)
+          .filter((l) => l.status !== 'rejected' && l.userId === u.id && l.date >= w.start && l.date <= w.end)
           .reduce((s, l) => s + l.hours, 0);
         const ptoInWeek = (u.ptoDates || []).filter((d) => d >= w.start && d <= w.end).length;
         const effectiveCap = Math.max(8, (u.weeklyCapacity || 40) - ptoInWeek * 8);
